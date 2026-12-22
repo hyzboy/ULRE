@@ -22,6 +22,7 @@
 #include <hgl/render/vulkan/DeviceQueueCompletionOracle.h>
 #include <hgl/render/vulkan/CommandBuffer.h>
 #include <hgl/asset/LoadedFileManager.h>
+#include <hgl/asset/AssetReadService.h>
 #include <hgl/asset/AssetCPUTaskPool.h>
 #include <hgl/thread/ShutdownMode.h>
 #include <hgl/scene/assets/AssetSourceMount.h>
@@ -643,6 +644,8 @@ namespace hgl::scene
             return false;
         }
 
+        asset_read_service_ = new asset::AssetReadService(loaded_file_manager_);
+
         // 材质车道可能比 LFM 更早创建（懒启动）：此时补注入，保证文件投递碰到盘。
         if (material_async_lane_)
             material_async_lane_->AttachFileManager(loaded_file_manager_);
@@ -764,6 +767,9 @@ namespace hgl::scene
         // are released later, only after the close path proves device quiescence.
         if (impostor_coordinator_)
             impostor_coordinator_->StopProducers();
+
+        if (asset_read_service_)
+            asset_read_service_->Shutdown();
 
         if (loaded_file_manager_)
         {
@@ -1418,9 +1424,13 @@ namespace hgl::scene
 
         // 先收掉后台加载底座：Stop(Drain) 会等所有已提交读盘结束并同步派发取消回调，
         // 保证此后不再有 IO 线程访问本上下文持有的任何资源。必须早于模块销毁。
+        if (asset_read_service_)
+            asset_read_service_->Shutdown();
+
         if (loaded_file_manager_)
         {
             loaded_file_manager_->Stop();
+            SAFE_CLEAR(asset_read_service_)
             SAFE_CLEAR(loaded_file_manager_)
         }
 

@@ -188,6 +188,7 @@ target_link_libraries(ULRE.ECS.Render.Vulkan
         ULRE.ECS.Render
         ULRE.ECS.Core
         ULRE.Scene.Vulkan
+        ULRE.Asset.Runtime
         ULRE.Render.Vulkan
         ULRE.ShaderMaterialData)
 

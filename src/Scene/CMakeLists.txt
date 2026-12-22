@@ -98,6 +98,7 @@ target_link_libraries(ULRE.Scene.Vulkan
     PUBLIC
         ULRE.Scene.Core
         ULRE.Asset.Data
+        ULRE.Asset.Runtime
         ULRE.Render.Contracts
         ULRE.Render.Vulkan
         ULRE.ShaderMaterialData

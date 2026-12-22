@@ -6,6 +6,7 @@
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/scene/vulkan/assets/ModelAsset.h>
 #include<hgl/scene/mesh/ModelStreaming.h>
+#include<hgl/asset/AssetRequestBroker.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialRecipe.h>
@@ -22,6 +23,10 @@ namespace hgl
 {
     class LoadedFileManager;
 
+    namespace asset
+    {
+        class AssetReadService;
+    }
 }
 
 namespace hgl::ecs
@@ -92,8 +97,6 @@ namespace hgl::ecs
      */
     class ModelStreamingSystem final : public RenderSystem
     {
-        class StreamHandler;
-
     public:
 
         /// 解析模型包所需的外部设定。
@@ -134,8 +137,7 @@ namespace hgl::ecs
 
     private:
 
-        StreamHandler *handler          = nullptr;  ///<读盘回调接收者（活到最后一个回调）
-        LoadedFileManager *load_manager = nullptr;
+        asset::AssetReadService *read_service = nullptr;
 
         BuildSettings settings;
 
@@ -147,7 +149,12 @@ namespace hgl::ecs
             /// 解析不到就按「已被 registry 回收」收口（`PruneStreams` 同判据）。
             ModelAssetHandle handle;
 
-            scene::ModelStreamingRequest request;   ///<阶段 A：读盘 + 持字节
+            scene::ModelStreamingRequest request;   ///<本世界持有字节 + 主线程构建
+
+            asset::AssetSubscriptionId read_subscription = 0;
+            asset::AssetTaskId read_task = 0;
+            uint64 read_generation = 0;
+            OSString read_path;
 
             /// 阶段 B-2 自装配的材质数据（`auto_scene_materials` 生效时填充）。
             /// 必须与句柄同寿命：`PrimitiveAsset` 存的是配方**指针**。
@@ -184,7 +191,8 @@ namespace hgl::ecs
         void FanOutMaterialDeps(AssetStream *stream);
 
         AssetStream *FindStream(const ModelAssetHandle handle)const;
-        AssetStream *FindStreamByRequest(uint64 request_id)const;
+        void ReleaseReadSubscription(AssetStream *stream);
+        void CancelStreamRead(AssetStream *stream);
         /// 取/重建该身份在本代次下的流（代次变化或旧流已 settled ⇒ 取消并重建）。
         AssetStream *EnsureStream(const ModelAssetHandle handle, uint64 dispatch_epoch);
 

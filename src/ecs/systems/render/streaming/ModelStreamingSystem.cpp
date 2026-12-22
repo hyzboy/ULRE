@@ -12,8 +12,7 @@
 #include<hgl/ecs/support/assembly/ModelAssemblyStage.h>
 #include<hgl/scene/mesh/ModelStreaming.h>
 #include<hgl/filesystem/Path.h>
-#include<hgl/asset/LoadedFileManager.h>
-#include<hgl/asset/LoadedFileHandler.h>
+#include<hgl/asset/AssetReadService.h>
 #include<hgl/filesystem/Path.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -32,66 +31,12 @@ namespace hgl::ecs
         constexpr const char *kLogModule = "ModelStreaming";
     }//namespace
 
-    /**
-     * 读盘回调接收者。
-     *
-     * 寿命比系统长：`LoadedFileManager` 只持有裸指针，回调可能在系统析构之后
-     * 才被 `Stop(Drain)` 同步派发。因此沿用纹理流送的「一次提交一次引用」，
-     * 系统析构只 `DetachOwner()` + 放掉自己那一份。
-     *
-     * 计数不需要原子：`Submit/Pump/Collect/Stop` 与回调都只发生在主线程。
-     */
-    class ModelStreamingSystem::StreamHandler final : public LoadedFileHandler
-    {
-    private:
-
-        ModelStreamingSystem *owner = nullptr;
-        int ref_count = 1;
-
-    public:
-
-        explicit StreamHandler(ModelStreamingSystem *o) : owner(o) {}
-
-        void AddRef() { ++ref_count; }
-        void Release() { if (--ref_count <= 0) delete this; }
-        void DetachOwner() { owner = nullptr; }
-
-        void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override
-        {
-            if (owner && file)
-                if (AssetStream *stream = owner->FindStreamByRequest(ticket.id))
-                    stream->request.OnFileLoaded(ticket, file);
-
-            Release();      ///< 此后不得再访问成员
-        }
-
-        void OnFileFailed(const FileLoadTicket &ticket, io::AsyncFileLoadError error) override
-        {
-            if (owner)
-                if (AssetStream *stream = owner->FindStreamByRequest(ticket.id))
-                    stream->request.OnFileFailed(ticket, error);
-
-            Release();
-        }
-
-        void OnFileCancelled(const FileLoadTicket &ticket) override
-        {
-            if (owner)
-                if (AssetStream *stream = owner->FindStreamByRequest(ticket.id))
-                    stream->request.OnFileCancelled(ticket);
-
-            Release();
-        }
-    };
-
     ModelStreamingSystem::ModelStreamingSystem()
         : RenderSystem("ModelStreamingSystem")
     {
         // 与纹理/几何流送同相位：必须早于引擎的显存提交队列推进，
         // 否则本帧拿到的字节要等下一帧才可能变成可画的图元。
         SetExecutionPhase(ExecutionPhase::RenderPreBeginFrame);
-
-        handler = new StreamHandler(this);
     }
 
     ModelStreamingSystem::~ModelStreamingSystem()
@@ -101,18 +46,11 @@ namespace hgl::ecs
 
     void ModelStreamingSystem::Shutdown()
     {
-        if (handler)
-        {
-            handler->DetachOwner();
-            handler->Release();
-            handler = nullptr;
-        }
-
         for (AssetStream *stream : streams)
         {
             if (stream)
             {
-                stream->request.Cancel();
+                CancelStreamRead(stream);
                 delete stream;
             }
         }
@@ -122,7 +60,7 @@ namespace hgl::ecs
         // R5-b：让正在推进的一方（回调栈里的 Advance）知道表已换过。
         ++stream_generation;
 
-        load_manager = nullptr;
+        read_service = nullptr;
         settings = BuildSettings();
     }
 
@@ -256,13 +194,13 @@ namespace hgl::ecs
         if (!context)
             return false;
 
-        if (!load_manager)
+        if (!read_service)
         {
             if (scene::GraphicsContext *gc = context->Environment().GetGraphicsContext())
-                load_manager = gc->GetLoadedFileManager();
+                read_service = gc->GetAssetReadService();
         }
 
-        return load_manager != nullptr;
+        return read_service != nullptr;
     }
 
     ModelStreamingSystem::AssetStream *ModelStreamingSystem::FindStream(const ModelAssetHandle handle)const
@@ -277,17 +215,27 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    ModelStreamingSystem::AssetStream *ModelStreamingSystem::FindStreamByRequest(uint64 request_id)const
+    void ModelStreamingSystem::ReleaseReadSubscription(AssetStream *stream)
     {
-        if (request_id == 0)
-            return nullptr;
+        if (!stream)
+            return;
 
-        for (AssetStream *stream : streams)
-            if (stream && stream->request.GetState() == scene::ModelStreamingState::Loading
-                     && stream->request.GetRequestID() == request_id)
-                return stream;
+        if (stream->read_subscription && read_service)
+            read_service->Cancel(stream->read_subscription);
 
-        return nullptr;
+        stream->read_subscription = 0;
+        stream->read_task = 0;
+        stream->read_generation = 0;
+    }
+
+    void ModelStreamingSystem::CancelStreamRead(AssetStream *stream)
+    {
+        if (!stream)
+            return;
+
+        ReleaseReadSubscription(stream);
+        stream->request.Cancel();
+        stream->read_path.Clear();
     }
 
     ModelStreamingSystem::AssetStream *ModelStreamingSystem::EnsureStream(const ModelAssetHandle handle,
@@ -317,8 +265,8 @@ namespace hgl::ecs
             if (stream->dispatch_epoch == dispatch_epoch && !stream->settled)
                 return stream;
 
-            // 过期流：取消在途读盘并销毁。它承载的责任属于上一轮，新流会重新派发。
-            stream->request.Cancel();
+            // 过期流：取消本世界的订阅并销毁。共享任务仅由最后一个订阅撤销。
+            CancelStreamRead(stream);
             delete stream;
             streams.DeleteSwap(i);
             break;
@@ -424,7 +372,7 @@ namespace hgl::ecs
                     continue;
             }
 
-            stream->request.Cancel();
+            CancelStreamRead(stream);
             delete stream;
             streams.DeleteSwap(i);
         }
@@ -475,48 +423,43 @@ namespace hgl::ecs
                 continue;
             }
 
-            // 两条通道统一走 `LoadedFileManager`：能折成物理路径的直接按路径读；
-            // 折不成的（归档型包裹、`builtin`/`rt`）按 URI 原文作查表键，字节
-            // 改由 `AssetURIByteSource` 在 IO 线程上经 `OpenAssetStream` 分派取流
-            // —— 主线程不再为了拿字节同步读整包，也不再有独立的 CPU 取流池。
+            OSString read_path = ToOSString(asset->GetURI().c_str());
             OSString physical_path;
 
-            const AnsiString &uri_text = asset->GetURI();
+            if (scene::ResolveAssetPhysicalPath(read_path, physical_path))
+                read_path = physical_path;
 
-            OSString                 key_path = ToOSString(uri_text.c_str());
-            io::AsyncFileByteSource *source   = nullptr;
-
-            if (scene::ResolveAssetPhysicalPath(key_path, physical_path))
+            AnsiString identity;
+            if (!asset::AssetReadService::MakeModelReadKey(asset->GetURI(), identity))
             {
-                key_path = physical_path;           // 裸路径通道：查表键就是真实文件
-            }
-            else
-            {
-                const asset::AssetURI uri = asset::AssetURI::Parse(key_path,
-                                                                    asset::AssetType::Model);
-
-                OSString route;                     // 挂载根只用于选物理盘；取不到
-                scene::GetAssetMountRoot(uri.pack_name, route);   // 就退回默认通道
-
-                source = new asset::AssetURIByteSource(route, uri);
+                asset->Fail("模型包读取身份无效");
+                stream->settled = true;
+                continue;
             }
 
-            handler->AddRef();
+            asset::AssetTaskId read_task = 0;
+            uint64 read_generation = 0;
+            const asset::AssetSubscriptionId subscription =
+                read_service->Subscribe(identity, AnsiString("mdl4"),
+                                        &read_task, &read_generation);
 
-            const bool started = stream->request.Begin(load_manager, key_path, source, handler);
-
-            if (!started)
+            if (subscription == 0)
             {
-                handler->Release();
                 asset->Fail("模型包读盘提交失败");
                 stream->settled = true;
                 continue;
             }
 
-            if (!asset->BeginStreaming(stream->request.GetRequestID()))
+            stream->read_subscription = subscription;
+            stream->read_task = read_task;
+            stream->read_generation = read_generation;
+            stream->read_path = read_path;
+
+            if (!asset->BeginStreaming(read_task))
             {
-                // 关闭竞态：派发已被拒 ⇒ 撤销这次读盘，不留「无主的回调」。
-                stream->request.Cancel();
+                // 关闭竞态：派发已被拒 ⇒ 仅撤销本世界订阅，其他世界不受影响。
+                ReleaseReadSubscription(stream);
+                stream->read_path.Clear();
                 stream->settled = true;
                 continue;
             }
@@ -524,8 +467,7 @@ namespace hgl::ecs
             // R5-a：`BeginStreaming` 会推进派发代次 —— 流必须记**派发之后**的代次，
             // 否则下一轮比较永远不相等（每次都被判为过期流，反复重建）。
             stream->dispatch_epoch = asset->GetRequestEpoch();
-            stream->settled     = false;
-
+            stream->settled = false;
             ++submitted;
         }
     }
@@ -573,11 +515,17 @@ namespace hgl::ecs
         scene::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
 
         if (!asset)
+        {
+            CancelStreamRead(stream);
             return true;                    ///< 身份已失效：本流收口（PruneStreams 会清掉）
+        }
 
         // c45：已关闭准入 ⇒ 不再推进任何阶段（迟到回调不得写 content / 改状态）。
         if (asset->IsClosing())
+        {
+            CancelStreamRead(stream);
             return true;
+        }
 
         // 4c 安全门禁（§23.3）：就绪判定经代际句柄作用域借用，注册表取自系统上下文。
         scene::GeometryAssetRegistry *geometry_registry = nullptr;
@@ -588,7 +536,10 @@ namespace hgl::ecs
         scene::ModelAssetState state = asset->GetState();
 
         if (state == scene::ModelAssetState::Failed)
+        {
+            CancelStreamRead(stream);
             return true;
+        }
 
         if (state == scene::ModelAssetState::Unloaded)
             return false;                   ///< 还没轮到它
@@ -596,14 +547,41 @@ namespace hgl::ecs
         // ── 阶段 B-1：读盘完成 ⇒ 用同一份字节建计划单（不再读第二遍盘） ──────
         if (state == scene::ModelAssetState::Loading)
         {
-            if (stream->request.HasFailed())
-            {
-                asset->Fail("模型包读取失败");
-                return true;
-            }
-
             if (!stream->request.IsReady())
-                return false;               ///< 还在读
+            {
+                asset::AssetTaskSnapshot read_snapshot;
+                if (stream->read_subscription == 0 || !read_service
+                    || !read_service->GetSubscriptionSnapshot(stream->read_subscription, read_snapshot))
+                {
+                    ReleaseReadSubscription(stream);
+                    asset->Fail("模型包读取请求已失效");
+                    return true;
+                }
+
+                if (read_snapshot.state == asset::AssetTaskState::Pending
+                    || read_snapshot.state == asset::AssetTaskState::Running)
+                    return false;
+
+                if (read_snapshot.state != asset::AssetTaskState::Ready)
+                {
+                    ReleaseReadSubscription(stream);
+                    asset->Fail("模型包读取失败");
+                    return true;
+                }
+
+                stream->read_generation = read_snapshot.generation;
+                const bool bytes_ready = stream->request.SetPackBytes(read_snapshot.data,
+                                                                     read_snapshot.size,
+                                                                     stream->read_path);
+                ReleaseReadSubscription(stream);
+                stream->read_path.Clear();
+
+                if (!bytes_ready)
+                {
+                    asset->Fail("模型包读取缓冲复制失败");
+                    return true;
+                }
+            }
 
             scene::ModelLoadPlan plan;
             AnsiString           plan_error;
@@ -801,12 +779,13 @@ namespace hgl::ecs
         // 自然挡住，不会误接线。
         if (EnsureManagers())
         {
-            load_manager->Pump();       ///< ① 派发读盘完成回调（字节落进各句柄的缓冲）
+            read_service->Pump();       ///< ① 交付共享任务完成事件
             PruneStreams();             ///< ② 丢掉注册表已清掉的句柄（防悬垂）
             PumpMaterialLane();         ///< ③ 把材质车道解析好的配方提交进表
-            AcquireOneFrame();          ///< ④ 提交本帧该发起的取流
-            Advance();                  ///< ⑤ 推进状态机（含配方门禁）
-            load_manager->Collect();    ///< ⑥ 回收已归零的文件引用
+            AcquireOneFrame();          ///< ④ 本世界订阅模型包读取
+            read_service->DispatchPending(); ///< ⑤ 每个共享键至多提交一次底层读盘
+            Advance();                  ///< ⑥ 搬运字节并推进解析／构图
+            read_service->Collect();    ///< ⑦ 回收已归零的文件引用
         }
 
         InstantiateModelRefs();         ///< ⑦ 装配段：推进 ModelRefComponent 三段实例化

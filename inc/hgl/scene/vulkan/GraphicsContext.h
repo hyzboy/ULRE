@@ -59,6 +59,7 @@ namespace hgl
     namespace asset
     {
         class AssetCPUTaskPool;
+        class AssetReadService;
     }
 }//namespace hgl
 
@@ -131,6 +132,9 @@ namespace hgl::scene
         /// 归属 GraphicsContext：所有资源级异步加载（纹理流式加载等）共用一个队列，
         /// 保证同一物理设备上不会并发读盘。
         LoadedFileManager *loaded_file_manager_ = nullptr;
+
+        /// 设备无关的共享读盘请求服务；生命周期晚于 LFM 回调排空，早于 LFM 销毁。
+        asset::AssetReadService *asset_read_service_ = nullptr;
 
         /// 全局共享的 CPU 工作池（Tier 2：解析/编译等纯 CPU 阶段）。
         /// 归属 GraphicsContext：材质车道等消费者借用它，不再各建各的池；
@@ -620,6 +624,8 @@ namespace hgl::scene
         /// 调用方只在主线程使用：Submit/Pump/Collect/Stop 有线程亲和性。
         LoadedFileManager *GetLoadedFileManager() { return loaded_file_manager_; }
         const LoadedFileManager *GetLoadedFileManager() const { return loaded_file_manager_; }
+        asset::AssetReadService *GetAssetReadService() { return asset_read_service_; }
+        const asset::AssetReadService *GetAssetReadService() const { return asset_read_service_; }
 
         /// 全局共享 CPU 任务池（未创建时可能为空 ⇒ 消费者退回自建）
         asset::AssetCPUTaskPool *GetAssetCPUTaskPool() { return asset_cpu_pool_; }
