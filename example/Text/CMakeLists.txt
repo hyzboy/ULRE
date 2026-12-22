@@ -4,11 +4,11 @@ ulre_example_project(TextDraw
 
     SOURCES TextDraw.cpp
 
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.Scene.Core CMCore CMCoreType ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.Scene.Vulkan ULRE.Asset.Data ULRE.Scene.Core CMCore CMCoreType ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(DrawMultiLineText
     SOURCES DrawMultiLineText.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets CMCore CMCoreType ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.Scene.Vulkan ULRE.Asset.Data CMCore CMCoreType ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(SDFTextEffects
     SOURCES SDFTextEffects.cpp
@@ -20,7 +20,7 @@ ulre_example_project(MultiFontSource
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(TextVertical
     SOURCES TextVertical.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.Scene.Core CMCore CMCoreType ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.Scene.Vulkan ULRE.Asset.Data ULRE.Scene.Core CMCore CMCoreType ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(TextRectLayout
     SOURCES TextRectLayout.cpp

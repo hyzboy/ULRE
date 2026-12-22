@@ -3,7 +3,7 @@
 #
 # Files are partitioned by dependency closure:
 #   · Scene.Core   : backend-independent scene types and data
-#   · Scene.Assets : backend-independent asset specs/registries and loaders
+#   · Asset.Data   : backend-independent asset specs, formats and loaders
 #   · Scene.Vulkan : scene code that consumes the Vulkan backend
 #
 # Consumers link the target matching their needs; Scene.Vulkan publicly
@@ -79,9 +79,9 @@ target_link_libraries(ULRE.Scene.Core
     PRIVATE
         ULRE.MeshOptimizer)
 
-add_cm_library(ULRE.Scene.Assets "ULRE" ${SG_INCLUDE_PATH} ${SG_ASSET_FILES})
-target_include_directories(ULRE.Scene.Assets PUBLIC ${ROOT_INCLUDE_PATH})
-target_link_libraries(ULRE.Scene.Assets
+add_cm_library(ULRE.Asset.Data "ULRE" ${SG_INCLUDE_PATH} ${SG_ASSET_FILES})
+target_include_directories(ULRE.Asset.Data PUBLIC ${ROOT_INCLUDE_PATH})
+target_link_libraries(ULRE.Asset.Data
     PUBLIC
         ULRE.Scene.Core
         ULRE.Render.Contracts
@@ -90,13 +90,14 @@ target_link_libraries(ULRE.Scene.Assets
         CMAssetsManage
         CMUtil
         ULRE.Debug)
+add_library(ULRE.Scene.Assets ALIAS ULRE.Asset.Data)
 
 add_cm_library(ULRE.Scene.Vulkan "ULRE" ${SG_INCLUDE_PATH} ${SG_VULKAN_ENABLED_FILES})
 target_include_directories(ULRE.Scene.Vulkan PUBLIC ${ROOT_INCLUDE_PATH})
 target_link_libraries(ULRE.Scene.Vulkan
     PUBLIC
         ULRE.Scene.Core
-        ULRE.Scene.Assets
+        ULRE.Asset.Data
         ULRE.Render.Contracts
         ULRE.Render.Vulkan
         ULRE.ShaderMaterialData

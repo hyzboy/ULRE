@@ -26,7 +26,7 @@ add_cm_library(ULRE.ShaderCompiler "ULRE" ""
 # 桥的插件侧 ABI 与设备 profile 由契约层提供；ShaderLibrary 根由资产层提供。
 # 不直接链接材质数据；Scene.Assets 的公开 ShaderLibrary registry API 会传递该依赖。
 target_link_libraries(ULRE.ShaderCompiler PUBLIC ULRE.ShaderRuntimeContract
-                                                 ULRE.Scene.Assets
+                                                 ULRE.Asset.Data
                                                  ULRE.Debug)
 
 # SPVParseFlat.h 只在插件源码目录里有一份（flat 文件格式的单一真源）。

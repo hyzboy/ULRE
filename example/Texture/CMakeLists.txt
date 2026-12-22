@@ -12,7 +12,7 @@ ulre_example_project(TextureRectArray
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(TextureArrayStreaming
     SOURCES TextureArrayStreaming.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.ShaderMaterialData CMAssetsManage CMCore ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.Asset.Data ULRE.ShaderMaterialData CMAssetsManage CMCore ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(TextureMipLevels
     SOURCES TextureMipLevels.cpp
@@ -20,7 +20,7 @@ ulre_example_project(TextureMipLevels
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(AsyncTextureUpload
     SOURCES AsyncTextureUpload.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.ShaderMaterialData CMAssetsManage CMCore ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Asset.Data ULRE.ShaderMaterialData CMAssetsManage CMCore ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(TextureAsync2D
     SOURCES TextureAsync2D.cpp
@@ -56,5 +56,5 @@ ulre_example_project(TextureAsyncOcta
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(TextureAsyncArray
     SOURCES TextureAsyncArray.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.ShaderMaterialData CMCore CMHash ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Asset.Data ULRE.ShaderMaterialData CMCore CMHash ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)

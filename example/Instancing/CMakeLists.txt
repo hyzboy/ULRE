@@ -32,7 +32,7 @@ ulre_example_project(GPUInstanceBatch
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(GPUInstanceTextureArray
     SOURCES GPUInstanceTextureArray.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.Scene.Core CMCore CMHash ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Asset.Data ULRE.Scene.Core CMCore CMHash ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
 option(ULRE_ENABLE_GPU_MODEL_MULTI_MATERIAL_TEST "Run multi-material regression on a real Vulkan device" OFF)
 if(BUILD_TESTING AND ULRE_ENABLE_GPU_MODEL_MULTI_MATERIAL_TEST AND TARGET GPUModelMultiMaterial)

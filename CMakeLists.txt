@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.28)
+cmake_minimum_required(VERSION 3.28)
 cmake_policy(VERSION 3.28)
 
 PROJECT(ULRE)
@@ -155,7 +155,7 @@ SET(ULRE_RUNTIME
             ULRE.ShaderMaterialData
             ULRE.ShaderCompiler
             ULRE.Scene.Core
-            ULRE.Scene.Assets
+            ULRE.Asset.Data
             ULRE.Scene.Vulkan
             ULRE.WorldAssembly
             ULRE.InlineGeometry
@@ -279,7 +279,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/module_boundaries.cmake)
 
 # 消费 inc/hgl/asset/generated/*.gen.h 的核心库必须在代码生成之后编译；
 # 其它 target（示例、工具、测试）通过链接这些库获得同样的顺序保证。
-ulre_codegen_bind(ULRE.Scene.Core ULRE.Scene.Assets ULRE.Scene.Vulkan
+ulre_codegen_bind(ULRE.Scene.Core ULRE.Asset.Data ULRE.Scene.Vulkan
                   ULRE.ECS.Core ULRE.ECS.Render ULRE.ECS.Render.Vulkan
                   ULRE.Work ULRE.Render.Vulkan ULRE.InlineGeometry
                   ULRE.WorldAssembly

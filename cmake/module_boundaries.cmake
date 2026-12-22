@@ -21,7 +21,7 @@ endif()
 ulre_assert_no_link(ULRE.Render.Vulkan "ULRE\\.(ECS|Scene\\.|Render\\.DebugBridge|ShaderMaterialData|ShaderProgramBuild|ShaderCompiler)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.Render.DebugBridge "ULRE\\.(ShaderMaterialData|ShaderProgramBuild|ShaderCompiler)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.Scene.Core "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Assets|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
-ulre_assert_no_link(ULRE.Scene.Assets "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.Asset.Data "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.Scene.Vulkan "ULRE\\.(ECS|Render\\.DebugBridge)|${_ulre_no_assembly_upward}")
 # ECS.Core may depend on the header-only backend-neutral Render.Contracts (e.g. ViewportInfo).
 ulre_assert_no_link(ULRE.ECS.Core "ULRE\\.(Render\\.(Vulkan|DebugBridge)|RENDER\\.|Scene\\.)|${_ulre_no_assembly_upward}")

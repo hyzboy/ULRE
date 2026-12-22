@@ -1,4 +1,13 @@
 {
   "version": 1,
-  "transitions": []
+  "transitions": [
+    {
+      "kind": "target",
+      "legacy": "ULRE.Scene.Assets",
+      "replacement": "ULRE.Asset.Data",
+      "owner_task": "A01",
+      "callers": ["External consumers of the published ULRE.Scene.Assets target"],
+      "removal_condition": "Remove the alias in M02 after all consumers use ULRE.Asset.Data"
+    }
+  ]
 }

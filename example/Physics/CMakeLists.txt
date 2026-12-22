@@ -18,4 +18,4 @@ ulre_example_project(Physics04RaycastSensor
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(PhysicsCollisionExample
     SOURCES PhysicsCollisionExample.cpp ../Shared/AssetProbe.h
-    LIBS ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Scene.Assets CMCore CMCoreType ${HGL_MATH_LIB})
+    LIBS ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Asset.Data CMCore CMCoreType ${HGL_MATH_LIB})

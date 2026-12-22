@@ -448,7 +448,7 @@ def main() -> int:
         ("ULRE.Render.Vulkan", render_vulkan, ["hgl/scene/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Scene/", "src/ecs/", "src/Render/DebugBridge/"], set(), False),
         ("ULRE.Render.DebugBridge", debug_bridge, ["hgl/scene/", "src/Scene/"], set(), True),
         ("ULRE.Scene.Core", scene_core, ["hgl/render/vulkan/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Render/", "src/ecs/"], scene_assets | scene_vulkan, False),
-        ("ULRE.Scene.Assets", scene_assets, ["hgl/render/vulkan/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Render/", "src/ecs/"], scene_vulkan, False),
+        ("ULRE.Asset.Data", scene_assets, ["hgl/render/vulkan/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Render/", "src/ecs/"], scene_vulkan, False),
         ("ULRE.Scene.Vulkan", scene_vulkan, ["hgl/ecs/", "hgl/render/diagnostics/", "src/ecs/", "src/Render/DebugBridge/"], set(), False),
         ("ULRE.ECS.Core", ecs_core, ["hgl/render/vulkan/", "hgl/scene/", "hgl/render/diagnostics/", "src/Render/", "src/Scene/"], set(), False),
         ("ULRE.ECS.Render", ecs_render, ["hgl/render/vulkan/", "hgl/render/diagnostics/", "src/Render/"], scene_vulkan | ecs_render_vulkan, False),
@@ -515,7 +515,7 @@ def main() -> int:
 
     print("Module boundary check passed "
           f"(Contracts={len(contract_files)}, Render.Vulkan={len(render_vulkan)}, "
-          f"Scene.Core={len(scene_core)}, Scene.Assets={len(scene_assets)}, Scene.Vulkan={len(scene_vulkan)}, "
+          f"Scene.Core={len(scene_core)}, Asset.Data={len(scene_assets)}, Scene.Vulkan={len(scene_vulkan)}, "
           f"ECS.Core={len(ecs_core)}, ECS.Render={len(ecs_render)}, ECS.Render.Vulkan={len(ecs_render_vulkan)}, "
           f"ShaderRuntimeContract={len(runtime_contract_files)}, ShaderCompiler={len(compiler_files)}, "
           f"ShaderMaterialData={len(material_data_files)}, ShaderProgramBuild={len(program_build_files)}).")

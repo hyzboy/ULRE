@@ -12,7 +12,7 @@ ulre_example_project(RenderToTextureColorDepth
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(MultiWindowRT
     SOURCES MultiWindowRT.cpp
-    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.ShaderMaterialData CMCore CMMath CMCoreType CMHash ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Asset.Data ULRE.ShaderMaterialData CMCore CMMath CMCoreType CMHash ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(MultiframeTargets
     SOURCES MultiframeTargets.cpp

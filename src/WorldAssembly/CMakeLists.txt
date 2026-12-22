@@ -1,4 +1,4 @@
-﻿set(WORLD_ASSEMBLY_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/world/assembly)
+set(WORLD_ASSEMBLY_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/world/assembly)
 
 file(GLOB_RECURSE WORLD_ASSEMBLY_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
@@ -35,7 +35,7 @@ target_link_libraries(ULRE.WorldAssembly
         ULRE.Render.Vulkan
     PRIVATE
         ULRE.Scene.Core
-        ULRE.Scene.Assets
+        ULRE.Asset.Data
         ULRE.Scene.Vulkan)
 
 if(BUILD_TESTING)

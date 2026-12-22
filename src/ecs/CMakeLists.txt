@@ -176,7 +176,7 @@ target_link_libraries(ULRE.ECS.Render
     PUBLIC
         ULRE.ECS.Core
         ULRE.Scene.Core
-        ULRE.Scene.Assets
+        ULRE.Asset.Data
         ULRE.Render.Contracts
         ULRE.ShaderMaterialData
         CMCore
@@ -1007,7 +1007,7 @@ add_ecs_test(TestAssetLoadGraph tests/TestAssetLoadGraph.cpp)
 add_ecs_test(TestModelDependencyExtractor tests/TestModelDependencyExtractor.cpp)
 
 # 包级二进制摘要索引契约：只用资产层，不链接引擎或 Vulkan 后端。
-add_ulre_unit_test(TestPackSummary tests/TestPackSummary.cpp LIBS ULRE.Scene.Assets CMAssetsManage)
+add_ulre_unit_test(TestPackSummary tests/TestPackSummary.cpp LIBS ULRE.Asset.Data CMAssetsManage)
 
 # GLSL 文本批次入口：只用材质数据层验证读取/解析计数及依赖收尾。
 add_ulre_unit_test(TestGlslModuleTextIngress tests/TestGlslModuleTextIngress.cpp LIBS ULRE.ShaderMaterialData)
@@ -1030,7 +1030,7 @@ if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
 endif()
 
 # ShaderLibrary 来源路由与包/物理回退边界：只依赖 Scene.Assets。
-add_ulre_unit_test(TestShaderLibrarySource tests/TestShaderLibrarySource.cpp LIBS ULRE.Scene.Assets)
+add_ulre_unit_test(TestShaderLibrarySource tests/TestShaderLibrarySource.cpp LIBS ULRE.Asset.Data)
 if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
     add_test(
         NAME TestShaderLibrarySource
@@ -1067,7 +1067,7 @@ add_ecs_test(TestStaticMeshModelProgressive tests/TestStaticMeshModelProgressive
 add_ecs_test(TestMaterialTextureFallback tests/TestMaterialTextureFallback.cpp)
 
 # 阶段四判据：包裹取流统一进 LoadedFileManager（索引优先解析、挂载根查询、字节源取流、失败与合并语义）
-add_ulre_unit_test(TestAssetURIByteSource tests/TestAssetURIByteSource.cpp LIBS ULRE.Scene.Assets CMAssetsManage)
+add_ulre_unit_test(TestAssetURIByteSource tests/TestAssetURIByteSource.cpp LIBS ULRE.Asset.Data CMAssetsManage)
 
 # 落地T2判据：GPU 模型引用/批次组件语义 + 动静 TRS 接入约定（不碰设备）
 add_ecs_test(TestGPUModelComponents tests/TestGPUModelComponents.cpp)
