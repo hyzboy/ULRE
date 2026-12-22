@@ -27,6 +27,7 @@
 #include <hgl/mtl/SamplerPreset.h>
 #include "builder/MaterialResourceManifestBuilder.h"
 #include "builder/MaterialProgramAssembler.h"
+#include "contract/MaterialNormalPolicy.h"
 
 #include <hgl/io/FileInputStream.h>
 #include <cstring>
@@ -130,6 +131,7 @@ namespace hgl::mtl
         bool ResolvePurposeAndCoverage(
             const ResolvedMaterial &definition,
             const MaterialBuildRequest &request,
+            const MaterialCoverageContract &effective_coverage,
             MaterialProgramAssemblyPlan &plan)
         {
             plan.purpose = request.shader_program_purpose;
@@ -141,13 +143,7 @@ namespace hgl::mtl
                    definition.domain_name.c_str());
                 return false;
             }
-            if (!BuildMaterialCoverageContract(
-                    definition,
-                    request.recipe,
-                    resolved_request,
-                    plan.purpose,
-                    plan.coverage))
-                return false;
+            plan.coverage = effective_coverage;
 
             {
                 if ((plan.purpose == ShaderProgramPurpose::DepthOnly
@@ -1038,21 +1034,28 @@ namespace hgl::mtl
         // `MaterialRequiresVertexNormal` / `MaterialToleratesFaceNormalFallback`）—— 同一个
         // 判据还要被 ECS 渲染层用来判定几何顶点格式错配并回退错误棋盘格，两处口径必须同源。
 
-        /// 归一化「法线从哪来」，两条路：
-        ///   · 顶点格式有 Normal ⇒ 走顶点法线（补齐 Normal 需求 + `HGL_MATERIAL_HAS_VERTEX_NORMAL`）；
-        ///   · 顶点格式没有 Normal ⇒ 面法线降级（剥 N/T/B 需求 + `HGL_MATERIAL_FACE_NORMAL_FALLBACK`）。
+        /// 归一化「法线从哪来」，由用途与覆盖契约共享策略决定是否需要法线：
+        ///   · 需要法线且顶点格式有 Normal ⇒ 走顶点法线（补齐 Normal 需求 + `HGL_MATERIAL_HAS_VERTEX_NORMAL`）；
+        ///   · 需要法线且顶点格式没有 Normal ⇒ 面法线降级（剥 N/T/B 需求 + `HGL_MATERIAL_FACE_NORMAL_FALLBACK`）；
+        ///   · 当前用途与覆盖都不消费法线 ⇒ 不添加需求/宏，由后续 varying 裁剪清除无关输出。
         bool PrepareResolvedDefinition(
             const ResolvedMaterial &definition,
             const MaterialBuildRequest &request,
+            const ShaderProgramPurpose purpose,
+            const MaterialCoverageContract &coverage,
             ResolvedMaterial &out_resolved_definition)
         {
             out_resolved_definition = definition;
 
-            if (!request.vertex_input.has_format
-             || !MaterialWantsNormalLighting(definition))
+            const detail::MaterialNormalBuildPolicy normal_policy =
+                detail::ResolveMaterialNormalBuildPolicy(
+                    definition, request, purpose, coverage);
+
+            if (!normal_policy.needs_normal
+             || !request.vertex_input.has_format)
                 return !out_resolved_definition.vertex_semantic_requirements.IsEmpty();
 
-            if (request.vertex_input.HasSemantic(::hgl::render::VertexSemantic::Normal))
+            if (normal_policy.vertex_normal_present)
             {
                 out_resolved_definition.vertex_varying.emit_world_normal = true;
                 if (!HasVertexSemanticRequirement(
@@ -1068,7 +1071,7 @@ namespace hgl::mtl
                 return !out_resolved_definition.vertex_semantic_requirements.IsEmpty();
             }
 
-            // ── 面法线降级（顶点缺法线，但材质要法线光照）────────────────────
+            // ── 面法线降级（顶点缺法线，但当前用途/覆盖需要法线）────────────────
             //
             // 顶点格式没有 Normal 语义时，绝不能保留 Normal/Tangent/Bitangent 需求：
             // `stream_ntb*.glsl` 会按 ABI 从顶点 SSBO 的 Normal 槽取数，而那条通道根本没上传
@@ -1099,7 +1102,7 @@ namespace hgl::mtl
                 "HGL_MATERIAL_FACE_NORMAL_FALLBACK");
 
             // 容忍者（棋盘格）静默；必须顶点法线却走到这里 = ECS 层漏判 ⇒ 出声。
-            if (MaterialRequiresVertexNormal(definition))
+            if (normal_policy.requires_vertex_normal)
             {
                 MLogErrorF(MtlShaderBuild,"[MaterialProgramAssembler] 材质 {} 必须要顶点法线（normal_mode={}，ntb_module={}），但几何顶点格式缺少 Normal 语义 => 兜底降级为三角形面法线光照（cross(dFdx,dFdy)）。这是**几何顶点格式错配**，正常应已由 ECS 渲染层回退为错误棋盘格",
                     definition.domain_name.c_str(),
@@ -1394,8 +1397,26 @@ namespace hgl::mtl
         const FixedStageInputs &fixed)
     {
         s_last_material_program_assembly_error.Clear();
+
+        // 覆盖契约必须从原始定义推导；法线归一化会改写 varying/默认需求。
+        MaterialCoverageContract coverage{};
+        if (!BuildMaterialCoverageContract(
+                definition,
+                request.recipe,
+                request.render_template_request,
+                request.shader_program_purpose,
+                coverage))
+        {
+            s_last_material_program_assembly_error = "material coverage contract failed";
+            MLogErrorF(MtlShaderBuild,"[MaterialProgramAssembler] Material coverage contract failed: name={}",
+                      definition.domain_name.c_str());
+            return nullptr;
+        }
+
         ResolvedMaterial resolved_definition;
-        if (!PrepareResolvedDefinition(definition, request, resolved_definition))
+        if (!PrepareResolvedDefinition(
+                definition, request, request.shader_program_purpose,
+                coverage, resolved_definition))
         {
             s_last_material_program_assembly_error = "semantic_contract invalid";
             MLogErrorF(MtlShaderBuild,"[MaterialProgramAssembler] Generic material contract invalid: name={} semantic_requirements={}",
@@ -1410,7 +1431,7 @@ namespace hgl::mtl
         // Lines 走 LineQuad，其余走 VertexPassthrough）
         plan.primitive_type = request.primitive_type;
 
-        if (!ResolvePurposeAndCoverage(resolved_definition, request, plan))
+        if (!ResolvePurposeAndCoverage(resolved_definition, request, coverage, plan))
         {
             if (s_last_material_program_assembly_error.IsEmpty())
                 s_last_material_program_assembly_error = "ResolvePurposeAndCoverage failed";

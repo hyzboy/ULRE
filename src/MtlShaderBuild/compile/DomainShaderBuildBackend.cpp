@@ -48,6 +48,7 @@
 #include <hgl/util/hash/FNV1a.h>
 
 #include "builder/MaterialProgramAssembler.h"
+#include "contract/MaterialNormalPolicy.h"
 #include "ShaderProgramBuildBackendInstall.h"
 
 #include <cstdio>
@@ -168,35 +169,6 @@ namespace hgl::mtl
 
     namespace
     {
-        /// 顶点格式没有 Normal 但材质要法线光照 ⇒ 主着色器要算面法线。
-        /// 判据与 `MaterialProgramAssembler::PrepareResolvedDefinition` 同源
-        /// （`MaterialWantsNormalLighting` + 顶点格式），两处必须一致：那边决定
-        /// 顶点阶段是否剥掉 N/T/B 需求，这边决定片段阶段要不要 dFdx/dFdy。
-        bool ResolveFaceNormalFallback(
-            const ResolvedMaterial &definition,
-            const MaterialBuildRequest &request) noexcept
-        {
-            if (!request.vertex_input.has_format
-             || !MaterialWantsNormalLighting(definition))
-                return false;
-
-            return !request.vertex_input.HasSemantic(::hgl::render::VertexSemantic::Normal);
-        }
-
-        /// 与 `ResolveFaceNormalFallback` 同判据的互补分支：顶点格式**有** Normal。
-        /// 口径直接对齐 `MaterialProgramAssembler::PrepareResolvedDefinition` ——
-        /// 那里两条路各自 push 一个 compile_define，这里必须发同样的宏。
-        bool ResolveVertexNormalPresent(
-            const ResolvedMaterial &definition,
-            const MaterialBuildRequest &request) noexcept
-        {
-            if (!request.vertex_input.has_format
-             || !MaterialWantsNormalLighting(definition))
-                return false;
-
-            return request.vertex_input.HasSemantic(::hgl::render::VertexSemantic::Normal);
-        }
-
         /// 模板里是否真的挂了 shadow provider 槽。只有挂了的主着色器才会
         /// include `module/provider/shadow/shadow_pcf.glsl`，也只有它需要 PCF 宏。
         bool HasShadowProviderSlot(const MaterialBuildRequest &request) noexcept
@@ -272,8 +244,22 @@ namespace hgl::mtl
             // shadow_pcf_poisson_taps / shadow_normal_offset 用 DomainOptionsInput
             // 的默认值（16 / 1）——与历史上生成器侧的两个常量一致。
 
-            input.face_normal_fallback = ResolveFaceNormalFallback(definition, request);
-            input.vertex_normal_present = ResolveVertexNormalPresent(definition, request);
+            // 覆盖与法线策略必须从原始定义推导，和装配器共用同一结论。
+            MaterialCoverageContract coverage{};
+            if (!BuildMaterialCoverageContract(
+                    definition, request.recipe,
+                    request.render_template_request, purpose, coverage))
+            {
+                DomainBuildFailed(u8"[DomainBackend] 材质覆盖契约推导失败：%s",
+                    definition.domain_name.c_str());
+                return false;
+            }
+
+            const detail::MaterialNormalBuildPolicy normal_policy =
+                detail::ResolveMaterialNormalBuildPolicy(
+                    definition, request, purpose, coverage);
+            input.face_normal_fallback = normal_policy.face_normal_fallback;
+            input.vertex_normal_present = normal_policy.vertex_normal_present;
 
             // 材质源贴图的投影表示（2D / cubemap / 八面体展开图）。
             // 只有**经 material_source_texture 采样**的模板才走 SampleMaterialProjected；
@@ -306,8 +292,13 @@ namespace hgl::mtl
             definition_defines.reserve(definition.compile_defines.size());
             for (const std::string &name : definition.compile_defines)
             {
-                if (!name.empty())
-                    definition_defines.push_back(name.c_str());
+                // 这两个宏只能由统一法线策略按当前用途/覆盖发射；过滤掉
+                // 调用方可能传入的已归一化定义中的旧标记，避免重复或 stale。
+                if (name.empty()
+                 || name == "HGL_MATERIAL_FACE_NORMAL_FALLBACK"
+                 || name == "HGL_MATERIAL_HAS_VERTEX_NORMAL")
+                    continue;
+                definition_defines.push_back(name.c_str());
             }
             if (!definition_defines.empty())
             {
