@@ -2610,6 +2610,7 @@ namespace gate
     GateResult RunMaterialSemanticABIParityCase();
     GateResult RunMaterialVertexABICharacterizationCase();
     GateResult RunMaterialVertexABIResolutionCase();
+    GateResult RunMaterialNormalPolicyCase();
     GateResult RunMaterializationSharedInstanceCase();
     GateResult RunMeshDrawParamsHeadParityCase();
     GateResult RunModuleIncludeDeclarationContractCase();

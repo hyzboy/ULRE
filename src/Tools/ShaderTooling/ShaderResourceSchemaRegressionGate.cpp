@@ -133,6 +133,7 @@ int main(const int argc, char **argv)
     if (run_descriptor) results.push_back(RunGlobalSSBOBindingKeyCase());
     if (run_materialization) results.push_back(RunResolvedMaterialRenderStateCase());
     if (run_materialization) results.push_back(RunMaterialVertexABIResolutionCase());
+    if (run_materialization) results.push_back(RunMaterialNormalPolicyCase());
     if (run_materialization) results.push_back(RunMaterialRecipeParseDetailCase());
     if (run_materialization) results.push_back(RunMaterialDomainContractCase());
     if (run_materialization) results.push_back(RunMaterialLibraryContractCase());

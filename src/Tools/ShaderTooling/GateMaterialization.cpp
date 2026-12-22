@@ -1,5 +1,6 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 materialization 的 case 实现。
 #include "GateTestSupport.h"
+#include <hgl/mtl/ShaderKeyUtility.h>
 
 #include <hgl/mtl/MaterialRecipeSpec.h>
 #include <hgl/scene/vulkan/assets/MaterialRuntimeBinding.h>
@@ -1593,6 +1594,466 @@ namespace gate
             result.diagnostics.emplace_back("empty sampler list must produce no macros");
         if (!mtl::BuildSamplerMacros({ "" }).empty())
             result.diagnostics.emplace_back("empty sampler name must be skipped");
+
+        result.passed = result.diagnostics.empty();
+        return result;
+    }
+
+    /// 生产法线策略回归：选项、装配捕获、ABI/阶段间接口与阶段键必须同源。
+    GateResult RunMaterialNormalPolicyCase()
+    {
+        GateResult result;
+        result.name = "N.material-normal-policy";
+
+        auto contains = [](const std::string &text, const char *needle)
+        {
+            return text.find(needle) != std::string::npos;
+        };
+        auto add_check = [&](const char *label, const bool ok, const char *message)
+        {
+            if (!ok)
+                result.diagnostics.emplace_back(std::string(label) + ": " + message);
+        };
+
+        struct NormalCase
+        {
+            std::string setup_error;
+            std::string error;
+            AnsiString options;
+            AnsiString mesh_options;
+            AnsiString common_options;
+            mtl::ShaderLinkSpec link{};
+            bool fixed_ok = false;
+            bool digest_matches = false;
+            bool built = false;
+            bool has_link = false;
+        };
+
+        auto evaluate = [&](const mtl::MaterialDomain domain,
+                            const mtl::ShaderProgramPurpose purpose,
+                            const scene::GeometryVertexFormat *geometry,
+                            const bool alpha_test,
+                            const bool dither,
+                            const char *source_override,
+                            const bool force_world_normal_varying,
+                            const bool template_mismatch,
+                            const bool attempt_assembly,
+                            const bool uv_only_varying = false) -> NormalCase
+        {
+            NormalCase out;
+            mtl::MaterialRecipe recipe{};
+            recipe.domain = domain;
+            recipe.render_state_overrides.has_alpha_test = true;
+            recipe.render_state_overrides.alpha_test = alpha_test;
+            recipe.render_state_overrides.has_alpha_cutoff = true;
+            recipe.render_state_overrides.alpha_cutoff = 0.5f;
+            recipe.render_state_overrides.has_dither = true;
+            recipe.render_state_overrides.dither = dither;
+
+            mtl::ResolvedMaterial definition{};
+            if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
+            {
+                out.setup_error = "ResolveMaterialFromRecipe failed";
+                return out;
+            }
+            if (source_override)
+                definition.material_source_module_name = source_override;
+            if (uv_only_varying)
+            {
+                definition.vertex_varying = {};
+                definition.vertex_varying.emit_uv0 = true;
+            }
+            if (force_world_normal_varying)
+                definition.vertex_varying.emit_world_normal = true;
+
+            mtl::MaterialBuildRequest request{};
+            request.recipe = recipe;
+            request.shader_program_purpose = purpose;
+            if (geometry)
+                request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(*geometry);
+
+            if (!mtl::SelectScenePassProfileRequest(
+                    definition, purpose, recipe,
+                    request.render_template_request, nullptr))
+            {
+                out.setup_error = "SelectScenePassProfileRequest failed";
+                return out;
+            }
+            if (!mtl::AppendMaterialPassProfileRoots(
+                    definition, request.render_template_request))
+            {
+                out.setup_error = "AppendMaterialPassProfileRoots failed";
+                return out;
+            }
+            if (template_mismatch)
+                request.render_template_request.profile_id =
+                    mtl::PassProfileID::ShadowCasterOpaque;
+
+            if (!mtl::EmitDomainOptionsForDefinition(
+                    definition, request, domain, purpose, out.options))
+            {
+                out.setup_error = "EmitDomainOptionsForDefinition failed";
+                return out;
+            }
+
+            mtl::FixedFragmentSource fixed{};
+            if (!mtl::ResolveFixedFragmentSource(definition, request, fixed))
+            {
+                out.setup_error = "ResolveFixedFragmentSource failed";
+                return out;
+            }
+            out.fixed_ok = true;
+            out.digest_matches =
+                fixed.options_digest == mtl::HashFinalShaderSource(
+                    out.options.c_str(),
+                    static_cast<size_t>(out.options.Length()));
+            if (!out.digest_matches)
+            {
+                out.setup_error = "fixed options digest differs from emitted options";
+                return out;
+            }
+
+            if (!attempt_assembly)
+                return out;
+
+            mtl::FixedStageInputs fixed_stage{};
+            fixed_stage.fragment_source = fixed.source.c_str();
+            fixed_stage.fragment_interface_hash = fixed.interface_hash;
+            fixed_stage.fragment_options_digest = fixed.options_digest;
+
+            mtl::MaterialBuildRequest deferred = request;
+            deferred.defer_finalize = true;
+            mtl::MaterialProgramBuildCapture capture{};
+            std::unique_ptr<mtl::ShaderBuildContext> ctx(
+                mtl::AssembleMaterialProgram(
+                    nullptr, deferred, definition, &capture, fixed_stage));
+            if (!ctx)
+            {
+                out.error = GetLastMaterialProgramAssemblyError().c_str();
+                return out;
+            }
+
+            out.built = true;
+            out.has_link = ctx->HasProgramLink();
+            if (out.has_link)
+                out.link = ctx->GetProgramLink();
+            out.mesh_options = capture.mesh_options;
+            out.common_options = capture.interstage_varying_options;
+            return out;
+        };
+
+        auto require_built = [&](const char *label, const NormalCase &r)
+        {
+            add_check(label, r.setup_error.empty(),
+                      (std::string("setup failed: ") + r.setup_error).c_str());
+            add_check(label, r.fixed_ok && r.digest_matches,
+                      "production fixed fragment options were not consistent");
+            add_check(label, r.built,
+                      (std::string("assembly failed: ") + r.error).c_str());
+            add_check(label, r.has_link, "assembled context has no program link");
+        };
+
+        auto as_text = [](const AnsiString &value)
+        {
+            return std::string(value.c_str());
+        };
+
+        static const char kFallbackMacro[] =
+            "#define HGL_MATERIAL_FACE_NORMAL_FALLBACK 1";
+        static const char kVertexNormalMacro[] =
+            "#define HGL_MATERIAL_HAS_VERTEX_NORMAL 1";
+        static const char kWorldNormalVarying[] =
+            "#define HGL_VARYING_WORLD_NORMAL 1";
+        static const char kWorldPosVarying[] =
+            "#define HGL_VARYING_WORLD_POS 1";
+        static const char kUvVarying[] =
+            "#define HGL_VARYING_UV0 1";
+        static const char kDataIndexVarying[] =
+            "#define HGL_VARYING_DATA_INDEX_ID 1";
+        static const char kStreamNtb[] =
+            "#include \"module/vertex/stream_ntb.glsl\"";
+
+        scene::GeometryVertexFormat lit{};
+        lit.Add(::hgl::render::VertexSemantic::Position, VF_V3F, 0, 0);
+        lit.Add(::hgl::render::VertexSemantic::TexCoord, VF_V2F, 0, 0);
+        lit.Add(::hgl::render::VertexSemantic::Normal, VF_V3F, 0, 0);
+        lit.Add(::hgl::render::VertexSemantic::Tangent, VF_V3F, 0, 0);
+        lit.Add(::hgl::render::VertexSemantic::Bitangent, VF_V3F, 0, 0);
+
+        scene::GeometryVertexFormat lit_without_normal{};
+        lit_without_normal.Add(::hgl::render::VertexSemantic::Position, VF_V3F, 0, 0);
+        lit_without_normal.Add(::hgl::render::VertexSemantic::TexCoord, VF_V2F, 0, 0);
+        lit_without_normal.Add(::hgl::render::VertexSemantic::Tangent, VF_V3F, 0, 0);
+        lit_without_normal.Add(::hgl::render::VertexSemantic::Bitangent, VF_V3F, 0, 0);
+
+        scene::GeometryVertexFormat checker_with_normal{};
+        checker_with_normal.Add(::hgl::render::VertexSemantic::Position, VF_V3F, 0, 0);
+        checker_with_normal.Add(::hgl::render::VertexSemantic::Normal, VF_V3F, 0, 0);
+        scene::GeometryVertexFormat checker_without_normal{};
+        checker_without_normal.Add(::hgl::render::VertexSemantic::Position, VF_V3F, 0, 0);
+
+        // 前向光照：有法线继续走顶点法线，无法线保留降级/错配语义。
+        const NormalCase fwd_normal = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::ForwardColor, &lit, false, false,
+            nullptr, false, false, true);
+        require_built("forward/normal", fwd_normal);
+        const std::string fwd_normal_options = as_text(fwd_normal.options);
+        const std::string fwd_normal_mesh = as_text(fwd_normal.mesh_options);
+        const std::string fwd_normal_common = as_text(fwd_normal.common_options);
+        add_check("forward/normal",
+                  contains(fwd_normal_options, kVertexNormalMacro)
+               && !contains(fwd_normal_options, kFallbackMacro),
+                  "must emit vertex-normal macro without fallback");
+        add_check("forward/normal", contains(fwd_normal_mesh, kStreamNtb),
+                  "must decode normal vertex stream");
+        add_check("forward/normal", contains(fwd_normal_common, kWorldNormalVarying),
+                  "must keep WorldNormal varying");
+
+        const NormalCase fwd_missing = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::ForwardColor, &lit_without_normal, false, false,
+            nullptr, false, false, true);
+        require_built("forward/missing-normal", fwd_missing);
+        const std::string fwd_missing_options = as_text(fwd_missing.options);
+        const std::string fwd_missing_mesh = as_text(fwd_missing.mesh_options);
+        const std::string fwd_missing_common = as_text(fwd_missing.common_options);
+        add_check("forward/missing-normal",
+                  contains(fwd_missing_options, kFallbackMacro)
+               && !contains(fwd_missing_options, kVertexNormalMacro),
+                  "must preserve face-normal fallback macro");
+        add_check("forward/missing-normal",
+                  !contains(fwd_missing_mesh, kStreamNtb),
+                  "must not decode an unavailable Normal stream");
+        add_check("forward/missing-normal",
+                  contains(fwd_missing_common, kWorldPosVarying)
+               && !contains(fwd_missing_common, kWorldNormalVarying),
+                  "fallback must emit world position, not world normal");
+
+        mtl::ResolvedMaterial lit_definition{};
+        mtl::MaterialRecipe lit_recipe{};
+        lit_recipe.domain = mtl::MaterialDomain::StandardOpaque;
+        if (mtl::ResolveMaterialFromRecipe(lit_recipe, lit_definition))
+        {
+            mtl::MaterialGeometryFacts mismatch{};
+            mismatch.has_geometry_format = true;
+            mismatch.has_vertex_normal = false;
+            mismatch.has_texture_coord = true;
+            add_check("forward/missing-normal-classification",
+                      mtl::ClassifyMaterialGeometryError(lit_definition, mismatch)
+                          == mtl::MaterialErrorKind::MissingVertexNormal,
+                      "forward missing-normal mismatch must still classify");
+        }
+        else
+        {
+            result.diagnostics.emplace_back(
+                "forward/missing-normal-classification: definition unavailable");
+        }
+
+        // 不透明深度/阴影不消费法线：有/无 Normal 都不产生宏、法线流或 WorldNormal。
+        for (const mtl::ShaderProgramPurpose purpose : {
+                 mtl::ShaderProgramPurpose::DepthOnly,
+                 mtl::ShaderProgramPurpose::ShadowDepth })
+        {
+            const char *purpose_name =
+                purpose == mtl::ShaderProgramPurpose::DepthOnly
+                    ? "depth-opaque" : "shadow-opaque";
+            for (const bool with_normal : { true, false })
+            {
+                const char *label = with_normal
+                    ? "normal-present" : "normal-missing";
+                const NormalCase r = evaluate(
+                    mtl::MaterialDomain::StandardOpaque, purpose,
+                    with_normal ? &lit : &lit_without_normal,
+                    false, false, nullptr, false, false, true);
+                const std::string tag = std::string(purpose_name) + "/" + label;
+                require_built(tag.c_str(), r);
+                const std::string options = as_text(r.options);
+                const std::string mesh = as_text(r.mesh_options);
+                const std::string common = as_text(r.common_options);
+                add_check(tag.c_str(),
+                          !contains(options, kFallbackMacro)
+                       && !contains(options, kVertexNormalMacro)
+                       && !contains(mesh, kStreamNtb)
+                       && !contains(common, kWorldNormalVarying),
+                          "depth without coverage must omit normal macros/stream/varying");
+            }
+        }
+
+        // 遮罩深度：覆盖需要 UV/DataIndexID 时保留它们，但不因材质原本要光照而带法线。
+        const NormalCase masked_alpha = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::ShadowDepth, &lit, true, false,
+            nullptr, false, false, true);
+        require_built("shadow-masked/alpha", masked_alpha);
+        const std::string masked_alpha_options = as_text(masked_alpha.options);
+        const std::string masked_alpha_mesh = as_text(masked_alpha.mesh_options);
+        const std::string masked_alpha_common = as_text(masked_alpha.common_options);
+        add_check("shadow-masked/alpha",
+                  contains(masked_alpha_options, "#define HGL_ALPHA_TEST 1")
+               && contains(masked_alpha_options, "#define HGL_ALPHA_CUTOFF 0.500000")
+               && !contains(masked_alpha_options, kFallbackMacro)
+               && !contains(masked_alpha_options, kVertexNormalMacro),
+                  "must emit alpha coverage without normal macros");
+        add_check("shadow-masked/alpha",
+                  contains(masked_alpha_common, kUvVarying)
+               && contains(masked_alpha_common, kDataIndexVarying)
+               && !contains(masked_alpha_common, kWorldNormalVarying)
+               && !contains(masked_alpha_mesh, kStreamNtb),
+                  "must retain UV/DataIndexID coverage and omit normal stream/varying");
+
+        const NormalCase masked_dither = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::ShadowDepth, &lit, false, true,
+            nullptr, false, false, true);
+        require_built("shadow-masked/dither", masked_dither);
+        const std::string masked_dither_options = as_text(masked_dither.options);
+        add_check("shadow-masked/dither",
+                  contains(masked_dither_options, "#define HGL_ALPHA_DITHER 1")
+               && !contains(masked_dither_options, "#define HGL_ALPHA_TEST 1")
+               && !contains(masked_dither_options, kFallbackMacro)
+               && !contains(masked_dither_options, kVertexNormalMacro),
+                  "dither must emit its own coverage macro without normal macros");
+
+        const NormalCase masked_both = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::ShadowDepth, &lit, true, true,
+            nullptr, false, false, true);
+        require_built("shadow-masked/alpha+dither", masked_both);
+        const std::string masked_both_options = as_text(masked_both.options);
+        add_check("shadow-masked/alpha+dither",
+                  contains(masked_both_options, "#define HGL_ALPHA_TEST 1")
+               && contains(masked_both_options, "#define HGL_ALPHA_DITHER 1")
+               && !contains(masked_both_options, kFallbackMacro)
+               && !contains(masked_both_options, kVertexNormalMacro),
+                  "combined coverage must emit both flags without normal macros");
+
+        // 同几何、同固定片元：alpha 与 dither 的片段键必须在 compile_inputs 上分开。
+        if (masked_alpha.has_link && masked_dither.has_link)
+        {
+            const mtl::ShaderStageKey &ak = masked_alpha.link.fragment_stage;
+            const mtl::ShaderStageKey &dk = masked_dither.link.fragment_stage;
+            add_check("shadow-masked/key",
+                      ak.definition_hash == dk.definition_hash
+                   && ak.interface_hash == dk.interface_hash
+                   && ak.compile_inputs_hash != dk.compile_inputs_hash
+                   && masked_alpha.link.BuildKey().GetDigest()
+                        != masked_dither.link.BuildKey().GetDigest(),
+                      "options differences must change fragment compile input/program key");
+        }
+
+        const NormalCase depth_masked_missing = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::DepthOnly, &lit_without_normal, true, false,
+            nullptr, false, false, true);
+        require_built("depth-masked/missing-normal", depth_masked_missing);
+        const std::string depth_masked_options = as_text(depth_masked_missing.options);
+        const std::string depth_masked_mesh = as_text(depth_masked_missing.mesh_options);
+        const std::string depth_masked_common = as_text(depth_masked_missing.common_options);
+        add_check("depth-masked/missing-normal",
+                  contains(depth_masked_options, "#define HGL_ALPHA_TEST 1")
+               && !contains(depth_masked_options, kFallbackMacro)
+               && !contains(depth_masked_options, kVertexNormalMacro)
+               && !contains(depth_masked_mesh, kStreamNtb)
+               && contains(depth_masked_common, kUvVarying)
+               && contains(depth_masked_common, kDataIndexVarying)
+               && !contains(depth_masked_common, kWorldNormalVarying),
+                  "masked depth without WorldNormal coverage must not need normals");
+
+        // OptionalFaceFallback：前向仍按“有法线/无法线”切换两条既有路径。
+        const NormalCase checker_missing = evaluate(
+            mtl::MaterialDomain::Checker3D,
+            mtl::ShaderProgramPurpose::ForwardColor, &checker_without_normal, false, false,
+            nullptr, false, false, true);
+        require_built("checker/optional-fallback-missing", checker_missing);
+        const std::string checker_missing_options = as_text(checker_missing.options);
+        const std::string checker_missing_common = as_text(checker_missing.common_options);
+        add_check("checker/optional-fallback-missing",
+                  contains(checker_missing_options, kFallbackMacro)
+               && !contains(checker_missing_options, kVertexNormalMacro)
+               && contains(checker_missing_common, kWorldPosVarying)
+               && !contains(checker_missing_common, kWorldNormalVarying),
+                  "OptionalFaceFallback must keep silent face fallback");
+
+        const NormalCase checker_normal = evaluate(
+            mtl::MaterialDomain::Checker3D,
+            mtl::ShaderProgramPurpose::ForwardColor, &checker_with_normal, false, false,
+            nullptr, false, false, true);
+        require_built("checker/optional-fallback-present", checker_normal);
+        const std::string checker_normal_options = as_text(checker_normal.options);
+        const std::string checker_normal_mesh = as_text(checker_normal.mesh_options);
+        const std::string checker_normal_common = as_text(checker_normal.common_options);
+        add_check("checker/optional-fallback-present",
+                  contains(checker_normal_options, kVertexNormalMacro)
+               && !contains(checker_normal_options, kFallbackMacro)
+               && contains(checker_normal_mesh, kStreamNtb)
+               && contains(checker_normal_common, kWorldNormalVarying),
+                  "OptionalFaceFallback with vertex Normal must use vertex path");
+
+        // 无顶点格式：选项不得虚构 Normal 宏；完整 ABI 仍按既有规则拒绝。
+        for (const mtl::ShaderProgramPurpose purpose : {
+                 mtl::ShaderProgramPurpose::ForwardColor,
+                 mtl::ShaderProgramPurpose::ShadowDepth })
+        {
+            const NormalCase r = evaluate(
+                mtl::MaterialDomain::StandardOpaque, purpose, nullptr,
+                false, false, nullptr, false, false, false);
+            const std::string tag = purpose == mtl::ShaderProgramPurpose::ForwardColor
+                ? "no-format/forward" : "no-format/shadow";
+            add_check(tag.c_str(), r.setup_error.empty(),
+                      r.setup_error.c_str());
+            const std::string options = as_text(r.options);
+            add_check(tag.c_str(),
+                      r.fixed_ok && r.digest_matches
+                   && !contains(options, kFallbackMacro)
+                   && !contains(options, kVertexNormalMacro),
+                      "no-format options must not invent vertex/face normal macros");
+        }
+
+        // 未知材质源：覆盖从原始 varying 推导。
+        const NormalCase unknown_uv = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::ShadowDepth, &lit, true, false,
+            "material_source_checkerboard_2d", false, false, true, true);
+        require_built("unknown-source/uv", unknown_uv);
+        const std::string unknown_uv_options = as_text(unknown_uv.options);
+        const std::string unknown_uv_mesh = as_text(unknown_uv.mesh_options);
+        const std::string unknown_uv_common = as_text(unknown_uv.common_options);
+        add_check("unknown-source/uv",
+                  contains(unknown_uv_options, "#define HGL_ALPHA_TEST 1")
+               && !contains(unknown_uv_options, kFallbackMacro)
+               && !contains(unknown_uv_options, kVertexNormalMacro)
+               && contains(unknown_uv_common, kUvVarying)
+               && !contains(unknown_uv_common, kWorldNormalVarying)
+               && !contains(unknown_uv_mesh, kStreamNtb),
+                  "unknown UV-only source must keep UV coverage without normal consumption");
+
+        const NormalCase unknown_normal = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::ShadowDepth, &lit, true, false,
+            "material_source_debug_attribute", true, false, true);
+        require_built("unknown-source/world-normal", unknown_normal);
+        const std::string unknown_normal_options = as_text(unknown_normal.options);
+        const std::string unknown_normal_mesh = as_text(unknown_normal.mesh_options);
+        const std::string unknown_normal_common = as_text(unknown_normal.common_options);
+        add_check("unknown-source/world-normal",
+                  contains(unknown_normal_options, "#define HGL_ALPHA_TEST 1")
+               && contains(unknown_normal_options, kVertexNormalMacro)
+               && !contains(unknown_normal_options, kFallbackMacro)
+               && contains(unknown_normal_mesh, kStreamNtb)
+               && contains(unknown_normal_common, kWorldNormalVarying),
+                  "unknown source requiring WorldNormal must retain normal input/varying");
+
+        // 模板错配：alpha 覆盖必须走 ShadowCasterMasked，不能被误接受为 opaque。
+        const NormalCase mismatch = evaluate(
+            mtl::MaterialDomain::StandardOpaque,
+            mtl::ShaderProgramPurpose::ShadowDepth, &lit, true, false,
+            nullptr, false, true, true);
+        add_check("template-mismatch",
+                  mismatch.setup_error.empty()
+               && !mismatch.built
+               && !mismatch.error.empty(),
+                  "masked depth request paired with opaque profile must be rejected");
 
         result.passed = result.diagnostics.empty();
         return result;
