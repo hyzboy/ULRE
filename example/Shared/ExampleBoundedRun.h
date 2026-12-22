@@ -5,11 +5,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-using namespace hgl::app;
-using namespace hgl::render;
-#include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
-using namespace hgl::mtl;
 
 namespace ulre_example
 {

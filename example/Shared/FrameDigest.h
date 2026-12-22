@@ -23,6 +23,8 @@
 //     判据由 `kFrameDigestPinPixels` **一处**决定，且**两侧都编译**（台帐规矩 3：只读判断走 constexpr）。
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include "FrameDigestData.h"
+
 #include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/render/vulkan/Format.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
@@ -42,32 +44,6 @@ using namespace hgl::mtl;
 
 namespace ulre_example
 {
-    struct FrameDigest
-    {
-        uint32_t    width                 = 0;
-        uint32_t    height                = 0;
-        size_t      bytes                 = 0;
-        uint32_t    distinct_byte_values  = 0;      ///< 期望侧 = **下限**（不空转守卫）
-        uint64_t    fnv1a64               = 0;
-        const char *format_name           = "unknown";
-        float       mean_luma             = 0.0f;   ///< 平均相对亮度（Rec.709，0..1）
-        float       max_luma              = 0.0f;   ///< 最大相对亮度（0..1）
-    };
-
-    /// 是否把**像素摘要**（`fnv1a64`）计入判据：**Debug 钉 / Release 不钉**。
-    ///
-    /// 为什么：锚定常量在 Debug 拍；Release 的浮点/优化差异会让像素不同（实测 `GPUDrivenCull`
-    /// Release 冻结后仍稳定但 ≠ 锚定值）⇒ Release 钉像素 = 常红，与回归无关。
-    /// Release 仍钉：**尺寸 / 格式 / `distinct_byte_values` 下限** + 打印实测摘要供比对。
-    /// 口径出处：`doc/backlog.md` §3（自检门配置口径）+ 台帐 §2。
-    ///
-    /// 注：这里判的是**编译器自带**的 `NDEBUG`（不是台帐开关），故用 `#if defined(...)` 两分支取常量
-    /// —— 常量两侧都在，判据处不需要预处理分支（不会 rot）。
-    #if defined(NDEBUG)
-    inline constexpr bool kFrameDigestPinPixels = false;
-    #else
-    inline constexpr bool kFrameDigestPinPixels = true;
-    #endif
 
     /// 格式感知的亮度统计（Rec.709 相对亮度，0..1）。
     ///
