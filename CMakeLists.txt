@@ -288,6 +288,7 @@ ulre_codegen_bind(ULRE.Scene.Core ULRE.Scene.Assets ULRE.Scene.Vulkan
 # example/ 始终参与配置；各示例通过 ulre_example_project 的 CAPABILITIES 声明
 # 自身所需能力（例如 SHADER_PROGRAM_BUILD），发行形态只跳过不满足能力的目标。
 add_subdirectory(example)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/example_dependency_checks.cmake)
 
 # Qt + ULRE 集成示例（依赖 ULRE 主树 target 与 ${ULRE} 链接列表，
 # 故须在 add_subdirectory(src)/example 之后引入；源码位于 CMQT/examples）

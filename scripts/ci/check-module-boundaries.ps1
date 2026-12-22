@@ -23,6 +23,10 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $python.Source -B scripts\tests\test_module_links.py
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $python.Source -B scripts\check_example_dependencies.py --repo-root $RepoRoot
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $python.Source -B scripts\tests\test_example_dependencies.py
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 finally {
     Pop-Location

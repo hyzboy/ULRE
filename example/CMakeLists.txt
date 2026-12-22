@@ -20,6 +20,7 @@ endfunction()
 # 显式声明示例的源文件、直接依赖与所需可选能力；不隐式追加 ULRE::Engine。
 # CAPABILITIES 只描述目标存在所需的条件，不改写全局编译宏。
 function(ulre_example_project name)
+    set_property(GLOBAL APPEND PROPERTY ULRE_DECLARED_EXAMPLE_TARGETS ${name})
     cmake_parse_arguments(ULRE_EXAMPLE "" "" "SOURCES;LIBS;CAPABILITIES" ${ARGN})
     if(ULRE_EXAMPLE_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "ulre_example_project(${name}): unexpected arguments: ${ULRE_EXAMPLE_UNPARSED_ARGUMENTS}")
