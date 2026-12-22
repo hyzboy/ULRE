@@ -5,11 +5,12 @@
 #include <hgl/CoreType.h>
 #include <hgl/color/Color4f.h>
 #include <hgl/render/contracts/BufferAnnotation.h>
+#include <hgl/mtl/MaterialDataBlockSpec.h>
 
 namespace hgl::scene::ssbo
 {
-    constexpr float kDefaultLitMaterialNormalStrength = 0.35f;
-    constexpr float kDefaultLitMaterialFresnel = 0.04f;
+    using ::hgl::mtl::kDefaultLitMaterialNormalStrength;
+    using ::hgl::mtl::kDefaultLitMaterialFresnel;
 
     /// ⚠ 历史遗留：CPU 侧 Lit 材质参数镜像（GPU 行真源已迁到 `PBRSurfaceRow`，两者字段同形）。
     /// 标注为 CPU-only ⇒ 生成器**不**为它产生 GLSL / 序列化，只做登记。

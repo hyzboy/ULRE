@@ -44,10 +44,10 @@
  */
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/scene/assets/MaterialDataBlockSpec.h>
-#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/mtl/MaterialDataBlock.h>
+#include <hgl/mtl/MaterialDataBlockSpec.h>
 #include <hgl/mtl/MaterialDataBlockFile.h>
+#include <hgl/scene/assets/MaterialDataBlock.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/type/String.h>
 
 namespace hgl::mtl
@@ -65,9 +65,9 @@ namespace hgl::mtl
     {
     private:
 
-        scene::MaterialDataBlockSpec       spec;                   ///<授权形态（`MDB1` 来源时为空且 `has_spec == false`）
+        MaterialDataBlockSpec       spec;                   ///<授权形态（`MDB1` 来源时为空且 `has_spec == false`）
         bool                        has_spec = false;
-        MaterialDataBlock           block;                  ///<物理行 payload（自有）
+        scene::MaterialDataBlock    block;                  ///<Scene 物理行 payload（自有）
         MaterialDataBlockParseError parse_error;            ///<解析失败时的定位信息
 
         OSString                    source_path;            ///<来源文件（可空 = 内存注册）
@@ -86,9 +86,10 @@ namespace hgl::mtl
          * @param in_spec       授权形态；`has_spec == false` 时被忽略
          * @param has_spec      是否存在授权形态（`MDB1` 来源为 false）
          */
-        MaterialDataBlockAsset(MaterialDataBlockFileData &&in_data,
-                               scene::MaterialDataBlockSpec      &&in_spec,
-                               const bool                   has_spec);
+        MaterialDataBlockAsset(scene::MaterialDataBlock &&in_block,
+                               MaterialDataBlockSpec    &&in_spec,
+                               MaterialDataBlockParseError in_parse_error,
+                               const bool                has_spec);
 
         ~MaterialDataBlockAsset() override = default;
 
@@ -105,8 +106,8 @@ namespace hgl::mtl
 
     public:     // 只读观察
 
-        const scene::MaterialDataBlockSpec &GetSpec() const { return spec; }
-        const MaterialDataBlock &GetBlock() const { return block; }
+        const MaterialDataBlockSpec &GetSpec() const { return spec; }
+        const scene::MaterialDataBlock &GetBlock() const { return block; }
 
         /// 是否带授权形态（TOML 来源为真，`MDB1` 来源为假）
         bool HasSpec() const { return has_spec; }

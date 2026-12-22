@@ -9,6 +9,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <hgl/mtl/MaterialDataBlockFlat.h>
+#include <hgl/scene/assets/MaterialDataBlockPacking.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/utf.h>
@@ -108,9 +109,10 @@ namespace hgl::mtl
     }//namespace
 
     MaterialDataBlockAsset *MaterialDataBlockRegistry::Attach(MaterialDataBlockFileData &&data,
-                                                              scene::MaterialDataBlockSpec      &&spec,
-                                                              const bool                   has_spec,
-                                                              const os_char               *label)
+                                                              MaterialDataBlockSpec    &&spec,
+                                                              scene::MaterialDataBlock &&block,
+                                                              const bool                has_spec,
+                                                              const os_char            *label)
     {
         // R2-C：本函数是唯一建句柄的地方，准入关闭后一律拒绝（上层各 Register*/Commit*
         // 因此自然返回 nullptr，调用方已按失败处理）。
@@ -118,7 +120,8 @@ namespace hgl::mtl
             return nullptr;
 
         MaterialDataBlockAsset *asset =
-            blocks.Create(std::move(data), std::move(spec), has_spec);
+            blocks.Create(std::move(block), std::move(spec),
+                          std::move(data.parse_error), has_spec);
 
         if (!asset)
         {
@@ -161,13 +164,14 @@ namespace hgl::mtl
 
     MaterialDataBlockAsset *MaterialDataBlockRegistry::CommitParsed(
         MaterialDataBlockFileData &&data,
-        scene::MaterialDataBlockSpec      &&spec,
-        const bool                   has_spec,
-        const os_char               *label,
-        const char                  *failure_reason)
+        MaterialDataBlockSpec    &&spec,
+        scene::MaterialDataBlock &&block,
+        const bool                has_spec,
+        const os_char            *label,
+        const char               *failure_reason)
     {
         MaterialDataBlockAsset *asset =
-            Attach(std::move(data), std::move(spec), has_spec, label);
+            Attach(std::move(data), std::move(spec), std::move(block), has_spec, label);
 
         if (asset && failure_reason)
             asset->MarkFailed(failure_reason);
@@ -183,13 +187,22 @@ namespace hgl::mtl
         const os_char *source_label = label ? label : OS_TEXT("<memory>");
 
         MaterialDataBlockFileData data;
-        scene::MaterialDataBlockSpec spec;
+        MaterialDataBlockSpec spec;
+        scene::MaterialDataBlock block;
 
-        const MaterialDataBlockParseResult result =
+        MaterialDataBlockParseResult result =
             ParseMaterialDataBlockFile(content, content_size, data, &spec);
 
+        if (result == MaterialDataBlockParseResult::OK
+         && !scene::BuildMaterialDataBlock(spec, block))
+        {
+            data.parse_error.table = "rows";
+            data.parse_error.detail = "摊平为物理行失败";
+            result = MaterialDataBlockParseResult::InvalidValue;
+        }
+
         MaterialDataBlockAsset *asset =
-            Attach(std::move(data), std::move(spec), true, source_label);
+            Attach(std::move(data), std::move(spec), std::move(block), true, source_label);
 
         if (!asset)
             return nullptr;
@@ -201,13 +214,17 @@ namespace hgl::mtl
 
             asset->MarkFailed(reason.c_str());
 
+            const MaterialDataBlockParseError &error = asset->GetParseError();
+            const char *key = error.key.IsEmpty() ? "" : error.key.c_str();
+            const char *value = error.value.IsEmpty() ? "" : error.value.c_str();
+            const char *detail = error.detail.IsEmpty() ? "" : error.detail.c_str();
             MLogErrorF(SceneAsset,"[MaterialDataBlockRegistry] 数据块解析失败: {} ({}) line={} key={} value=\"{}\" detail={}",
                       source_label,
                       GetMaterialDataBlockParseResultName(result),
-                      asset->GetParseError().line,
-                      asset->GetParseError().key.c_str(),
-                      asset->GetParseError().value.c_str(),
-                      asset->GetParseError().detail.c_str());
+                      error.line,
+                      key,
+                      value,
+                      detail);
 
             return asset;
         }
@@ -228,15 +245,16 @@ namespace hgl::mtl
     {
         const os_char *source_label = label ? label : OS_TEXT("<memory>");
 
-        MaterialDataBlock block;
+        scene::MaterialDataBlock block;
         AnsiString error;
 
-        if (!ReadMaterialDataBlockBinary(data, size, block, error))
+        if (!scene::ReadMaterialDataBlockBinary(data, size, block, error))
         {
             // 连块都建不起来 ⇒ 仍给一个 `Failed` 句柄，工具能显示「这个文件坏了」
             MaterialDataBlockFileData failed_data;
             MaterialDataBlockAsset *asset =
-                Attach(std::move(failed_data), scene::MaterialDataBlockSpec{}, false, source_label);
+                Attach(std::move(failed_data), MaterialDataBlockSpec{},
+                       scene::MaterialDataBlock{}, false, source_label);
 
             if (asset)
             {
@@ -251,10 +269,10 @@ namespace hgl::mtl
         }
 
         MaterialDataBlockFileData file_data;
-        file_data.block = std::move(block);
 
         MaterialDataBlockAsset *asset =
-            Attach(std::move(file_data), scene::MaterialDataBlockSpec{}, false, source_label);
+            Attach(std::move(file_data), MaterialDataBlockSpec{},
+                   std::move(block), false, source_label);
 
         if (!asset)
             return nullptr;
@@ -280,14 +298,15 @@ namespace hgl::mtl
     {
         const os_char *source_label = label ? label : OS_TEXT("<memory>");
 
-        scene::MaterialDataBlockSpec spec;
+        MaterialDataBlockSpec spec;
         AnsiString error;
 
         if (!DecodeMaterialDataBlockFlat(data, size, spec, &error))
         {
             MaterialDataBlockFileData failed_data;
             MaterialDataBlockAsset *asset =
-                Attach(std::move(failed_data), scene::MaterialDataBlockSpec{}, false, source_label);
+                Attach(std::move(failed_data), MaterialDataBlockSpec{},
+                       scene::MaterialDataBlock{}, false, source_label);
 
             if (asset)
             {
@@ -301,12 +320,13 @@ namespace hgl::mtl
             return asset;
         }
 
-        MaterialDataBlock block;
-        if (!BuildMaterialDataBlock(spec, block))
+        scene::MaterialDataBlock block;
+        if (!scene::BuildMaterialDataBlock(spec, block))
         {
             MaterialDataBlockFileData failed_data;
             MaterialDataBlockAsset *asset =
-                Attach(std::move(failed_data), scene::MaterialDataBlockSpec{}, true, source_label);
+                Attach(std::move(failed_data), MaterialDataBlockSpec{},
+                       scene::MaterialDataBlock{}, true, source_label);
 
             if (asset)
                 asset->MarkFailed("material data block flatbuffers: flatten failed");
@@ -315,9 +335,9 @@ namespace hgl::mtl
         }
 
         MaterialDataBlockFileData file_data;
-        file_data.block = std::move(block);
 
-        return Attach(std::move(file_data), std::move(spec), true, source_label);
+        return Attach(std::move(file_data), std::move(spec),
+                      std::move(block), true, source_label);
     }
 
     bool MaterialDataBlockRegistry::LoadFile(const OSString &path)
@@ -571,7 +591,7 @@ namespace hgl::mtl
         if (asset->IsFailed())
         {
             MLogErrorF(SceneAsset,"[MaterialDataBlockRegistry] GetRowBinding 数据块处于失败态：{} ({})",
-                      uri.c_str(), asset->GetFailureReason().c_str());
+                      uri.c_str(), asset->GetFailureReason().IsEmpty() ? "" : asset->GetFailureReason().c_str());
             return false;
         }
 
@@ -579,7 +599,7 @@ namespace hgl::mtl
         if (!asset->Upload(pool))
         {
             MLogErrorF(SceneAsset,"[MaterialDataBlockRegistry] GetRowBinding 上传失败：{} ({})",
-                      uri.c_str(), asset->GetFailureReason().c_str());
+                      uri.c_str(), asset->GetFailureReason().IsEmpty() ? "" : asset->GetFailureReason().c_str());
             return false;
         }
 

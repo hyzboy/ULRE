@@ -171,13 +171,13 @@ fq             = "hgl::scene::impostor::ImpostorMaterialPolicy"
 enum_meta      = true
 extern_include = "hgl/scene/impostor/ImpostorTypes.h"
 
-# 全局 SSBO 池类型：名字表在 `GlobalSSBOTypes.h` 末尾的登记块，
-# 与末尾的项数 `static_assert` 共用同一份真源。
+# 材质数据块逻辑内容目标：名字表在 `MaterialDataBlockSpec.h` 末尾的登记块。
+# 物理池类型 `GlobalSSBOType` 不再进入生成头——那是 Scene 打包层的事。
 [[enum]]
-name           = "GlobalSSBOType"
-fq             = "hgl::scene::GlobalSSBOType"
+name           = "MaterialDataBlockTarget"
+fq             = "hgl::mtl::MaterialDataBlockTarget"
 enum_meta      = true
-extern_include = "hgl/scene/ssbo/GlobalSSBOTypes.h"
+extern_include = "hgl/mtl/MaterialDataBlockSpec.h"
 
 # 天空模式与 LDR 策略：定义在 `EnvironmentAssetSpec.h`（环境资产规约的真源），
 # 拼写表由生成器按别名表构造 —— 这两个枚举同时被 `SkyEnvironmentConfig.h` 转出到
@@ -225,10 +225,10 @@ meta          = "inc/hgl/asset/generated/MaterialRecipeMeta.gen.h"
 # `*.material_data.toml` 的字段契约真源：批量 SSBO 材质行（PBR 网格、自发光一组
 # 等）从「示例里的双重循环」搬进可授权文件。跨字段业务校验（schema 版本、target
 # 必须是内容行类型、本 target 用不到的键必须报错、行数上限）仍由
-# `src/MtlData/MaterialDataBlockFile.cpp` 承担。
+# `src/MtlData/MaterialDataBlockFile.cpp`（描述校验）与 Scene 的 `MaterialDataBlockPacking` 承担。
 [group.MaterialDataBlock]
-namespace     = "hgl::scene"
-scan          = ["inc/hgl/scene/assets/MaterialDataBlockSpec.h"]
+namespace     = "hgl::mtl"
+scan          = ["inc/hgl/mtl/MaterialDataBlockSpec.h"]
 serialize     = "inc/hgl/asset/generated/MaterialDataBlockSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/MaterialDataBlockMeta.gen.h"
 

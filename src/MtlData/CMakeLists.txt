@@ -19,7 +19,7 @@ set(SHADERMATERIALDATA_FILES
     MaterialRecipeFile.cpp
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialRecipeInherit.h
     MaterialRecipeInherit.cpp
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialDataBlock.h
+    ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialDataBlockSpec.h
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialDataBlockFile.h
     MaterialDataBlockFile.cpp
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialRecipe.h

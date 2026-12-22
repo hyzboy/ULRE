@@ -13,13 +13,14 @@
 
 namespace hgl::mtl
 {
-    MaterialDataBlockAsset::MaterialDataBlockAsset(MaterialDataBlockFileData &&in_data,
-                                                   scene::MaterialDataBlockSpec      &&in_spec,
-                                                   const bool                   in_has_spec)
-        : spec(in_has_spec ? std::move(in_spec) : scene::MaterialDataBlockSpec{}),
+    MaterialDataBlockAsset::MaterialDataBlockAsset(scene::MaterialDataBlock &&in_block,
+                                                   MaterialDataBlockSpec    &&in_spec,
+                                                   MaterialDataBlockParseError in_parse_error,
+                                                   const bool                in_has_spec)
+        : spec(in_has_spec ? std::move(in_spec) : MaterialDataBlockSpec{}),
           has_spec(in_has_spec),
-          block(std::move(in_data.block)),
-          parse_error(in_data.parse_error)
+          block(std::move(in_block)),
+          parse_error(std::move(in_parse_error))
     {
         if (has_spec && !spec.name.IsEmpty())
             asset_name = spec.name;
@@ -132,7 +133,7 @@ namespace hgl::mtl
         }
 
         scene::GlobalSSBORowRangeLease lease;
-        if (!registry->UploadMaterialDataBlock(MakeBlockView(block), lease))
+        if (!registry->UploadMaterialDataBlock(scene::MakeBlockView(block), lease))
         {
             failure_reason = "material data block: upload rejected (row_bytes mismatch or pool exhausted)";
             MLogErrorF(SceneAsset,"[MaterialDataBlockAsset] 数据块上传失败: {} rows={} row_bytes={}",

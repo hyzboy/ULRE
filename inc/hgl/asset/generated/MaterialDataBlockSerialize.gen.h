@@ -8,12 +8,12 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/scene/assets/MaterialDataBlockSpec.h>
+#include <hgl/mtl/MaterialDataBlockSpec.h>
 #include <hgl/asset/generated/MaterialDataBlockMeta.gen.h>
 
 namespace hgl::serialize
 {
-    template<> struct StructSerializer<hgl::scene::MaterialDataRowSpec>
+    template<> struct StructSerializer<hgl::mtl::MaterialDataRowSpec>
     {
         static constexpr bool defined = true;
 
@@ -39,7 +39,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_MaterialDataRowSpec; }
     };
 
-    template<> struct StructSerializer<hgl::scene::MaterialDataBlockSpec>
+    template<> struct StructSerializer<hgl::mtl::MaterialDataBlockSpec>
     {
         static constexpr bool defined = true;
 

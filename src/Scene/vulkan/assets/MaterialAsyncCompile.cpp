@@ -10,6 +10,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <hgl/mtl/MaterialDataBlockFlat.h>
+#include <hgl/scene/assets/MaterialDataBlockPacking.h>
 #include <hgl/serialize/FlatCodec.h>
 
 #include <climits>
@@ -135,7 +136,8 @@ namespace hgl::mtl
                                            &spec);
 
             has_spec = true;
-            parse_ok = (result == MaterialDataBlockParseResult::OK);
+            parse_ok = (result == MaterialDataBlockParseResult::OK)
+                    && scene::BuildMaterialDataBlock(spec, block);
 
             if (!parse_ok)
             {
@@ -147,6 +149,10 @@ namespace hgl::mtl
                     failure_reason += data.parse_error.detail;
                     failure_reason += ")";
                 }
+                else if (result == MaterialDataBlockParseResult::OK)
+                {
+                    failure_reason += "(flatten failed)";
+                }
             }
 
             return true;
@@ -155,14 +161,14 @@ namespace hgl::mtl
         if (IsDataBlockMdb(label))
         {
             AnsiString binary_error;
-            if (!ReadMaterialDataBlockBinary(bytes, size, data.block, binary_error))
+            if (!scene::ReadMaterialDataBlockBinary(bytes, size, block, binary_error))
             {
                 failure_reason = "material data block binary: ";
                 failure_reason += binary_error;
                 return true;    // 建 `Failed` 句柄，工具要看「这个文件坏了」
             }
 
-            if (!data.block.IsValid())
+            if (!block.IsValid())
             {
                 failure_reason = "material data block binary: payload invalid (row_bytes/row_count)";
                 return true;
@@ -182,7 +188,7 @@ namespace hgl::mtl
                 return true;
             }
 
-            if (!BuildMaterialDataBlock(spec, data.block))
+            if (!scene::BuildMaterialDataBlock(spec, block))
             {
                 failure_reason = "material data block flatbuffers: flatten failed";
                 return true;
@@ -196,10 +202,10 @@ namespace hgl::mtl
         // AssetID URIs do not carry the selected physical file's suffix. Probe the
         // baked FlatBuffers form first, then the source TOML form.
         AnsiString flat_error;
-        scene::MaterialDataBlockSpec flat_spec;
+        MaterialDataBlockSpec flat_spec;
         if (DecodeMaterialDataBlockFlat(bytes, size, flat_spec, &flat_error))
         {
-            if (!BuildMaterialDataBlock(flat_spec, data.block))
+            if (!scene::BuildMaterialDataBlock(flat_spec, block))
             {
                 failure_reason = "material data block flatbuffers: flatten failed";
                 return true;
@@ -216,7 +222,8 @@ namespace hgl::mtl
                 ParseMaterialDataBlockFile(reinterpret_cast<const char *>(bytes),
                                            static_cast<int>(size), data, &spec);
             has_spec = true;
-            parse_ok = result == MaterialDataBlockParseResult::OK;
+            parse_ok = (result == MaterialDataBlockParseResult::OK)
+                    && scene::BuildMaterialDataBlock(spec, block);
             if (parse_ok)
                 return true;
             failure_reason = "material data block source: ";
@@ -563,13 +570,17 @@ namespace hgl::mtl
                 const MaterialRecipeFileParseError &parse_error =
                     recipe_task->GetData().parse_error;
 
+                const char *table = parse_error.table.IsEmpty() ? "" : parse_error.table.c_str();
+                const char *key = parse_error.key.IsEmpty() ? "" : parse_error.key.c_str();
+                const char *value = parse_error.value.IsEmpty() ? "" : parse_error.value.c_str();
+                const char *detail = parse_error.detail.IsEmpty() ? "" : parse_error.detail.c_str();
                 MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 配方解析失败: {} line={} table={} key={} value=\"{}\" detail={}",
                           recipe_task->GetLabel().c_str(),
                           parse_error.line,
-                          parse_error.table.c_str(),
-                          parse_error.key.c_str(),
-                          parse_error.value.c_str(),
-                          parse_error.detail.c_str());
+                          table,
+                          key,
+                          value,
+                          detail);
 
                 ++failed;
                 delete task;
@@ -617,6 +628,7 @@ namespace hgl::mtl
             MaterialDataBlockAsset *asset =
                 blocks->CommitParsed(std::move(block_task->GetData()),
                                      std::move(block_task->GetSpec()),
+                                     std::move(block_task->GetBlock()),
                                      block_task->HasSpec(),
                                      block_task->GetLabel().c_str(),
                                      block_task->GetFailureReason());

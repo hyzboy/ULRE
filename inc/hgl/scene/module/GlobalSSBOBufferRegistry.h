@@ -15,7 +15,7 @@
 #include <hgl/scene/ssbo/MaterialSSBOLayout.h>
 #include <hgl/mtl/ShaderBufferSources.h>
 #include <hgl/scene/ubo/GlobalAddresses.h>
-#include <hgl/mtl/MaterialDataBlock.h>
+#include <hgl/scene/assets/MaterialDataBlock.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
@@ -1203,7 +1203,7 @@ public:
      * 「文件里的数据块」和「池里的行」之间唯一的口径检查点：块的 `type` 决定进哪个池，
      * 块的 `row_bytes` 必须等于池行宽。任何一项不符都不写，避免按错误行距铺满整池。
      */
-    bool UploadMaterialDataBlock(const ::hgl::mtl::MaterialDataBlockView &view,
+    bool UploadMaterialDataBlock(const MaterialDataBlockView &view,
                                  GlobalSSBORowRangeLease &out_lease);
 
     ::hgl::render::vulkan::Buffer *GetBuffer(::hgl::scene::GlobalSSBOType type) const

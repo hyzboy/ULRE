@@ -697,7 +697,7 @@ bool GlobalSSBOBufferRegistry::WriteGeometryAABB(const uint32_t id,const ::hgl::
     return pool->CommitRow(id);
 }
 
-bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const ::hgl::mtl::MaterialDataBlockView &view,
+bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const MaterialDataBlockView &view,
                                                       GlobalSSBORowRangeLease &out_lease)
 {
     out_lease.Release();

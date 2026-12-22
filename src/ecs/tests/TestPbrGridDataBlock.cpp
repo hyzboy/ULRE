@@ -9,7 +9,7 @@
 
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockAsset.h>
-#include <hgl/scene/assets/MaterialDataBlockSpec.h>
+#include <hgl/mtl/MaterialDataBlockSpec.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -89,7 +89,7 @@ namespace
         return 0.05f + float(row) / float(kGridSize - 1) * 0.95f;
     }
 
-    bool LoadGridSpec(hgl::scene::MaterialDataBlockSpec &out_spec)
+    bool LoadGridSpec(mtl::MaterialDataBlockSpec &out_spec)
     {
         AnsiString text;
         if (!ReadText(ToOSString(kGridDataPath), text))
@@ -114,13 +114,13 @@ namespace
     /// 1. 块的形状：类型、名字、行数。
     bool TestShape()
     {
-        hgl::scene::MaterialDataBlockSpec spec;
+        mtl::MaterialDataBlockSpec spec;
         if (!LoadGridSpec(spec))
             return false;
 
         Check(spec.schema == 1, "schema 为 1");
         Check(spec.name == "pbr_10x10_grid", "块名为 pbr_10x10_grid");
-        Check(spec.target == hgl::scene::GlobalSSBOType::PBRSurface, "行类型为 PBRSurface");
+        Check(spec.target == mtl::MaterialDataBlockTarget::PBRSurface, "行类型为 PBRSurface");
         Check(spec.rows.GetCount() == kRowCount, "行数为 100（10x10）");
 
         return true;
@@ -129,7 +129,7 @@ namespace
     /// 2. 每一行都是生成公式的值（行优先：index = row * 10 + col）。
     bool TestRowValues()
     {
-        hgl::scene::MaterialDataBlockSpec spec;
+        mtl::MaterialDataBlockSpec spec;
         if (!LoadGridSpec(spec))
             return false;
 

@@ -18,6 +18,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/mtl/MaterialDataBlockFlat.h>
+#include <hgl/mtl/MaterialDataBlockFile.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/scene/assets/MaterialDataBlockSpec.h>
 #include <hgl/scene/vulkan/assets/PackSummaryFormat.h>

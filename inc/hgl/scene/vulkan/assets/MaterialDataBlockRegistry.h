@@ -86,9 +86,10 @@ namespace hgl::mtl
 
         /// 把刚解析好的数据挂进表（唯一建句柄的地方，避免 `new` 散落各处）
         MaterialDataBlockAsset *Attach(MaterialDataBlockFileData &&data,
-                                       scene::MaterialDataBlockSpec      &&spec,
-                                       bool                         has_spec,
-                                       const os_char               *label);
+                                       MaterialDataBlockSpec    &&spec,
+                                       scene::MaterialDataBlock &&block,
+                                       bool                      has_spec,
+                                       const os_char            *label);
 
     public:
 
@@ -153,10 +154,11 @@ namespace hgl::mtl
          * 留在表里（诊断信息是工具要显示的内容），`data.parse_error` 里带上行号与键值。
          */
         MaterialDataBlockAsset *CommitParsed(MaterialDataBlockFileData &&data,
-                                             scene::MaterialDataBlockSpec      &&spec,
-                                             bool                         has_spec,
-                                             const os_char               *label,
-                                             const char                  *failure_reason = nullptr);
+                                             MaterialDataBlockSpec    &&spec,
+                                             scene::MaterialDataBlock &&block,
+                                             bool                      has_spec,
+                                             const os_char            *label,
+                                             const char               *failure_reason = nullptr);
 
         /// 扫目录（递归），只收三种合法扩展名
         bool LoadDirectory(const OSString &directory,

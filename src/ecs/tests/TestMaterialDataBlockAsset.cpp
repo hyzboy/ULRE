@@ -21,6 +21,7 @@
 #include <hgl/log/Logger.h>
 #include <hgl/mtl/MaterialDataBlockFile.h>
 #include <hgl/mtl/MaterialDataBlockFlat.h>
+#include <hgl/scene/assets/MaterialDataBlockPacking.h>
 #include <hgl/utf.h>
 #include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 
@@ -34,6 +35,7 @@ using namespace hgl;
 
 namespace asset = hgl::asset;
 namespace mtl = hgl::mtl;
+namespace scene = hgl::scene;
 
 namespace
 {
@@ -77,7 +79,7 @@ namespace
         "metallic_v2 = 0.5\n";
 
     /// 参照物：直接走文件层解析得到的规约 + 物理行
-    bool ParseReference(hgl::scene::MaterialDataBlockSpec &out_spec, mtl::MaterialDataBlock &out_block)
+    bool ParseReference(mtl::MaterialDataBlockSpec &out_spec, scene::MaterialDataBlock &out_block)
     {
         mtl::MaterialDataBlockFileData data;
         const auto size = static_cast<int>(strlen(kPbrBlock));
@@ -86,12 +88,11 @@ namespace
             != mtl::MaterialDataBlockParseResult::OK)
             return false;
 
-        out_block = std::move(data.block);
-        return out_block.IsValid();
+        return scene::BuildMaterialDataBlock(out_spec, out_block) && out_block.IsValid();
     }
 
     /// 两个块的 payload 逐字节相同
-    bool SamePayload(const mtl::MaterialDataBlock &a, const mtl::MaterialDataBlock &b)
+    bool SamePayload(const scene::MaterialDataBlock &a, const scene::MaterialDataBlock &b)
     {
         if (a.type != b.type || a.row_bytes != b.row_bytes)
             return false;
@@ -116,13 +117,13 @@ namespace
 
         return meta == &asset::generated::Class_MaterialDataBlockSpec
             && meta->property_count == 5
-            && meta->struct_size == sizeof(hgl::scene::MaterialDataBlockSpec);
+            && meta->struct_size == sizeof(mtl::MaterialDataBlockSpec);
     }
 
     bool TestTomlHandle()
     {
-        hgl::scene::MaterialDataBlockSpec ref_spec;
-        mtl::MaterialDataBlock ref_block;
+        mtl::MaterialDataBlockSpec ref_spec;
+        scene::MaterialDataBlock ref_block;
 
         if (!ParseReference(ref_spec, ref_block))
             return false;
@@ -200,14 +201,14 @@ namespace
 
     bool TestBinaryHandle()
     {
-        hgl::scene::MaterialDataBlockSpec ref_spec;
-        mtl::MaterialDataBlock ref_block;
+        mtl::MaterialDataBlockSpec ref_spec;
+        scene::MaterialDataBlock ref_block;
 
         if (!ParseReference(ref_spec, ref_block))
             return false;
 
         hgl::ValueArray<uint8> bytes;
-        if (!mtl::WriteMaterialDataBlockBinary(ref_block, bytes) || bytes.GetCount() == 0)
+        if (!scene::WriteMaterialDataBlockBinary(ref_block, bytes) || bytes.GetCount() == 0)
             return false;
 
         mtl::MaterialDataBlockRegistry registry;
@@ -236,8 +237,8 @@ namespace
 
     bool TestFlatHandle()
     {
-        hgl::scene::MaterialDataBlockSpec ref_spec;
-        mtl::MaterialDataBlock ref_block;
+        mtl::MaterialDataBlockSpec ref_spec;
+        scene::MaterialDataBlock ref_block;
 
         if (!ParseReference(ref_spec, ref_block))
             return false;
@@ -398,14 +399,14 @@ namespace
         const OSString mdb_path = TempPath("__t_grid.material_data.mdb");
         const OSString unknown_path = TempPath("__t_grid.txt");
 
-        hgl::scene::MaterialDataBlockSpec ref_spec;
-        mtl::MaterialDataBlock ref_block;
+        mtl::MaterialDataBlockSpec ref_spec;
+        scene::MaterialDataBlock ref_block;
 
         if (!ParseReference(ref_spec, ref_block))
             return false;
 
         hgl::ValueArray<uint8> binary;
-        if (!mtl::WriteMaterialDataBlockBinary(ref_block, binary))
+        if (!scene::WriteMaterialDataBlockBinary(ref_block, binary))
             return false;
 
         bool ok = WriteTempFile(toml_path, kPbrBlock, strlen(kPbrBlock))

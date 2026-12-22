@@ -23,7 +23,8 @@
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/ecs/support/storage/InstanceCustomDataRowTable.h>
 #include <hgl/scene/ssbo/MaterialDataRows.h>
-#include <hgl/mtl/MaterialDataBlock.h>
+#include <hgl/scene/assets/MaterialDataBlock.h>
+#include <hgl/scene/assets/MaterialDataBlockPacking.h>
 #include <hgl/mtl/MaterialDataBlockFile.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -97,7 +98,8 @@ namespace
         "metallic = 1.0\n"
         "roughness = 1.0\n";
 
-    bool BuildBlock(::hgl::mtl::MaterialDataBlock &out_block, MaterialDataBlockSpec &out_spec)
+    bool BuildBlock(::hgl::scene::MaterialDataBlock &out_block,
+                    ::hgl::mtl::MaterialDataBlockSpec &out_spec)
     {
         ::hgl::mtl::MaterialDataBlockFileData data;
 
@@ -107,15 +109,15 @@ namespace
             != ::hgl::mtl::MaterialDataBlockParseResult::OK)
             return false;
 
-        out_block = std::move(data.block);
-        return out_block.IsValid();
+        return ::hgl::scene::BuildMaterialDataBlock(out_spec, out_block)
+            && out_block.IsValid();
     }
 
     // ── A 层：块 → 视图（零解析、零拷贝） ────────────────────────────────────
     bool TestBlockViewFromToml()
     {
-        ::hgl::mtl::MaterialDataBlock block;
-        MaterialDataBlockSpec spec;
+        ::hgl::scene::MaterialDataBlock block;
+        ::hgl::mtl::MaterialDataBlockSpec spec;
 
         if (!BuildBlock(block, spec))
             return false;
@@ -126,7 +128,7 @@ namespace
             || block.row_bytes != GetGlobalSSBOTypeStructStride(::hgl::scene::GlobalSSBOType::PBRSurface))
             return false;
 
-        const ::hgl::mtl::MaterialDataBlockView view = ::hgl::mtl::MakeBlockView(block);
+        const ::hgl::scene::MaterialDataBlockView view = ::hgl::scene::MakeBlockView(block);
 
         if (!view.IsValid()
             || view.type != ::hgl::scene::GlobalSSBOType::PBRSurface
@@ -152,38 +154,38 @@ namespace
         }
 
         // 空块 ⇒ 非法视图（没有行区就不可上船）。
-        const ::hgl::mtl::MaterialDataBlockView empty = ::hgl::mtl::MakeBlockView(::hgl::mtl::MaterialDataBlock{});
+        const ::hgl::scene::MaterialDataBlockView empty = ::hgl::scene::MakeBlockView(::hgl::scene::MaterialDataBlock{});
         return !empty.IsValid() && empty.rows == nullptr;
     }
 
     // ── A 层：MDB1 字节 → 视图（零拷贝直通 GPU 的依据） ──────────────────────
     bool TestBinaryViewIsZeroCopy()
     {
-        ::hgl::mtl::MaterialDataBlock block;
-        MaterialDataBlockSpec spec;
+        ::hgl::scene::MaterialDataBlock block;
+        ::hgl::mtl::MaterialDataBlockSpec spec;
 
         if (!BuildBlock(block, spec))
             return false;
 
         ValueArray<uint8> binary;
-        if (!::hgl::mtl::WriteMaterialDataBlockBinary(block, binary))
+        if (!::hgl::scene::WriteMaterialDataBlockBinary(block, binary))
             return false;
 
-        if (binary.GetCount() != static_cast<int>(::hgl::mtl::kMaterialDataBlockBinaryHeaderSize)
+        if (binary.GetCount() != static_cast<int>(::hgl::scene::kMaterialDataBlockBinaryHeaderSize)
                                      + static_cast<int>(block.GetByteSize()))
             return false;
 
-        ::hgl::mtl::MaterialDataBlockView view;
+        ::hgl::scene::MaterialDataBlockView view;
         AnsiString error;
 
-        if (!::hgl::mtl::ViewMaterialDataBlockBinary(binary.GetData(),
+        if (!::hgl::scene::ViewMaterialDataBlockBinary(binary.GetData(),
                                             static_cast<uint64>(binary.GetCount()),
                                             view, error))
             return false;
 
         // 零解析：视图行区就是缓冲 + 16，且与拥有型 payload 逐字节相同 ——
         // 上传时只需一次 memcpy，没有任何逐字段搬运。
-        if (view.rows != binary.GetData() + ::hgl::mtl::kMaterialDataBlockBinaryHeaderSize)
+        if (view.rows != binary.GetData() + ::hgl::scene::kMaterialDataBlockBinaryHeaderSize)
             return false;
 
         if (!view.IsValid()
@@ -199,24 +201,24 @@ namespace
     // ── A 层：坏头必须挡在视图层（不让错行距走到池边上） ────────────────────
     bool TestBinaryViewRejectsBadRowBytes()
     {
-        ::hgl::mtl::MaterialDataBlock block;
-        MaterialDataBlockSpec spec;
+        ::hgl::scene::MaterialDataBlock block;
+        ::hgl::mtl::MaterialDataBlockSpec spec;
 
         if (!BuildBlock(block, spec))
             return false;
 
         ValueArray<uint8> binary;
-        if (!::hgl::mtl::WriteMaterialDataBlockBinary(block, binary))
+        if (!::hgl::scene::WriteMaterialDataBlockBinary(block, binary))
             return false;
 
         // 行距改成 16（Emissive 宽度）但行数不变 —— 铺开就会跨行踩坏相邻数据。
         const uint32 bad_row_bytes = sizeof(ssbo::EmissiveSurfaceRow);
         memcpy(binary.GetData() + 8, &bad_row_bytes, sizeof(bad_row_bytes));
 
-        ::hgl::mtl::MaterialDataBlockView view;
+        ::hgl::scene::MaterialDataBlockView view;
         AnsiString error;
 
-        if (::hgl::mtl::ViewMaterialDataBlockBinary(binary.GetData(),
+        if (::hgl::scene::ViewMaterialDataBlockBinary(binary.GetData(),
                                             static_cast<uint64>(binary.GetCount()),
                                             view, error))
             return false;
@@ -226,13 +228,13 @@ namespace
 
         // 行区被截断（头声明 8 行但只给 4 行字节）同样必须拒绝。
         ValueArray<uint8> truncated;
-        if (!::hgl::mtl::WriteMaterialDataBlockBinary(block, truncated))
+        if (!::hgl::scene::WriteMaterialDataBlockBinary(block, truncated))
             return false;
 
         const uint64 keep = static_cast<uint64>(truncated.GetCount())
                           - static_cast<uint64>(block.row_bytes) * 4;
 
-        return !::hgl::mtl::ViewMaterialDataBlockBinary(truncated.GetData(), keep, view, error);
+        return !::hgl::scene::ViewMaterialDataBlockBinary(truncated.GetData(), keep, view, error);
     }
 
     // ── B 层：无效租约全程 fail-closed、Release 幂等 ─────────────────────────
