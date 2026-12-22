@@ -585,11 +585,27 @@ int main()
         }
     }
 
-    // ── D3：固定 PhaseGraph 切片与场景统计无关 ──────────────────────────────
+    // ── D3：固定 PhaseGraph 切片与场景统计无关，启用与缓存不跨世界 ─────────
     {
         ECSContext graph_world("FixedSliceWorld");
+        ECSContext unaffected_world("FixedSliceOtherWorld");
+        auto graph_prim = std::make_shared<GroupProbeSystem>("Primitive");
+        auto graph_text = std::make_shared<GroupProbeSystem>("Text");
+        auto graph_line = std::make_shared<GroupProbeSystem>("Line");
+        auto other_prim = std::make_shared<GroupProbeSystem>("Primitive");
+        graph_world.GetSystemRegistry().AddOrUpdate(901, graph_prim);
+        graph_world.GetSystemRegistry().AddOrUpdate(902, graph_text);
+        graph_world.GetSystemRegistry().AddOrUpdate(903, graph_line);
+        unaffected_world.GetSystemRegistry().AddOrUpdate(911, other_prim);
+
         SceneStats empty_stats;
         const PhaseGraph empty_graph = CreateAdaptivePhaseGraph(&graph_world, empty_stats);
+        if (graph_prim->IsEnabled() || graph_text->IsEnabled() || graph_line->IsEnabled()
+            || !other_prim->IsEnabled())
+        {
+            GLogError(u8"D3: empty-scene group disable leaked or failed across worlds");
+            return 5;
+        }
 
         SceneStats populated_stats;
         populated_stats.active_render_groups.emplace("Primitive");
@@ -597,6 +613,28 @@ int main()
         populated_stats.active_render_groups.emplace("Hierarchy2D");
         populated_stats.active_render_groups.emplace("UnknownGroup");
         const PhaseGraph populated_graph = CreateAdaptivePhaseGraph(&graph_world, populated_stats);
+        if (!graph_prim->IsEnabled() || !graph_text->IsEnabled() || graph_line->IsEnabled()
+            || !other_prim->IsEnabled())
+        {
+            GLogError(u8"D3: per-world group enablement diverged from stats");
+            return 5;
+        }
+
+        auto &cache_a = graph_world.Runner().GetAdaptivePhaseGraphCache();
+        auto &cache_b = unaffected_world.Runner().GetAdaptivePhaseGraphCache();
+        if (&cache_a == &cache_b || !cache_a.IsDirty() || !cache_b.IsDirty())
+        {
+            GLogError(u8"D3: phase graph cache was shared between worlds or not initially dirty");
+            return 5;
+        }
+        cache_a.Store(empty_stats.GetHash(), PhaseGraph(empty_graph));
+        cache_a.MarkClean();
+        if (cache_a.IsDirty() || cache_a.NeedsRebuild(empty_stats.GetHash())
+            || !cache_b.IsDirty())
+        {
+            GLogError(u8"D3: marking or storing one world's cache affected another world");
+            return 5;
+        }
 
         const ExecutionPhase expected[] =
         {
@@ -623,6 +661,15 @@ int main()
             {
                 GLogError(u8"D3: phase slice %d changed with scene stats", i);
                 return 5;
+            }
+            for (int j = 0; j < 5; ++j)
+            {
+                if (j != i && (a.startPhase == expected[j] || a.endPhase == expected[j]
+                    || b.startPhase == expected[j] || b.endPhase == expected[j]))
+                {
+                    GLogError(u8"D3: phase slice %d overlaps another fixed phase", i);
+                    return 5;
+                }
             }
         }
     }

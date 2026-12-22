@@ -125,6 +125,7 @@ set(ULRE_ECS_RENDER_SOURCES
     "src/ecs/support/cull/ModelGroupRoutingTables.cpp"
     "src/ecs/support/render/WorldEntityRenderState.cpp"
     "src/ecs/core/system/SystemGroup.cpp"
+    "src/ecs/core/render/PhaseGraph.cpp"
     "src/ecs/support/pipeline/RenderStrategyParity.cpp"
 )
 
@@ -172,6 +173,7 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
     "src/ecs/render/vulkan/Context.cpp"
     "src/ecs/render/vulkan/ContextGPU.cpp"
     "src/ecs/render/vulkan/ContextRender.cpp"
+    "src/ecs/render/vulkan/ContextPhaseExecution.cpp"
     "src/ecs/render/vulkan/ContextSystems.cpp"
     "src/ecs/render/vulkan/SystemExtension.cpp"
     "src/ecs/render/vulkan/SystemGroupInstallers.cpp"
@@ -181,7 +183,6 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
     "src/ecs/core/DefaultSystems.cpp"
     "src/ecs/core/FrameLaneWaitSet.cpp"
     "src/ecs/core/render/MaterialBatch.cpp"
-    "src/ecs/core/render/PhaseGraph.cpp"
     "src/ecs/core/render/PrimitiveRenderItem.cpp"
     "src/ecs/core/render/RenderFrameCache.cpp"
     "src/ecs/support/assembly/ModelAssemblyStage.cpp"

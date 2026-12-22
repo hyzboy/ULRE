@@ -14,7 +14,7 @@ namespace hgl
 {
     namespace ecs
     {
-        class ECSContext;
+        class ECSCoreContext;
 
         struct PhaseSlice
         {
@@ -59,7 +59,7 @@ namespace hgl
          * the installer path (DefaultSystems) registers
          * systems/pipelines, this fills in the group metadata once.
          */
-        void EnsureSystemGroupsRegistered(ECSContext* context);
+        void EnsureSystemGroupsRegistered(ECSCoreContext* context);
 
         /**
          * Scene statistics for adaptive graph generation
@@ -88,14 +88,14 @@ namespace hgl
         /**
          * Gather scene component statistics. Call this to understand what's in the world.
          */
-        SceneStats GatherSceneStats(ECSContext* context);
+        SceneStats GatherSceneStats(ECSCoreContext* context);
 
         /**
          * Create PhaseGraph adapted to scene content using pre-gathered stats.
          * Callers that already hold a SceneStats (e.g. the per-frame adaptive path)
          * pass it here to avoid a second full entity scan.
          */
-        PhaseGraph CreateAdaptivePhaseGraph(ECSContext* context, const SceneStats& stats);
+        PhaseGraph CreateAdaptivePhaseGraph(ECSCoreContext* context, const SceneStats& stats);
 
     } // namespace ecs
 } // namespace hgl
