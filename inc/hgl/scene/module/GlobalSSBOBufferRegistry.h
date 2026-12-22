@@ -219,6 +219,7 @@ private:
     ::hgl::render::vulkan::StructView<GlobalAddresses> *global_addresses_table = nullptr;
     uint64_t      global_addresses_addr = 0;      ///< 表**第 0 槽**基址；第 n 槽 = 基址 + n*槽步长
     bool initialized = false;
+    bool gpu_detached = false;                    ///< 关闭期已撤掉地址表视图，禁止重建或晚写
 
     /// 注册表**实例代**（R4）：构造时取全局单调递增值，`Release()` 时再推进一代。
     /// 几何体在 `RegisterMeshDrawParams()` 时把它抄进 `Geometry::owner_generation`，
@@ -319,11 +320,16 @@ private:
     ~GlobalSSBOBufferRegistry();
 
     friend class GraphModuleManager;
+    friend class GraphicsContext;
 
     void OnGraphicsContextChanged(GraphicsContext *) override;
     bool InitializePools();
     bool CreatePool(const GlobalSSBOConfig &config);
     bool InitializeGlobalAddressesTable();
+
+    /// 注销捕获并解挂地址表视图，返回有效句柄快照；不在此请求载荷退休或拆行池。
+    BufferHandle DetachGlobalAddressesTable();
+    void DetachGlobalAddressesTableForClose();
 
     /// 模板行身份失效（P2-3）单点：让该行号对应的句柄立即失效，再销毁载荷。
     /// `ReleaseID` 与延迟退休（`RetireModelTemplateDeferred`）共用此入口，

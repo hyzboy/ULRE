@@ -133,13 +133,47 @@ uint64_t GlobalSSBOBufferRegistry::NextInstanceGeneration()
 
 void GlobalSSBOBufferRegistry::OnGraphicsContextChanged(GraphicsContext *gc)
 {
-    if (!gc || initialized)
+    if (!gc || initialized || gpu_detached)
         return;
 
     if (!InitializePools())
     {
         MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Failed to initialize global SSBO pools");
     }
+}
+
+BufferHandle GlobalSSBOBufferRegistry::DetachGlobalAddressesTable()
+{
+    // 先注销诊断注册，再解挂视图和交还句柄快照（否则能力表/快照会持有悬空指针）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
+    if (global_addresses_capture_id)
+    {
+        ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(global_addresses_capture_id);
+        global_addresses_capture_id = 0;
+    }
+#endif
+
+    if (global_addresses_table)
+    {
+        delete global_addresses_table;
+        global_addresses_table = nullptr;
+    }
+
+    BufferHandle handle;
+    if (global_addresses_table_buffer)
+    {
+        // 在载荷仍存活时取句柄快照；此后所有归还只能使用该值身份。
+        handle = global_addresses_table_buffer->GetHandle();
+        global_addresses_table_buffer = nullptr;
+    }
+    global_addresses_addr = 0;
+    return handle;
+}
+
+void GlobalSSBOBufferRegistry::DetachGlobalAddressesTableForClose()
+{
+    gpu_detached = true;
+    (void)DetachGlobalAddressesTable();
 }
 
 void GlobalSSBOBufferRegistry::Release()
@@ -154,28 +188,17 @@ void GlobalSSBOBufferRegistry::Release()
     // 池即将拆除：模板行句柄必须整体失效（此后再解析一律 0，消费方 fail-closed）。
     model_template_slots.InvalidateAll();
 
-    if (global_addresses_table)
+    const BufferHandle addresses_handle = DetachGlobalAddressesTable();
+    if (addresses_handle.IsValid())
     {
-        delete global_addresses_table;
-        global_addresses_table = nullptr;
-    }
-
-    if (global_addresses_table_buffer)
-    {
-        // 先注销诊断注册，再释放缓冲（否则能力表/快照会持有悬空指针）。
-#if ULRE_ENABLE_DEBUG_BRIDGE
-        if (global_addresses_capture_id)
-        {
-            ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(global_addresses_capture_id);
-            global_addresses_capture_id = 0;
-        }
-#endif
         if (auto *gc = GetGraphicsContext())
         {
             if (auto *bm = gc->GetBufferManager())
-                bm->ReleaseByHandle(global_addresses_table_buffer->GetHandle(), global_addresses_table_buffer->GetBufferKind(), "global-ssbo");
+            {
+                if (bm->ReleaseDeviceBuffer(addresses_handle) == BufferReleaseStatus::Failed)
+                    MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] GlobalAddressesTable 释放请求未被受理，责任仍由调用方承担");
+            }
         }
-        global_addresses_table_buffer = nullptr;
     }
 
     for (uint32_t index = 0; index < ::hgl::scene::GlobalSSBOTypeCount; ++index)
@@ -402,6 +425,9 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
 
 bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
 {
+    if (gpu_detached)
+        return false;
+
     if (global_addresses_table)
         return true;
 
@@ -479,12 +505,12 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
 
 uint64_t GlobalSSBOBufferRegistry::GetGlobalAddressesAddress() const
 {
-    return global_addresses_addr;
+    return gpu_detached ? 0 : global_addresses_addr;
 }
 
 bool GlobalSSBOBufferRegistry::CommitSlot()
 {
-    if (!global_addresses_table)
+    if (gpu_detached || !global_addresses_table)
         return false;
 
     auto *base = reinterpret_cast<uint8_t *>(global_addresses_table->Data());
@@ -511,6 +537,9 @@ bool GlobalSSBOBufferRegistry::CommitAllSlots()
 
 void GlobalSSBOBufferRegistry::UpdateColorPaletteAddress(uint64_t addr_color_palette)
 {
+    if (gpu_detached)
+        return;
+
     // 全局字段（构造期写入、长期有效）⇒ 整表所有槽一起更新。
     if (global_addresses_global.addr_color_palette == addr_color_palette)
         return;
@@ -522,7 +551,7 @@ void GlobalSSBOBufferRegistry::UpdateColorPaletteAddress(uint64_t addr_color_pal
 
 void GlobalSSBOBufferRegistry::SetViewportAddress(uint64_t addr)
 {
-    if (global_addresses_slots[0].viewport == addr)
+    if (gpu_detached || global_addresses_slots[0].viewport == addr)
         return;
 
     global_addresses_slots[0].viewport = addr;
@@ -531,6 +560,9 @@ void GlobalSSBOBufferRegistry::SetViewportAddress(uint64_t addr)
 
 bool GlobalSSBOBufferRegistry::InitializePools()
 {
+    if (gpu_detached)
+        return false;
+
     if (initialized)
         return true;
 

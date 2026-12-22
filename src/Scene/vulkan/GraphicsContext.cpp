@@ -1697,6 +1697,8 @@ namespace hgl::scene
 
         if (env_manager)
             env_manager->DetachGpuResourcesForClose();
+        if (global_ssbo_registry)
+            global_ssbo_registry->DetachGlobalAddressesTableForClose();
 
         {
             buffer_lifecycle_.BeginClose();
