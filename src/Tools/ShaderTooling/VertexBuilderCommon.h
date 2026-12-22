@@ -75,7 +75,9 @@ inline void BuildVertexEntries(std::vector<mtl::SerializedVertexEntry> &out,
     for (uint32 i = 0; i < input.semantic_decl_count; ++i)
     {
         const VertexSemanticDecl &decl = input.semantic_decls[i];
-        out.push_back({ ResolveVertexFormat(input.geometry_vertex_format, decl), decl.semantic });
+        out.push_back({
+            ToMaterialVertexFormat(ResolveVertexFormat(input.geometry_vertex_format, decl)),
+            decl.semantic });
     }
 }
 
@@ -88,7 +90,9 @@ inline std::vector<mtl::SerializedVertexEntry> BuildVertexEntries(const VertexBu
 
 inline void AppendTransformIDVertexEntry(std::vector<mtl::SerializedVertexEntry> &out)
 {
-    out.push_back({ VK_FORMAT_R32_UINT, ::hgl::render::VertexSemantic::TransformID });
+    out.push_back({
+        mtl::MaterialVertexFormat::R32_UINT,
+        ::hgl::render::VertexSemantic::TransformID });
 }
 
 inline LuminanceVertexBuildResult BuildLuminanceVertexEntries(
