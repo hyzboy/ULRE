@@ -386,6 +386,10 @@ namespace hgl::ecs
         if (!world)
             return;
 
+        const WorldRenderSyncHandoff handoff = world->SynchronizeRenderHandoff();
+        if (!handoff.IsPublished())
+            return;
+
         materialization.BeginFrame();
         if (auto *templates = world->RenderData().TemplateMaterials())
             templates->CollectRetiredTemplates();

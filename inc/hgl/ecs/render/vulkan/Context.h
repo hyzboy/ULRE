@@ -31,6 +31,7 @@
 #include<hgl/ecs/support/cull/BoundingBoxAccessor.h>
 #include<hgl/ecs/support/cull/VisibilityDataStorage.h>
 #include<hgl/ecs/support/spatial/WorldSpatialState.h>
+#include <hgl/ecs/render/WorldRenderSyncView.h>
 #include<hgl/ecs/support/render/WorldRenderData.h>
 #include<hgl/ecs/support/render/WorldGPUResources.h>
 #include<hgl/ecs/support/render/WorldRenderRunner.h>
@@ -149,6 +150,9 @@ namespace hgl
 
             // 渲染执行器与调度器（渲染帧生命周期、Pass 调度、阶段驱动与帧缓存）
             WorldRenderRunner render_runner;
+
+            /// 单调渲染交接序号；仅由 SynchronizeRenderHandoff 在可发布阶段递增。
+            mutable uint64_t render_sync_sequence_ = 0u;
 
             // 世界私有的几何注册表绑定/份额/借用适配器
             GeometryBindingAdapter geometry_bindings;
@@ -426,6 +430,10 @@ namespace hgl
             // 2026-10-10（审计 §1.1）：四个 `ECSContext::GetShadowProxy` 重载全仓零调用者 ⇒ 删除。
             // 取影子代理走组件侧自由函数 `hgl::ecs::GetShadowProxy(const Entity*)`（`components/ShadowProxy.h`）——
             // 它被 `CanCastShadow` / `GetShadowMaxDistance` / `CanReceiveShadow` / `GetShadowBiasMultiplier` 在用。
+
+            /// 单次发布世界现有的三个只读切面；Stopping/Closed 阶段不发布。
+            WorldRenderSyncHandoff SynchronizeRenderHandoff() const;
+            uint64_t GetRenderSyncSequence() const noexcept { return render_sync_sequence_; }
 
             WorldSpatialState&       Spatial()       { return spatial_state; }
             const WorldSpatialState& Spatial() const { return spatial_state; }

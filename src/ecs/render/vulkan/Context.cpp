@@ -257,6 +257,21 @@ namespace hgl
             return true;
         }
 
+        WorldRenderSyncHandoff ECSContext::SynchronizeRenderHandoff() const
+        {
+            if (close_phase != EcsClosePhase::Running)
+                return {};
+
+            ++render_sync_sequence_;
+            if (render_sync_sequence_ == 0u)
+                ++render_sync_sequence_;
+
+            return WorldRenderSyncHandoff(render_sync_sequence_,
+                                          &spatial_state,
+                                          &render_data,
+                                          &render_runner);
+        }
+
         std::shared_ptr<CameraSystem> ECSContext::EnsureCameraSystem()
         {
             auto camera_system = GetSystem<CameraSystem>();

@@ -676,6 +676,7 @@ add_ecs_test(TestMaterialRuntimeTable tests/TestMaterialRuntimeTable.cpp)
 
 # R32：材质授权声明、世界执行绑定与拓扑键边界。
 add_ecs_test(TestMaterialBindingBoundary tests/TestMaterialBindingBoundary.cpp)
+add_ecs_test(TestWorldRenderSyncHandoff tests/TestWorldRenderSyncHandoff.cpp)
 
 # TOML MaterialRecipe parser schema and diagnostics.
 add_ecs_test(TestMaterialRecipeFile tests/TestMaterialRecipeFile.cpp)
@@ -2599,6 +2600,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestMaterialBindingBoundary
         PROPERTIES LABELS "ecs;material;architecture" TIMEOUT 60)
+
+    add_test(
+        NAME TestWorldRenderSyncHandoff
+        COMMAND TestWorldRenderSyncHandoff)
+    set_tests_properties(
+        TestWorldRenderSyncHandoff
+        PROPERTIES LABELS "ecs;render;architecture" TIMEOUT 60)
 
     add_test(
         NAME TestMaterialRecipeFile

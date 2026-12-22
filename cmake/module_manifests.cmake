@@ -136,6 +136,7 @@ set(ULRE_ECS_RENDER_SOURCES
 )
 
 set(ULRE_ECS_RENDER_HEADERS
+    "inc/hgl/ecs/render/WorldRenderSyncView.h"
     "inc/hgl/ecs/render/SystemPhases.h"
     "inc/hgl/ecs/render/PresentationFacts.h"
     "inc/hgl/ecs/render/MaterialAuthoringDeclaration.h"
