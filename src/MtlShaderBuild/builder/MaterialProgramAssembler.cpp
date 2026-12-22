@@ -23,7 +23,6 @@
 #include <hgl/mtl/InterStageVaryingOptions.h>
 #include <hgl/mtl/MeshShaderLimits.h>
 #include <hgl/mtl/VertexNodeConfigResolver.h>
-#include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/mtl/GlslModuleRegistry.h>
 #include <hgl/mtl/SamplerPreset.h>
 #include "builder/MaterialResourceManifestBuilder.h"
@@ -1048,11 +1047,11 @@ namespace hgl::mtl
         {
             out_resolved_definition = definition;
 
-            if (!request.geometry_vertex_format
+            if (!request.vertex_input.has_format
              || !MaterialWantsNormalLighting(definition))
                 return !out_resolved_definition.vertex_semantic_requirements.IsEmpty();
 
-            if (request.geometry_vertex_format->Find(::hgl::render::VertexSemantic::Normal))
+            if (request.vertex_input.HasSemantic(::hgl::render::VertexSemantic::Normal))
             {
                 out_resolved_definition.vertex_varying.emit_world_normal = true;
                 if (!HasVertexSemanticRequirement(
@@ -1131,8 +1130,7 @@ namespace hgl::mtl
             // 不触发 SPV 与管线缓存整体失效。
             hashes.resource_contract_hash = ComputeResourceLayoutHash(
                 plan.depth_purpose, plan.manifest.stable_hash);
-            hashes.vertex_input_hash = request.geometry_vertex_format
-                ? request.geometry_vertex_format->GetVertexInputHash() : 0;
+            hashes.vertex_input_hash = request.vertex_input.GetVertexInputHash();
             hashes.compiler_hash = contract::GetShaderCompilerProfileHash(profile);
             return hashes;
         }

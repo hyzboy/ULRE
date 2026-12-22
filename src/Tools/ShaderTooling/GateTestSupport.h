@@ -2040,14 +2040,14 @@ namespace gate
             request.recipe.compile_defines.emplace_back(variant.debug_view_define);
         }
         request.primitive_type = variant.primitive_type;
-        request.geometry_vertex_format =
+        request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(
             variant.has_geometry
                 ? (definition.vertex_varying.emit_vertex_color_from_palette
                        ? &kReflectionCoveragePaletteGeometry
                        : (variant.vec2_position
                               ? &kReflectionCoverageGeometry2D
                               : &kReflectionCoverageGeometry))
-                : nullptr;
+                : nullptr);
         request.defer_finalize = true;
         request.shader_program_purpose = variant.purpose;
 
@@ -2427,7 +2427,7 @@ namespace gate
         request.recipe.render_state_overrides.alpha_test = shape.alpha_test;
         request.recipe.render_state_overrides.has_alpha_cutoff = shape.alpha_test;
         request.recipe.render_state_overrides.alpha_cutoff = 0.5f;
-        request.geometry_vertex_format = &geometry;
+        request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(geometry);
         request.shader_program_purpose = shape.purpose;
 
         // 配方填齐后**重新合成**定义：`shape.surface_module_name` 是在首次合成

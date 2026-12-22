@@ -33,7 +33,7 @@ namespace hgl::mtl
         // 编译目标档里含代码生成代数，跨代际的旧清单自然算出不同的键 ⇒ miss。
         h << HashMaterialProgramBuildContext(
                 request.primitive_type,
-                request.geometry_vertex_format,
+                request.vertex_input,
                 profile,
                 request.shader_program_purpose,
                 request.ambient_module_name);

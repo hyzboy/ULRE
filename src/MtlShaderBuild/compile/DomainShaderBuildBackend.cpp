@@ -40,7 +40,6 @@
 #include <hgl/mtl/ShaderCompilerProfileAPI.h>
 #include <hgl/mtl/ShaderProgramArtifactBuilder.h>
 #include <hgl/mtl/ShaderKeyUtility.h>
-#include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/io/FileOutputStream.h>
 #include<hgl/log/Log.h>
@@ -177,12 +176,11 @@ namespace hgl::mtl
             const ResolvedMaterial &definition,
             const MaterialBuildRequest &request) noexcept
         {
-            if (!request.geometry_vertex_format
+            if (!request.vertex_input.has_format
              || !MaterialWantsNormalLighting(definition))
                 return false;
 
-            return request.geometry_vertex_format->Find(::hgl::render::VertexSemantic::Normal)
-                == nullptr;
+            return !request.vertex_input.HasSemantic(::hgl::render::VertexSemantic::Normal);
         }
 
         /// 与 `ResolveFaceNormalFallback` 同判据的互补分支：顶点格式**有** Normal。
@@ -192,12 +190,11 @@ namespace hgl::mtl
             const ResolvedMaterial &definition,
             const MaterialBuildRequest &request) noexcept
         {
-            if (!request.geometry_vertex_format
+            if (!request.vertex_input.has_format
              || !MaterialWantsNormalLighting(definition))
                 return false;
 
-            return request.geometry_vertex_format->Find(::hgl::render::VertexSemantic::Normal)
-                != nullptr;
+            return request.vertex_input.HasSemantic(::hgl::render::VertexSemantic::Normal);
         }
 
         /// 模板里是否真的挂了 shadow provider 槽。只有挂了的主着色器才会

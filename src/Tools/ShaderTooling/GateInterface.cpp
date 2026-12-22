@@ -794,7 +794,7 @@ namespace gate
             request.recipe.vertex_node_config = node_cfg;
             request.recipe.render_state_overrides.has_alpha_test = false;
             request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
-            request.geometry_vertex_format = gvf;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(gvf);
             // 只到 GLSL 文本为止：本用例断言的是发射文本，不需要 SPV。
             request.defer_finalize = true;
 

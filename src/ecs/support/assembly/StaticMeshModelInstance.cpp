@@ -337,7 +337,7 @@ namespace hgl::ecs
                 const uint64_t build_context =
                     ::hgl::mtl::HashMaterialProgramBuildContext(
                         asset->GetPrimitiveType(),
-                        &geometry->GetGeometryVertexFormat(),
+                        ::hgl::scene::ProjectMaterialVertexInputFacts(geometry->GetGeometryVertexFormat()),
                         graphics->GetPhysicalDeviceProfile(),
                         GetForwardPurpose(variant->purpose),
                         ambient_name);

@@ -319,7 +319,7 @@ namespace hgl::ecs
             request.recipe.sampler_names.push_back("ShadowPCF");
             request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
-            request.geometry_vertex_format = &gvf;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
             request.has_vertex_node_config_override = true;
             request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
             ::hgl::mtl::PassProfileValidationDiagnostic diag{};
@@ -350,7 +350,7 @@ namespace hgl::ecs
             request.recipe.sampler_names.push_back("Nearest");
             request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
-            request.geometry_vertex_format = &gvf;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
             request.has_vertex_node_config_override = true;
             request.vertex_node_config_override = MakeInstanceNodeConfig(0u);
             request.vertex_node_config_override.orientation =
@@ -391,7 +391,7 @@ namespace hgl::ecs
             overrides.pipeline_config.blend_dst = ::hgl::mtl::MaterialBlendFactor::OneMinusSrcAlpha;
             request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
-            request.geometry_vertex_format = &gvf;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
             request.has_vertex_node_config_override = true;
             request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
             ::hgl::mtl::PassProfileValidationDiagnostic diag{};
@@ -444,7 +444,7 @@ namespace hgl::ecs
             ::hgl::mtl::NormalizeRecipe(request.recipe);
             request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
-            request.geometry_vertex_format = &gvf;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
             request.has_vertex_node_config_override = true;
             request.vertex_node_config_override = MakeInstanceNodeConfig(0u);
             request.ambient_module_name = ambient_module_name;
@@ -472,7 +472,7 @@ namespace hgl::ecs
             request.recipe = MakeInstanceCoverageRecipe(coverage, alpha_cutoff);
             request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
-            request.geometry_vertex_format = &gvf;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
             request.has_vertex_node_config_override = true;
             request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
             if (sun_facing_card)
@@ -630,7 +630,7 @@ namespace hgl::ecs
                 ::hgl::mtl::MaterialBuildRequest request{};
                 request.recipe = recipe;
                 request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
-                request.geometry_vertex_format = &gvf;
+                request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
                 request.has_vertex_node_config_override = true;
                 request.vertex_node_config_override = MakeInstanceNodeConfig(mode);
 
@@ -669,7 +669,7 @@ namespace hgl::ecs
                 ::hgl::mtl::MaterialBuildRequest request{};
                 request.recipe = MakeInstanceShadowRecipe();
                 request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
-                request.geometry_vertex_format = &gvf;
+                request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
                 request.has_vertex_node_config_override = true;
                 request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
                 request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;

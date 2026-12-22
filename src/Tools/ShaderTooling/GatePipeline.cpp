@@ -55,7 +55,7 @@ namespace gate
                     request.recipe.render_state_overrides.has_dither = true;
                     request.recipe.render_state_overrides.dither = dither;
                     request.recipe.render_state_overrides.has_pipeline_config = true;
-                    request.geometry_vertex_format = &geometry;
+                    request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&geometry);
                     request.defer_finalize = true;
                     request.shader_program_purpose = purpose;
                     const bool depth_purpose =
@@ -444,7 +444,7 @@ namespace gate
             {
                 mtl::MaterialBuildRequest request{};
                 request.recipe.domain = definition.domain;
-                request.geometry_vertex_format = &geometry;
+                request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&geometry);
                 request.defer_finalize = true;
                 mtl::PassProfileValidationDiagnostic template_diagnostic{};
                 if (!mtl::ResolveScenePassProfileRequest(
@@ -1872,7 +1872,7 @@ namespace gate
 
             mtl::MaterialBuildRequest request{};
             request.recipe.domain = definition.domain;
-            request.geometry_vertex_format = shape.geometry;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(shape.geometry);
             request.primitive_type = shape.primitive_type;
             request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
             request.defer_finalize = true;

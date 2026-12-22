@@ -549,7 +549,7 @@ namespace gate
         {
             mtl::MaterialBuildRequest request{};
             request.recipe.domain = definition.domain;
-            request.geometry_vertex_format = &geometry;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&geometry);
             request.defer_finalize = true;
             mtl::PassProfileValidationDiagnostic template_diagnostic{};
             if (!mtl::ResolveScenePassProfileRequest(
@@ -832,22 +832,22 @@ namespace gate
             const uint64_t context_a =
                 mtl::HashMaterialProgramBuildContext(
                     ::hgl::render::PrimitiveType::Triangles,
-                    &lit_geometry_a,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(lit_geometry_a),
                     nullptr);
             const uint64_t context_b =
                 mtl::HashMaterialProgramBuildContext(
                     ::hgl::render::PrimitiveType::Triangles,
-                    &lit_geometry_b,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(lit_geometry_b),
                     nullptr);
             const uint64_t context_targeted =
                 mtl::HashMaterialProgramBuildContext(
                     ::hgl::render::PrimitiveType::Triangles,
-                    &lit_geometry_a,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(lit_geometry_a),
                     &profile);
             const uint64_t context_meshlet_task =
                 mtl::HashMaterialProgramBuildContext(
                     ::hgl::render::PrimitiveType::Triangles,
-                    &lit_geometry_a,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(lit_geometry_a),
                     nullptr,
                     mtl::ShaderProgramPurpose::ForwardColor,
                     nullptr,
@@ -866,28 +866,28 @@ namespace gate
             const uint64_t context_ambient =
                 mtl::HashMaterialProgramBuildContext(
                     ::hgl::render::PrimitiveType::Triangles,
-                    &lit_geometry_a,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(lit_geometry_a),
                     nullptr,
                     mtl::ShaderProgramPurpose::ForwardColor,
                     "ambient_light_ibl");
             const uint64_t context_ambient_empty =
                 mtl::HashMaterialProgramBuildContext(
                     ::hgl::render::PrimitiveType::Triangles,
-                    &lit_geometry_a,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(lit_geometry_a),
                     nullptr,
                     mtl::ShaderProgramPurpose::ForwardColor,
                     "");
             const uint64_t context_ambient_depth =
                 mtl::HashMaterialProgramBuildContext(
                     ::hgl::render::PrimitiveType::Triangles,
-                    &lit_geometry_a,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(lit_geometry_a),
                     nullptr,
                     mtl::ShaderProgramPurpose::DepthOnly,
                     "ambient_light_ibl");
             const uint64_t context_depth =
                 mtl::HashMaterialProgramBuildContext(
                     ::hgl::render::PrimitiveType::Triangles,
-                    &lit_geometry_a,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(lit_geometry_a),
                     nullptr,
                     mtl::ShaderProgramPurpose::DepthOnly,
                     nullptr);
@@ -1222,7 +1222,7 @@ namespace gate
                 mtl::MaterialBuildRequest base{};
                 base.recipe.domain = definition.domain;
                 mtl::NormalizeRecipe(base.recipe);
-                base.geometry_vertex_format = &geometry;
+                base.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&geometry);
                 base.defer_finalize = true;
                 base.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
 
@@ -1253,7 +1253,7 @@ namespace gate
                         "manifest key ignores ambient_module_name");
 
                 mtl::MaterialBuildRequest vertex_format = base;
-                vertex_format.geometry_vertex_format = &other_geometry;
+                vertex_format.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&other_geometry);
                 if (mtl::ComputeMaterialProgramManifestKey(definition, vertex_format, nullptr)
                     == base_key)
                     result.diagnostics.emplace_back(
@@ -1444,7 +1444,7 @@ namespace gate
         mtl::MaterialBuildRequest request{};
         request.recipe.domain = definition.domain;
         mtl::NormalizeRecipe(request.recipe);
-        request.geometry_vertex_format = &geometry;
+        request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&geometry);
         request.defer_finalize = true;
         request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
         mtl::PassProfileValidationDiagnostic template_diagnostic{};

@@ -266,7 +266,7 @@ namespace
 
         request = mtl::MaterialBuildRequest{};
         request.recipe = recipe;
-        request.geometry_vertex_format = &geometry;
+        request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&geometry);
         request.defer_finalize = true;
         request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
 

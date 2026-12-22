@@ -1,6 +1,5 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/render/contracts/ShaderBufferContract.h>
-#include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include <hgl/mtl/MaterialCoverageContract.h>
 #include <hgl/mtl/MaterialStageInterface.h>
@@ -223,7 +222,7 @@ VertexShaderNodeConfig ResolveMaterialVertexNodeConfig(
 
 uint64 HashMaterialProgramBuildContext(
     const ::hgl::render::PrimitiveType primitive_type,
-    const scene::GeometryVertexFormat *geometry_vertex_format,
+    const MaterialVertexInputFacts &vertex_input,
     const contract::PhysicalDeviceProfileLite *profile,
     const mtl::ShaderProgramPurpose purpose,
     const char *ambient_module_name,
@@ -232,8 +231,7 @@ uint64 HashMaterialProgramBuildContext(
     hgl::hash::FNV1aHasher64 h;
 
     h << primitive_type
-      << (geometry_vertex_format
-            ? geometry_vertex_format->GetVertexInputHash() : 0)
+      << vertex_input.GetVertexInputHash()
       // 统一用编译目标超集哈希（设备能力 + 解析后的目标版本）——
       // 此前与 compiler_hash 双轨并存（L4 N5），两处口径不一致
       << contract::GetShaderCompilerProfileHash(profile)

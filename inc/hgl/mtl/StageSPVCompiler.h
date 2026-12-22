@@ -24,11 +24,6 @@ namespace hgl::mtl {}
 #include <string>
 #include <vector>
 
-namespace hgl::scene
-{
-    class GeometryVertexFormat;
-}
-
 namespace hgl::render
 {
     struct ShaderBufferSource;

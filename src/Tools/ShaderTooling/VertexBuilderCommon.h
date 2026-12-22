@@ -3,6 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/mtl/SerializedVertexEntry.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <vector>
 
 namespace hgl::mtl::vertex_builder_common
@@ -35,16 +36,32 @@ struct LuminanceVertexBuildResult
     bool use_vec2_position = false;
 };
 
+inline mtl::MaterialVertexFormat ToMaterialVertexFormat(const VkFormat format)
+{
+    return static_cast<mtl::MaterialVertexFormat>(static_cast<uint32>(format));
+}
+
+inline VkFormat ToVkFormat(const mtl::MaterialVertexFormat format)
+{
+    return static_cast<VkFormat>(static_cast<uint32>(format));
+}
+
 inline VkFormat ResolveVertexFormat(const scene::GeometryVertexFormat *geometry_vertex_format,
                                     const VertexSemanticDecl &decl)
 {
     if (decl.format_is_fixed)
         return decl.fallback_format;
 
-    if (decl.use_position_resolver)
-        return mtl::ResolveMaterialPositionFormat(geometry_vertex_format, decl.fallback_format);
+    const mtl::MaterialVertexInputFacts facts =
+        ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format);
+    const mtl::MaterialVertexFormat fallback_format =
+        ToMaterialVertexFormat(decl.fallback_format);
 
-    return mtl::ResolveMaterialVertexSemanticFormat(geometry_vertex_format, decl.semantic, decl.fallback_format);
+    if (decl.use_position_resolver)
+        return ToVkFormat(mtl::ResolveMaterialPositionFormat(facts, fallback_format));
+
+    return ToVkFormat(mtl::ResolveMaterialVertexSemanticFormat(
+        facts, decl.semantic, fallback_format));
 }
 
 inline void BuildVertexEntries(std::vector<mtl::SerializedVertexEntry> &out,
@@ -80,8 +97,13 @@ inline LuminanceVertexBuildResult BuildLuminanceVertexEntries(
     const VkFormat luminance_fallback = VK_FORMAT_R32_SFLOAT)
 {
     LuminanceVertexBuildResult result;
-    result.position_format = mtl::ResolveMaterialPositionFormat(geometry_vertex_format, position_fallback);
-    result.luminance_format = mtl::ResolveMaterialVertexSemanticFormat(geometry_vertex_format, ::hgl::render::VertexSemantic::Luminance, luminance_fallback);
+    const mtl::MaterialVertexInputFacts facts =
+        ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format);
+    result.position_format = ToVkFormat(mtl::ResolveMaterialPositionFormat(
+        facts, ToMaterialVertexFormat(position_fallback)));
+    result.luminance_format = ToVkFormat(mtl::ResolveMaterialVertexSemanticFormat(
+        facts, ::hgl::render::VertexSemantic::Luminance,
+        ToMaterialVertexFormat(luminance_fallback)));
     result.use_vec2_position = result.position_format == VK_FORMAT_R32G32_SFLOAT;
 
     const VertexSemanticDecl decls[] = {

@@ -361,7 +361,7 @@ namespace hgl::ecs
             mtl::MaterialBuildRequest request{};
             request.recipe=debug_recipe;
             request.primitive_type=primitive_type;
-            request.geometry_vertex_format=format;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(format);
             // 调试管线必须沿用原批次的派发形态：间接命令（groupCountX）是按**原程序**
             // 的拓扑算好的 —— 含 Task stage 的批次按 meshlet 数派发，直连批次按顶点/
             // 三角形数派发（RenderBatchPipeline.cpp::GetBatchDispatchMode）。此前恒为

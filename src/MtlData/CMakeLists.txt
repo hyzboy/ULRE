@@ -15,6 +15,7 @@ set(SHADERMATERIALDATA_FILES
     # ── 材质配方、配方→领域合成与领域契约 ──
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialResolver.h
     MaterialResolver.cpp
+    ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialVertexFacts.h
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialRecipeFile.h
     MaterialRecipeFile.cpp
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialRecipeInherit.h

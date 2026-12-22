@@ -11,20 +11,15 @@
 // 它们要么发射 GLSL，要么要读 ShaderLibrary/*.glsl 的声明闭包，只有构建期才知道怎么做。
 // 声明在 inc/hgl/mtl/StageSPVCompiler.h（阶段编译专用头）。
 
-#include<hgl/render/vulkan/VK.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include<hgl/mtl/CanonicalShaderContract.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/PassProfile.h>
+#include<hgl/mtl/MaterialVertexFacts.h>
 #include<hgl/mtl/ShaderProgramKey.h>
 #include<hgl/type/String.h>
 #include<hgl/render/contracts/VertexAttribDef.h>
 #include<hgl/common/RenderTargetOutputConfig.h>
-
-namespace hgl::scene
-{
-    class GeometryVertexFormat;
-}
 
 namespace hgl::render
 {
@@ -53,7 +48,7 @@ struct MaterialBuildRequest
 {
     MaterialRecipe recipe;
     ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
-    const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
+    MaterialVertexInputFacts vertex_input;
     bool has_vertex_node_config_override = false;
     VertexShaderNodeConfig vertex_node_config_override;
     mtl::ShaderArtifactStore *shader_artifact_store = nullptr;
@@ -100,7 +95,7 @@ bool SelectScenePassProfileRequest(
 
 struct MaterialResolvedVertexABI
 {
-    VkFormat position_format = VK_FORMAT_UNDEFINED;
+    MaterialVertexFormat position_format = MaterialVertexFormat::Undefined;
     AnsiString vertex_input_glsl;
 };
 
@@ -115,7 +110,7 @@ MaterialVertexVaryingConfig ResolveMaterialVertexVaryingConfig(
 
 uint64 HashMaterialProgramBuildContext(
     ::hgl::render::PrimitiveType primitive_type,
-    const scene::GeometryVertexFormat *geometry_vertex_format,
+    const MaterialVertexInputFacts &vertex_input,
     const mtl::contract::PhysicalDeviceProfileLite *profile,
     const mtl::ShaderProgramPurpose purpose =
         mtl::ShaderProgramPurpose::ForwardColor,
@@ -126,12 +121,6 @@ uint64 HashMaterialProgramBuildContext(
     const char *ambient_module_name = nullptr,
     // Task + Mesh 与 VertexPassthrough 使用不同拓扑与派发单位，必须隔离缓存键。
     bool use_meshlet_task_pipeline = false) noexcept;
-
-VkFormat ResolveMaterialVertexSemanticFormat(const scene::GeometryVertexFormat *gvf, ::hgl::render::VertexSemantic semantic, VkFormat fallback_format);
-inline VkFormat ResolveMaterialPositionFormat(const scene::GeometryVertexFormat *gvf, VkFormat fallback_format)
-{
-    return ResolveMaterialVertexSemanticFormat(gvf, ::hgl::render::VertexSemantic::Position, fallback_format);
-}
 
 /**
  * 由**配方**解析出 `ResolvedMaterial`（配方直连领域；不存在 Definition 文件层）。

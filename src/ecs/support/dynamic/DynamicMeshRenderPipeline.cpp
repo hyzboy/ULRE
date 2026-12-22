@@ -272,7 +272,7 @@ namespace hgl::ecs
         MaterialBuildRequest request{};
         request.recipe = recipe;
         request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
-        request.geometry_vertex_format = &gvf;
+        request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
         request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
 
         ResolvedMaterial definition{};

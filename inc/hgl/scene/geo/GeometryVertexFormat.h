@@ -3,6 +3,7 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/render/contracts/VertexAttribDef.h>
+#include <hgl/mtl/MaterialVertexFacts.h>
 #include <hgl/scene/geo/AttributeCompatibility.h>
 #include <hgl/render/vulkan/Format.h>
 #include <hgl/render/vulkan/VKVertexInputFormat.h>
@@ -175,6 +176,55 @@ namespace hgl::scene
         }
 
     };
+
+    /// 借用期投影：把 Scene 的顶点格式转成材质构建层自持的中立事实值。
+    /// 属性顺序与 `GetVertexInputHash` 哈希输入逐项一致。
+    inline ::hgl::mtl::MaterialVertexInputFacts ProjectMaterialVertexInputFacts(
+        const GeometryVertexFormat &geometry) noexcept
+    {
+        static_assert(static_cast<uint32_t>(::hgl::mtl::MaterialVertexFormat::R8_UINT)
+                        == static_cast<uint32_t>(VK_FORMAT_R8_UINT));
+        static_assert(static_cast<uint32_t>(::hgl::mtl::MaterialVertexFormat::R8G8_UNORM)
+                        == static_cast<uint32_t>(VK_FORMAT_R8G8_UNORM));
+        static_assert(static_cast<uint32_t>(::hgl::mtl::MaterialVertexFormat::A2B10G10R10_UNORM_PACK32)
+                        == static_cast<uint32_t>(VK_FORMAT_A2B10G10R10_UNORM_PACK32));
+        static_assert(static_cast<uint32_t>(::hgl::mtl::MaterialVertexFormat::R16G16_SINT)
+                        == static_cast<uint32_t>(VK_FORMAT_R16G16_SINT));
+        static_assert(static_cast<uint32_t>(::hgl::mtl::MaterialVertexFormat::R16G16_SFLOAT)
+                        == static_cast<uint32_t>(VK_FORMAT_R16G16_SFLOAT));
+        static_assert(static_cast<uint32_t>(::hgl::mtl::MaterialVertexFormat::R32G32_SFLOAT)
+                        == static_cast<uint32_t>(VK_FORMAT_R32G32_SFLOAT));
+        static_assert(static_cast<uint32_t>(::hgl::mtl::MaterialVertexFormat::R32G32B32_SFLOAT)
+                        == static_cast<uint32_t>(VK_FORMAT_R32G32B32_SFLOAT));
+
+        ::hgl::mtl::MaterialVertexInputFacts facts;
+        facts.has_format = true;
+        const uint32_t count = geometry.GetCount();
+        facts.attribute_count = count > ::hgl::mtl::kMaterialVertexMaxAttributes
+            ? ::hgl::mtl::kMaterialVertexMaxAttributes : count;
+
+        for (uint32_t i = 0; i < facts.attribute_count; ++i)
+        {
+            const GeometryVertexAttributeFormat *attribute = geometry.Get(i);
+            if (!attribute)
+                continue;
+
+            facts.attributes[i].semantic = attribute->semantic;
+            facts.attributes[i].format =
+                static_cast<::hgl::mtl::MaterialVertexFormat>(
+                    static_cast<uint32_t>(attribute->format));
+            facts.attributes[i].vec_size = attribute->vec_size;
+            facts.attributes[i].stride = attribute->stride;
+        }
+        return facts;
+    }
+
+    inline ::hgl::mtl::MaterialVertexInputFacts ProjectMaterialVertexInputFacts(
+        const GeometryVertexFormat *geometry) noexcept
+    {
+        return geometry ? ProjectMaterialVertexInputFacts(*geometry)
+                        : ::hgl::mtl::MaterialVertexInputFacts{};
+    }
 
     inline GeometryVertexFormat GetStandardGeometryVertexFormat(VkFormat normal_format = VF_V2UN8)
     {

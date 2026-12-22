@@ -705,7 +705,7 @@ namespace hgl::ecs
             && use_meshlet_task_pipeline
             && meshlet_position_supported;
         const auto build_hash = ::hgl::mtl::HashMaterialProgramBuildContext(
-            primitive_type, vertex_format,
+            primitive_type, ::hgl::scene::ProjectMaterialVertexInputFacts(vertex_format),
             graphics->GetPhysicalDeviceProfile(), purpose, ambient_provider.c_str(),
             build_meshlet_task_pipeline);
         const auto variant_id = variant_table->Intern(MaterialVariantKey{
@@ -728,7 +728,7 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
         mtl_request.primitive_type = primitive_type;
-        mtl_request.geometry_vertex_format = vertex_format;
+        mtl_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(vertex_format);
         mtl_request.shader_program_purpose = purpose;
         mtl_request.ambient_module_name = ambient_provider.c_str();
         mtl_request.use_meshlet_task_pipeline = build_meshlet_task_pipeline;
@@ -791,7 +791,7 @@ namespace hgl::ecs
         const uint64_t build_context_hash =
             ::hgl::mtl::HashMaterialProgramBuildContext(
                 primitive_type,
-                geometry_vertex_format,
+                ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format),
                 graphics->GetPhysicalDeviceProfile(),
                 ::hgl::mtl::ShaderProgramPurpose::ShadowDepth);
 
@@ -847,7 +847,7 @@ namespace hgl::ecs
             const uint64_t forward_build_context =
                 ::hgl::mtl::HashMaterialProgramBuildContext(
                     primitive_type,
-                    geometry_vertex_format,
+                    ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format),
                     graphics->GetPhysicalDeviceProfile(),
                     GetEffectiveForwardPurpose(primitive_comp),
                     ResolveAmbientProviderModule(world).c_str());
@@ -895,7 +895,7 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
         mtl_request.primitive_type = primitive_type;
-        mtl_request.geometry_vertex_format = geometry_vertex_format;
+        mtl_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format);
         mtl_request.shader_program_purpose =
             ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
         // 阴影 Pass 暂不开启 meshlet task 管线（GPU Cull 阴影 Pass 暂未发射 WorkItem 且避免 VUID-09631）
@@ -1025,7 +1025,7 @@ namespace hgl::ecs
         const uint64_t build_context_hash =
             ::hgl::mtl::HashMaterialProgramBuildContext(
                 primitive_type,
-                geometry_vertex_format,
+                ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format),
                 graphics->GetPhysicalDeviceProfile(),
                 effective_purpose,
                 ambient_provider.c_str());
@@ -1079,7 +1079,7 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
         mtl_request.primitive_type = primitive_type;
-        mtl_request.geometry_vertex_format = geometry_vertex_format;
+        mtl_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format);
         mtl_request.shader_program_purpose = effective_purpose;
         // 环境层（世界）决定用哪个 ambient provider；材质只声明表面。
         mtl_request.ambient_module_name = ambient_provider.c_str();

@@ -318,7 +318,7 @@ namespace hgl::ecs
                 ::hgl::mtl::MaterialBuildRequest request{};
                 request.recipe = recipe;
                 request.primitive_type = primitive_type;
-                request.geometry_vertex_format = vertex_format;
+                request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(vertex_format);
                 request.shader_program_purpose =
                     ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
                 request.use_meshlet_task_pipeline = use_meshlet_task_pipeline;

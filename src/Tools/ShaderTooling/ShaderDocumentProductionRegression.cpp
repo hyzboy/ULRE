@@ -327,7 +327,7 @@ namespace
         request.recipe.render_state_overrides.alpha_test = fixture.alpha_test;
         request.recipe.render_state_overrides.has_alpha_cutoff = fixture.alpha_test;
         request.recipe.render_state_overrides.alpha_cutoff = 0.5f;
-        request.geometry_vertex_format = fixture.requires_geometry ? &geometry : nullptr;
+        request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(fixture.requires_geometry ? &geometry : nullptr);
         request.defer_finalize = true;
         request.shader_program_purpose = fixture.purpose;
         request.ambient_module_name = fixture.ambient_module_name;
@@ -671,7 +671,7 @@ namespace
         {
             mtl::MaterialBuildRequest request{};
             request.recipe.domain = definition.domain;
-            request.geometry_vertex_format = &geometry;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&geometry);
             request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
             request.shader_artifact_store = &store;
             if (!ResolveFixtureTemplateRequest(

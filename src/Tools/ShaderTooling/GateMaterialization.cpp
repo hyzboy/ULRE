@@ -844,12 +844,12 @@ namespace gate
             {::hgl::render::VertexSemantic::Normal, VF_V3F}
         };
         mtl::MaterialBuildRequest allow_derived_request{};
-        allow_derived_request.geometry_vertex_format = &allow_derived_geometry;
+        allow_derived_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(allow_derived_geometry);
         mtl::MaterialResolvedVertexABI allow_derived_abi{};
         if (!mtl::BuildResolvedMaterialVertexABI(
                 definition, allow_derived_request, allow_derived_abi)
          || allow_derived_abi.vertex_input_glsl.IsEmpty()
-         || allow_derived_abi.position_format != VK_FORMAT_R32G32B32_SFLOAT)
+         || allow_derived_abi.position_format != mtl::MaterialVertexFormat::R32G32B32_SFLOAT)
         {
             result.diagnostics.emplace_back(
                 "AllowDerived material definition must build a SSBO vertex ABI");
@@ -868,11 +868,11 @@ namespace gate
             {::hgl::render::VertexSemantic::Normal, VF_V3F}
         };
         mtl::MaterialBuildRequest packed_position_request{};
-        packed_position_request.geometry_vertex_format = &packed_position_geometry;
+        packed_position_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(packed_position_geometry);
         mtl::MaterialResolvedVertexABI packed_position_abi{};
         if (!mtl::BuildResolvedMaterialVertexABI(
                 packed_position_definition, packed_position_request, packed_position_abi)
-         || packed_position_abi.position_format != VK_FORMAT_R16G16_SINT
+         || packed_position_abi.position_format != mtl::MaterialVertexFormat::R16G16_SINT
          || !std::strstr(packed_position_abi.vertex_input_glsl.c_str(),
                          "stream_position_vec2i.glsl"))
         {
@@ -884,7 +884,7 @@ namespace gate
         // glslang 再把错误指向 s2 模块，定位成本极高）。
         mtl::MaterialResolvedVertexABI mismatch_abi{};
         mtl::MaterialBuildRequest mismatch_request{};
-        mismatch_request.geometry_vertex_format = &packed_position_geometry;
+        mismatch_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(packed_position_geometry);
         if (mtl::BuildResolvedMaterialVertexABI(
                 definition, mismatch_request, mismatch_abi))
         {
@@ -906,7 +906,7 @@ namespace gate
                 {::hgl::render::VertexSemantic::Normal, VF_V3F}
             };
             mtl::MaterialBuildRequest unsupported_request{};
-            unsupported_request.geometry_vertex_format = &unsupported_geometry;
+            unsupported_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(unsupported_geometry);
             mtl::MaterialResolvedVertexABI unsupported_abi{};
             if (mtl::BuildResolvedMaterialVertexABI(definition, unsupported_request, unsupported_abi))
             {

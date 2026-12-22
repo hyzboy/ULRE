@@ -567,6 +567,9 @@ target_compile_definitions(TestRenderStrategyTable PRIVATE ULRE_STRATEGY_PARITY_
 # A3 材质变体表（静态键去重 + 预算制 fail-fast）
 add_ecs_test(TestMaterialVariantTable tests/TestMaterialVariantTable.cpp)
 
+# m6：材质构建请求的中立顶点事实投影、旧键一致性与顶点 ABI 缺失/回退门禁。
+add_ecs_test(TestMaterialVertexFacts tests/TestMaterialVertexFacts.cpp)
+
 # A4 材质运行期表（共享行 interned + CoW + refcount + 世代 + 每实例 slot）
 add_ecs_test(TestMaterialRuntimeTable tests/TestMaterialRuntimeTable.cpp)
 
@@ -1390,6 +1393,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestMaterialVariantTable
         PROPERTIES LABELS "ecs;material_variant")
+
+    add_test(
+        NAME TestMaterialVertexFacts
+        COMMAND TestMaterialVertexFacts)
+    set_tests_properties(
+        TestMaterialVertexFacts
+        PROPERTIES LABELS "ecs;material_variant;vertex_facts")
 
     add_test(
         NAME TestMaterialDataBlockCodec

@@ -436,7 +436,7 @@ namespace
             ::hgl::mtl::MaterialBuildRequest request;
             request.recipe                 = recipe;
             request.primitive_type         = PrimitiveType::Triangles;
-            request.geometry_vertex_format = &gvf;
+            request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&gvf);
             request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
 
             ::hgl::mtl::ResolvedMaterial definition{};

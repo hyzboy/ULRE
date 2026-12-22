@@ -498,7 +498,7 @@ namespace hgl::ecs
             ::hgl::mtl::MaterialBuildRequest mtl_request{};
             mtl_request.recipe = recipe;
             mtl_request.primitive_type = ::hgl::render::PrimitiveType::Lines;
-            mtl_request.geometry_vertex_format = &line_gvf;
+            mtl_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(&line_gvf);
             ::hgl::mtl::PassProfileValidationDiagnostic template_diagnostic{};
             if (!::hgl::mtl::ResolveScenePassProfileRequest(
                     ::hgl::mtl::PassProfileID::ForwardUnlit,
