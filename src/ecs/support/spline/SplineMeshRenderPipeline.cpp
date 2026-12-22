@@ -1260,7 +1260,7 @@ namespace hgl::ecs
                 source->snapshot.material_runtime_row;
             ::hgl::render::vulkan::Buffer *material_data_buffer = nullptr;
             const auto &material_binding =
-                runtime_row.cached_effective_recipe.material_ssbo_binding;
+                runtime_row.material_ssbo_binding;
             if(material_binding.IsValid())
             {
                 scene::GlobalRowBufferInfo material_buffer{};

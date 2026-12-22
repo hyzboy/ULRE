@@ -304,7 +304,7 @@ private:
             return false;
         board_recipe = *loaded_recipe;
 
-        if (!(board_recipe.material_ssbo_binding = base_row).IsValid())
+        if (!(base_row).IsValid())
             return false;
 
         return true;

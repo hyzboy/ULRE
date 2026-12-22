@@ -162,7 +162,7 @@ public:
             return false;
         cube_recipe = *loaded_recipe;
 
-        if (!(cube_recipe.material_ssbo_binding = color_rows[0]).IsValid())
+        if (!(color_rows[0]).IsValid())
             return false;
 
         return true;

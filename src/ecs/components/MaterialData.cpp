@@ -40,7 +40,7 @@ namespace hgl::ecs
             if (!resource.HasSource(textures))
                 return true;
 
-            // 装配边界就地借用：只用来推 `resource_id`，落库的仍然是句柄。
+            // 装配边界就地借用：只用来推 `resource_id`；配方描述不保存句柄。
             const hgl::scene::TextureAsset *borrowed = resource.Borrow(textures);
             if (!borrowed)
                 return false;
@@ -54,8 +54,7 @@ namespace hgl::ecs
                 name,
                 resource_id,
                 resource.required,
-                resource.array_layer,
-                resource.texture);
+                resource.array_layer);
         }
     }
 
@@ -304,9 +303,13 @@ namespace hgl::ecs
 
     bool MaterialData::BuildResolvedRecipe(hgl::mtl::MaterialRecipe &out_recipe,
                                            const hgl::render::vulkan::ShaderProgram *material_program,
-                                           const hgl::mtl::MaterialRecipe *asset_default_recipe) const
+                                           const hgl::mtl::MaterialRecipe *asset_default_recipe,
+                                           hgl::scene::GlobalSSBOBinding *out_material_binding) const
     {
         (void)material_program;
+
+        if (out_material_binding)
+            *out_material_binding = {};
 
         const hgl::mtl::MaterialRecipe *override_recipe = GetRecipeOverride();
 
@@ -395,20 +398,17 @@ namespace hgl::ecs
             }
         }
 
-        // 绑定真源 = 本记录字段（2026-11：设备级组件行退役后唯一的一处）
+        // 运行行绑定真源 = 本记录字段（Scene 运行层）；描述配方不保存绑定。
         if (has_data_resource)
         {
-            hgl::scene::GlobalSSBOBinding material_ssbo_binding =
+            const hgl::scene::GlobalSSBOBinding material_ssbo_binding =
                 data_resource;
-            material_ssbo_binding.ssbo_type =
-                hgl::mtl::ResolveRecipeSSBOType(
-                    out_recipe,
-                    material_ssbo_binding.ssbo_type);
 
             if (!material_ssbo_binding.IsValid())
                 return false;
 
-            out_recipe.material_ssbo_binding = material_ssbo_binding;
+            if (out_material_binding)
+                *out_material_binding = material_ssbo_binding;
         }
 
         // 数据层边界规范化：写回领域契约默认值与解析后的渲染状态，

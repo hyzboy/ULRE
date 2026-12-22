@@ -240,15 +240,11 @@ private:
 
     bool InitScene()
     {
-        if (!(opaque_recipe.material_ssbo_binding = surface_rows[0][0]).IsValid())
+        if (!(surface_rows[0][0]).IsValid())
             return false;
 
-        blend_recipe.material_ssbo_binding      = opaque_recipe.material_ssbo_binding;
-        alpha_test_recipe.material_ssbo_binding = opaque_recipe.material_ssbo_binding;
-        dither_recipe.material_ssbo_binding     = opaque_recipe.material_ssbo_binding;
 
         if (partial_enabled)
-            partial_recipe.material_ssbo_binding = opaque_recipe.material_ssbo_binding;
 
         if (!CreateCubeGeometry())
             return false;

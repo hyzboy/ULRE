@@ -240,20 +240,24 @@ namespace
         }
 
         const RecipeTextureBinding &binding = recipe->textures[0];
+        const TextureHandle binding_handle =
+            (tm && !binding.resource_id.empty())
+                ? tm->FindTextureAssetHandleByResourceId(binding.resource_id.c_str())
+                : TextureHandle();
         const bool binding_ok =
             binding.texture_name == "base_color"
-            && binding.texture.IsValid()
+            && binding_handle.IsValid()
             && binding.required;
         if (!Check(binding_ok, "配方经数组 GUID 绑定受管纹理句柄"))
         {
             GLogError(u8"TestTextureArrayReleasePackageGPU: slot=%s resource=%s handle=%d required=%d",
                       binding.texture_name.c_str(), binding.resource_id.c_str(),
-                      binding.texture.IsValid() ? 1 : 0, binding.required ? 1 : 0);
+                      binding_handle.IsValid() ? 1 : 0, binding.required ? 1 : 0);
             out_failure = "recipe binding invalid";
             return false;
         }
 
-        out_handle = binding.texture;
+        out_handle = binding_handle;
         return true;
     }
 

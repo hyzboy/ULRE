@@ -143,7 +143,6 @@ namespace
                 gr->base_recipe.render_state_overrides.has_pipeline_config = true;
                 gr->base_recipe.render_state_overrides.pipeline_config = ::hgl::mtl::MakeGizmoOverlayConfig();
                 gr->base_recipe.textures.clear();
-                gr->base_recipe.material_ssbo_binding = gr->color_bindings[0];
                 ::hgl::mtl::NormalizeRecipe(gr->base_recipe);
 
                 return true;

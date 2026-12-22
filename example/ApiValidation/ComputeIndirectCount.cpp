@@ -180,7 +180,7 @@ private:
         if (!loaded_recipe)
             return false;
         cube_recipe = *loaded_recipe;
-        if (!(cube_recipe.material_ssbo_binding = mtl_data_ssbo_accessor).IsValid())
+        if (!(mtl_data_ssbo_accessor).IsValid())
             return false;
 
         cube_asset = PrimitiveAsset(geometry, &cube_recipe, PrimitiveType::Triangles);

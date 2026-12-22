@@ -41,6 +41,7 @@ namespace hgl::ecs
 
     bool detail::render_collect::ValidateMaterialRecipeForRuntime(
         const ::hgl::mtl::MaterialRecipe &recipe,
+        const ::hgl::scene::GlobalSSBOBinding &material_binding,
         const ::hgl::render::vulkan::ShaderProgram *material_program,
         const ::hgl::mtl::ResolvedMaterial &definition,
         const char *owner_name)
@@ -154,7 +155,7 @@ namespace hgl::ecs
         // `MTL_TEX`）如果按合并信号判定，就会被当成「缺绑定」错杀。
         if (material_program->RequiresRecipePayloadRow())
         {
-            const auto &private_binding = recipe.material_ssbo_binding;
+            const auto &private_binding = material_binding;
             if (!private_binding.IsValid())
             {
                 MLogErrorF(ECSRenderSystems,"[MaterialBinding] Program requires runtime rows but material SSBO binding is invalid owner={} definition={} ssbo_id={} data_index={}",
@@ -191,7 +192,8 @@ namespace hgl::ecs
             ECSContext *world,
             Entity *primitive_comp,
             ::hgl::render::vulkan::ShaderProgram *material_program,
-            const ::hgl::mtl::MaterialRecipe &active_recipe)
+            const ::hgl::mtl::MaterialRecipe &active_recipe,
+            const scene::GlobalSSBOBinding &material_binding)
         {
             if (!world || !primitive_comp || !material_program)
                 return false;
@@ -200,6 +202,7 @@ namespace hgl::ecs
             if (!ResolveResolvedMaterial(active_recipe, definition)
              || !ValidateMaterialRecipeForRuntime(
                     active_recipe,
+                    material_binding,
                     material_program,
                     definition,
                     GetOwnerName(primitive_comp)))
@@ -235,15 +238,15 @@ namespace hgl::ecs
                     ? material_data->GetTextureResource(binding.texture_name)
                     : nullptr;
                 // 纹理来源两条，语义同一套：实体级 `SetTextureResource`（同名覆盖）优先，
-                // 其次配方级 `RecipeTextureBinding::texture` 句柄（材质原型固有属性，多数场景只用这条）。
+                // 其次配方级资源身份（Scene 句柄表按 resource_id 持有句柄，材质原型固有属性）。
                 // 未就绪的句柄（只有文件名 / RT 尚未出图）不该走到这里 —— `CanRender` 会先把图元
                 // 拦下；走到这里说明就绪判定与收集判定脱节，直接报错更容易定位。
                 // 采样器不参与判据：Bindless 预设（`contract/sampler.toml` → `samplers[]`）统一管理。
                 const scene::TextureAsset *binding_asset =
                     resource
                     ? resource->Borrow(texture_manager)
-                    : (texture_manager && binding.texture.IsValid()
-                        ? texture_manager->ResolveTextureAsset(binding.texture)
+                    : (texture_manager
+                        ? texture_manager->ResolveTextureAssetByResourceId(binding.resource_id.c_str())
                         : nullptr);
                 ::hgl::render::vulkan::Texture *resource_texture =
                     (binding_asset && binding_asset->IsReady())
@@ -352,8 +355,8 @@ namespace hgl::ecs
         // the source for both texture references and BDA material rows.
         const ::hgl::mtl::MaterialRecipe &effective_recipe =
             row->cached_effective_recipe;
-        const ::hgl::mtl::MaterialRecipe &material_binding_recipe =
-            row->cached_effective_recipe;
+        const scene::GlobalSSBOBinding material_binding =
+            row->material_ssbo_binding;
         if (row->cached_effective_recipe_hash == 0)
         {
             MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: effective material recipe is not cached for {}",
@@ -361,10 +364,11 @@ namespace hgl::ecs
             return false;
         }
 
-        if (!PrepareActivePlanResources(world, primitive_comp, material_program, effective_recipe))
+        if (!PrepareActivePlanResources(world, primitive_comp, material_program,
+                                        effective_recipe, material_binding))
             return false;
 
-        if(!material_binding_recipe.material_ssbo_binding.IsValid())
+        if(!material_binding.IsValid())
         {
             if (ULRE_DEBUG_ON(Binding))
                 MLogInfoF(ECSRenderSystems,"[ArenaTrace] materialize entry: material_binding_valid=false");
@@ -378,9 +382,8 @@ namespace hgl::ecs
             return false;
         }
 
-        // The binding recipe carries the primitive's active material row ID.
-        const auto &asset_binding =
-            material_binding_recipe.material_ssbo_binding;
+        // The runtime row carries the primitive's active material row ID.
+        const auto &asset_binding = material_binding;
         const uint32_t entity_data_index =
             asset_binding.IsValid() ? asset_binding.data_index : uint32_t(-1);
 
@@ -505,7 +508,7 @@ namespace hgl::ecs
                 const auto &declaration =
                     texture_definition.texture_declarations[declaration_index];
                 const ::hgl::mtl::RecipeTextureBinding *recipe_binding = nullptr;
-                for (const auto &candidate : material_binding_recipe.textures)
+                for (const auto &candidate : effective_recipe.textures)
                 {
                     if (candidate.texture_name == declaration.name)
                     {
@@ -556,8 +559,9 @@ namespace hgl::ecs
                         const scene::TextureAsset *fallback_asset =
                             authoring
                             ? authoring->Borrow(texture_manager)
-                            : (texture_manager && recipe_binding->texture.IsValid()
-                                ? texture_manager->ResolveTextureAsset(recipe_binding->texture)
+                            : (texture_manager && !recipe_binding->resource_id.empty()
+                                ? texture_manager->ResolveTextureAssetByResourceId(
+                                    recipe_binding->resource_id.c_str())
                                 : nullptr);
                         if (fallback_asset
                          && fallback_asset->IsReady())
@@ -577,8 +581,9 @@ namespace hgl::ecs
                     // 这里改为留句柄 0 —— shader 侧 `SampleOptional()` / `if (handle == 0u)`
                     // 会取 fallback（白基色、未扰动法线），图元照常画出来。
                     const scene::TextureAsset *slot_asset =
-                        (texture_manager && recipe_binding->texture.IsValid())
-                        ? texture_manager->ResolveTextureAsset(recipe_binding->texture)
+                        (texture_manager && !recipe_binding->resource_id.empty())
+                        ? texture_manager->ResolveTextureAssetByResourceId(
+                            recipe_binding->resource_id.c_str())
                         : nullptr;
                     if (const MaterialData *slot_material =
                             FindMaterialDataOf(primitive_comp))

@@ -733,7 +733,6 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
 
         road_source.geometry = geometry;
         road_source.recipe = *loaded_recipe;
-        road_source.recipe.material_ssbo_binding = material_binding;
         road_source.primitive = PrimitiveAsset(geometry, &road_source.recipe, PrimitiveType::Triangles);
         if(!road_source.primitive.IsValid())
             return false;

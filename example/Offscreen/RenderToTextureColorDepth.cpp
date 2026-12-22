@@ -325,7 +325,7 @@ public:
         if (!loaded_recipe)
             return LogStageFail("OffscreenPass::BuildSphere", "material recipe not found");
         sphere_recipe = *loaded_recipe;
-        if (!(sphere_recipe.material_ssbo_binding = material_data_ssbo_accessor).IsValid())
+        if (!(material_data_ssbo_accessor).IsValid())
             return LogStageFail("OffscreenPass::BuildSphere", "register material SSBO binding failed");
 
         // 纹理是材质原型固有属性 —— 已在 RTTColorDepth.OffscreenSphere 配方文件里声明。
@@ -651,7 +651,7 @@ private:
         if (!loaded_recipe)
             return LogStageFail("App::CreateDisplayCube", "material recipe not found");
         cube.recipe = *loaded_recipe;
-        if (!(cube.recipe.material_ssbo_binding = cube.accessor).IsValid())
+        if (!(cube.accessor).IsValid())
             return LogStageFail("App::CreateDisplayCube", "register material SSBO binding failed");
 
         // 两个立方体唯一的区别是配方文件里 base_color 指向的离屏附件不同（颜色 / 深度）；

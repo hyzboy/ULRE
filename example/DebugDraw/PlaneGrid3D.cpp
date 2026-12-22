@@ -145,7 +145,7 @@ private:
         if (!loaded_recipe)
             return false;
         plane_grid_recipe = *loaded_recipe;
-        if (!(plane_grid_recipe.material_ssbo_binding = material_data_accessors[0]).IsValid())
+        if (!(material_data_accessors[0]).IsValid())
             return false;
         plane_grid_asset = PrimitiveAsset(geom_plane_grid, &plane_grid_recipe, PrimitiveType::Lines);
 

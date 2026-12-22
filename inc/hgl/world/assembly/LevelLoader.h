@@ -72,6 +72,7 @@ namespace hgl
                 hgl::GeometryHandle geometry_handle;
 
                 ::hgl::mtl::MaterialRecipe recipe;
+                scene::GlobalSSBOBinding material_binding;
                 scene::PrimitiveVariant variant;
                 scene::PrimitiveAsset primitive;
                 /// `model = "xxx.model"` 节点：实例化后的模型句柄（自带资产副本）

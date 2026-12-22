@@ -176,7 +176,7 @@ private:
 
         Texture *row_texture[3]{};
 
-        // T3a：配方只存句柄，指针现场借用；解析失败按「还没就绪」处理（下次再试）。
+        // 配方只存资源身份，句柄由 TextureManager 持有；解析失败按「还没就绪」处理（下次再试）。
         auto *tex_manager = GetManager<TextureManager>();
 
         if (!tex_manager)
@@ -189,9 +189,8 @@ private:
                 if (binding.texture_name != "base_color")
                     continue;
 
-                const TextureAsset *asset = binding.texture.IsValid()
-                    ? tex_manager->ResolveTextureAsset(binding.texture)
-                    : nullptr;
+                const TextureAsset *asset =
+                    tex_manager->ResolveTextureAssetByResourceId(binding.resource_id.c_str());
 
                 row_texture[row] = asset ? asset->GetTexture() : nullptr;
             }

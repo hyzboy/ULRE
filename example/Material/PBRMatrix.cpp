@@ -241,7 +241,7 @@ private:
             matrix_data_block->GetSSBOId(),
             matrix_data_block->RowIDAt(0)};
 
-        if (!(matrix_recipe.material_ssbo_binding = block_binding).IsValid())
+        if (!(block_binding).IsValid())
         {
             GLogError(u8"PBRMatrix: 材质 SSBO 绑定无效");
             return false;

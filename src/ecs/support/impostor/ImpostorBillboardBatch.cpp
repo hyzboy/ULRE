@@ -1198,6 +1198,9 @@ namespace hgl::ecs
                 continue;
             captured.geometry = geo;
             captured.recipe = *recipe;
+            if (const MaterialData *material_data = world->RenderData().GetMaterialData(eid))
+                if (const scene::GlobalSSBOBinding *binding = material_data->GetDataResourceBinding())
+                    captured.material_binding = *binding;
             captured.source_identity = AnsiString::numberOf(static_cast<int64_t>(captured.primitive_handle.low))
                 + ":" + AnsiString::numberOf(static_cast<int64_t>(captured.primitive_handle.high));
             const TransformAccessor ta = world->Spatial().GetTransformByEntity(eid);

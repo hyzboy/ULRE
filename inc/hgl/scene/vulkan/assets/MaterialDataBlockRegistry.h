@@ -185,7 +185,7 @@ namespace hgl::mtl
          * URI + 行号 ⇒ 全局绑定（`GetOrLoadURI` + 整块上传 + 取该行号）。
          *
          * 这是给**手工建实体**的示例准备的：它们不走 `RenderableBuilder`，但要设
-         * `MaterialRecipe::material_ssbo_binding` 和 `MaterialData::SetDataResource()`，
+         * Scene 运行行绑定和 `MaterialData::SetDataResource()`，
          * 需要的恰好就是一个 `GlobalSSBOBinding`。
          *
          * @param pool        全局池；块首次在此上传（同一块重复调用只上传一次）

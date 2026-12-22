@@ -20,6 +20,7 @@
 #include<hgl/scene/texture/TextureMemoryLoader.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/asset/LoadedFile.h>
+#include<hgl/utf.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 
@@ -2033,6 +2034,29 @@ TextureHandle TextureManager::GetTextureHandle(const TextureAsset *asset) const
 TextureAsset *TextureManager::ResolveTextureAsset(const TextureHandle handle) const
 {
     return texture_asset_table.ResolveAsset(handle);
+}
+
+TextureHandle TextureManager::FindTextureAssetHandleByResourceId(const U8String &resource_id) const
+{
+    return texture_asset_table.FindHandleByResourceId(resource_id);
+}
+
+TextureHandle TextureManager::FindTextureAssetHandleByResourceId(const char *resource_id_utf8) const
+{
+    if (!resource_id_utf8 || !resource_id_utf8[0])
+        return TextureHandle();
+
+    return FindTextureAssetHandleByResourceId(ToU8String(AnsiString(resource_id_utf8)));
+}
+
+TextureAsset *TextureManager::ResolveTextureAssetByResourceId(const U8String &resource_id) const
+{
+    return ResolveTextureAsset(FindTextureAssetHandleByResourceId(resource_id));
+}
+
+TextureAsset *TextureManager::ResolveTextureAssetByResourceId(const char *resource_id_utf8) const
+{
+    return ResolveTextureAsset(FindTextureAssetHandleByResourceId(resource_id_utf8));
 }
 
 GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats

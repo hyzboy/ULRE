@@ -180,7 +180,7 @@ private:
             data_block->GetSSBOId(),
             data_block->RowIDAt(0)};
 
-        if (!(recipe.material_ssbo_binding = block_binding).IsValid())
+        if (!(block_binding).IsValid())
             return false;
 
         for (uint i = 0; i < MESH_VARIANT_COUNT; ++i)

@@ -8,7 +8,7 @@
  * 材质配方**资产句柄**（`hgl::asset::AssetObject` 派生）。
  *
  * 为什么需要：`MaterialRecipe`（`inc/hgl/mtl/MaterialRecipe.h`）是**运行时结果** ——
- * 它带着纹理句柄、已解析的 `VertexShaderNodeConfig` 与归一化后的渲染状态，既算不出
+ * 它带着资源身份描述、已解析的 `VertexShaderNodeConfig` 与归一化后的渲染状态，既算不出
  * 稳定哈希，也没法回答「文件里写了什么」。而 `MaterialRecipeSpec` 反过来只有作者侧
  * 字段，回答不了「能不能画」。两者之间缺一个**有身份的句柄**：
  *
@@ -124,7 +124,7 @@ namespace hgl::mtl
         /**
          * 校验阶段的**可写视图**。
          *
-         * 存在的唯一理由：校验要往 `recipe` 里填纹理句柄（`AddTexture`），那是这份
+         * 存在的唯一理由：校验要规范化 `recipe` 的描述字段（纹理资源 ID 等），那是这份
          * 数据一生中唯一一次合法写入。除此之外一律走 `GetRecipe()` 只读。
          */
         MaterialRecipe &EditRecipe() { return recipe; }
@@ -156,7 +156,7 @@ namespace hgl::mtl
         /**
          * 所有**已声明**的纹理句柄是否都已驻留。
          *
-         * 绑定里存的是 `TextureHandle`（跨帧身份），就绪度必须经 `textures` 解析成真实借用后
+         * 绑定里只存 `resource_id`，就绪度必须经 `textures` 按 ID 解析成真实借用后
          * 才能判断；解析失败（表已释放 / 换代）按「没有来源」处理。
          * 未绑定句柄的槽按 `required` 判定：必需 ⇒ 未就绪，可选 ⇒ 视作就绪。
          * 无纹理的配方恒为 `true`。`textures` 为 `nullptr` 时所有句柄都无法解析，

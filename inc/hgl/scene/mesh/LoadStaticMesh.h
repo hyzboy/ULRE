@@ -132,9 +132,8 @@ namespace hgl::scene
     /**
      * @brief 自包含模型目录装配出的材质集（下标 = pack 材质表行号 = material_index）。
      *
-     * `table` 指向 `recipes`（本结构拥有配方副本，并已写入
-     * `material_ssbo_binding`），可直接喂给上面两个装载函数的
-     * `material_recipes`/`material_recipe_count`；`bindings` 可喂给
+     * `table` 指向 `recipes`（本结构拥有纯描述配方副本），可直接喂给上面两个装载函数的
+     * `material_recipes`/`material_recipe_count`；`bindings`（Scene 运行行绑定）可喂给
      * `StaticMeshModelInstance::Options::material_rows`。
      */
     struct ModelMaterialBindingSpec
@@ -149,7 +148,7 @@ namespace hgl::scene
 
     struct SelfContainedModelMaterials
     {
-        std::vector<::hgl::mtl::MaterialRecipe>        recipes;    ///< 每材质一份副本（含行绑定或分类回退配方）
+        std::vector<::hgl::mtl::MaterialRecipe>        recipes;    ///<每材质一份纯描述副本（含分类回退配方）
         std::vector<GlobalSSBOBinding>          bindings;   ///< 与 `recipes` 平行
         std::vector<const ::hgl::mtl::MaterialRecipe*> table;      ///< 指向 `recipes`
         std::vector<::hgl::mtl::MaterialErrorKind>     errors;     ///< 与 `recipes` 平行；None = 健康

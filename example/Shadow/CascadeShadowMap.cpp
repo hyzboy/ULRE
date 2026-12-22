@@ -847,8 +847,7 @@ private:
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW_GROUND, ground_accessor))
             return false;
 
-        lit_recipe.material_ssbo_binding = material_accessors[0];
-        if (!lit_recipe.material_ssbo_binding.IsValid())
+        if (!(material_accessors[0]).IsValid())
             return false;
 
         // 纹理是材质原型固有属性 ⇒ 三张数组都在配方文件里声明（层号默认 0）。

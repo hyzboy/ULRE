@@ -6,11 +6,8 @@
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/mtl/MeshShaderMode.h>
-#include <hgl/scene/ssbo/SSBOTypes.h>
-#include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/render/contracts/VertexAttribDef.h>
 #include <hgl/render/contracts/TextureSamplerTypeDef.h>
-#include <hgl/render/vulkan/VK.h>
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/mtl/VertexNodeConfigResolver.h>
 #include <hgl/type/ValueArray.h>
@@ -23,12 +20,8 @@
 #include <string>
 #include <vector>
 
-// 纹理资源统一句柄。配方的纹理绑定持 `TextureHandle`（`RecipeTextureBinding::texture`），
-// `MaterialRecipe::AddTexture` 需要从**装配期临时借用**的资产调 `GetResourceId()` 推出
-// 资源身份，故必须完整类型（借用不进字段，见该函数的参数说明）。
-// `TextureAsset.h` 的依赖链止于 `MetaObject` / `String` / `TextureURI`，不反向包含 mtl，无环。
-#include <hgl/core/ResourceHandle.h>
-#include <hgl/scene/vulkan/assets/TextureAsset.h>
+// 配方只描述纹理槽与资源身份；TextureHandle 和纹理引用行由 Scene 运行层管理，
+// 不从描述层借用 TextureAsset。
 
 namespace hgl::mtl
 {
@@ -39,23 +32,7 @@ namespace hgl::mtl
     {
         std::string texture_name;                 // TOML/GLSL 纹理名（snake_case，如 "base_color"）
         std::string resource_id;                   // 资源标识（路径/资产ID/逻辑名）
-        /// 可选的**配方级句柄**（2026-10-29）。
-        ///
-        /// 为什么需要：纹理是材质原型的固有属性，不该由每个实体在 `MaterialData` 上
-        /// 重复声明一遍。配方直接持有句柄后，100 个球体共享同一个配方即可，实体只
-        /// 按需做**覆盖**（实体级 `SetTextureResource` 按同名 upsert，优先级更高）。
-        ///
-        /// 与 `resource_id` 的关系：
-        /// - 声明期二选一即可 —— 给句柄时 `resource_id` 由 `BuildTextureResourceId(asset)`
-        ///   推出（`texfile:` / `rtex:`，就绪前后同一值），因此异步加载完成也不需要改写配方；
-        /// - 二者等价时（句柄推出的身份 == `resource_id`）收集路径直接命中 bindless 句柄。
-        ///
-        /// 生命周期：`texture` 是**跨帧身份**（资产归 `TextureManager` 的句柄表所有）。
-        /// 需要指针时在使用处 `ResolveTextureAsset()` 取**临时借用**，解析失败即视为没有来源；
-        /// **不得**把解析结果存回配方 —— 表释放后裸指针悬空，而句柄会确定性失效。
-        /// 未就绪（`MetaOnly` / `Loading`）是合法状态 —— `TextureStreamingSystem` 负责驱动，
-        /// 就绪度由 `PrimitiveState::CanRender` 门禁判定。
-        hgl::TextureHandle texture;
+        // 运行期句柄归 Scene 层管理；描述层只保留资源身份。
         bool required = false;                     // true 时缺失应触发显式错误
         uint32_t array_layer = 0;                 // Texture2DArray layer; non-array must be zero.
         bool auto_mipmaps = false;                 // 源无 mip 链时是否自动生成
@@ -417,7 +394,7 @@ namespace hgl::mtl
     //   橙 = 领域无契约、青 = 声明 required 却没给纹理、黄 = 几何缺顶点法线、
     //   蓝 = 几何缺纹理 UV，肉眼可直接分辨错误种类。
     //   为什么另立一个材质而不是改 `builtin/checkerboard_3d`：那个领域必须保持
-    //   **零资源依赖**（不读 payload 行 ⇒ 不需要 `material_ssbo_binding`），它是回退链
+    //   **零资源依赖**（不读 payload 行 ⇒ 不需要材质数据行绑定），它是回退链
     //   的最后一环。带标记色的版本声明 `require Resource MaterialData`，只有在回退路径
     //   拿到 marker 行时才成立；拿不到时 `AttachFallbackMarkerColor` 会把配方降级到
     //   `Checker3D`（灰度、零依赖）⇒ 兜底永不失效。
@@ -627,8 +604,8 @@ namespace hgl::mtl
 
         MaterialRenderStateOverrides render_state_overrides;
 
+        // 纹理只描述资源身份；句柄和材质数据行绑定均由 Scene/ECS 运行层持有。
         std::vector<RecipeTextureBinding> textures; // 所有纹理语义绑定
-        ::hgl::scene::GlobalSSBOBinding material_ssbo_binding; // 可选的唯一材质数据运行时绑定
 
         // A7b：本配方是否是**回退（错误）材质** —— 种类与根颜色同属配方身份。
         // `None` = 正常配方；非 None 由 `kFallbackMaterialRules`（本文件）唯一决定
@@ -638,32 +615,24 @@ namespace hgl::mtl
         float             fallback_marker_color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 
         /**
-         * @brief 声明一条**配方级**纹理绑定：把语义名绑到一个已加载/待加载的纹理句柄。
+         * @brief 声明一条**配方级**纹理绑定（纯描述）。
          *
-         * 这是纹理绑定的推荐写法 —— 纹理属于材质原型，不是每个实体的属性：
+         * 描述只保存槽名、资源身份、层号、required 与 mips 派生位；句柄由 Scene 的
+         * `TextureManager` 按 `resource_id` 取用，纹理引用行由 Scene 的运行表物化。
          *
-         * @code
-         *   const TextureHandle handle = textures.CreateTextureAsset(OS_TEXT("a.Tex2D"));
-         *   recipe.AddTexture("base_color", handle, textures.ResolveTextureAsset(handle));
-         * @endcode
+         * @param texture_name  TOML/GLSL 纹理槽名
+         * @param resource_id   资源标识（`texfile:` / `rtex:` / `texarray:` / `texid:` 等）
+         * @param required      缺失该资源时是否要求显式回退诊断
+         * @param array_layer   Texture2DArray 层号（非数组纹理必须为 0）
+         * @param auto_mipmaps  源无 mip 链时是否自动生成
          *
-         * 句柄未就绪（`MetaOnly`/`Loading`）是合法状态：`TextureStreamingSystem` 会驱动加载，
-         * 就绪度由 `PrimitiveState::CanRender` 门禁；`resource_id` 由借用资产的身份推出
-         * （`texfile:` / `rtex:`，加载前后同一值），因此异步完成后无需改写配方。
-         *
-         * 实体级 `MaterialData::SetTextureResource` 同名绑定仍是**覆盖**（优先级更高），
-         * 用于「同一配方下少数实体换图」。
-         *
-         * @param texture        **落库的跨帧身份**；配方不再保存裸指针
-         * @param borrowed_asset 装配期临时借用，只用于推导 `resource_id` / `auto_mipmaps`
-         *
-         * @return false = 参数非法（空名 / 无效句柄 / 借用资产取不到来源身份）
+         * @return false = 参数非法（纹理名或资源 ID 为空）
          */
         bool AddTexture(const std::string &texture_name,
-                        hgl::TextureHandle texture,
-                        const hgl::scene::TextureAsset *borrowed_asset,
+                        const std::string &resource_id,
                         bool required = true,
-                        uint32_t array_layer = 0);
+                        uint32_t array_layer = 0,
+                        bool auto_mipmaps = false);
     };
 
     inline ResolvedMaterialRenderState ResolveMaterialRenderState(
@@ -741,27 +710,13 @@ namespace hgl::mtl
         return true;
     }
 
-    inline ::hgl::scene::GlobalSSBOType ResolveRecipeSSBOType(
-        const MaterialRecipe &recipe,
-        const ::hgl::scene::GlobalSSBOType authored_type) noexcept
-    {
-        if (authored_type != ::hgl::scene::GlobalSSBOType::PBRSurface)
-            return authored_type;
-
-        if (recipe.material_ssbo_binding.IsValid())
-            return recipe.material_ssbo_binding.ssbo_type;
-
-        return authored_type;
-    }
-
     // 纹理绑定 upsert：texture_name 已存在则原位更新，否则追加。
-    // `texture` 有效时同时记录配方级句柄（identity 由调用方保证与 `resource_id` 一致）。
+    // 只写描述字段；运行期 TextureHandle 由 Scene 的句柄表按 resource_id 解析。
     inline bool UpsertRecipeTextureBinding(MaterialRecipe &recipe,
                                            const std::string &texture_name,
                                            const std::string &resource_id,
                                            const bool required,
                                            const uint32_t array_layer = 0,
-                                           const hgl::TextureHandle texture = {},
                                            const bool auto_mipmaps = false)
     {
         if (texture_name.empty())
@@ -776,10 +731,6 @@ namespace hgl::mtl
             binding.array_layer = array_layer;
             binding.required = required;
             binding.auto_mipmaps = auto_mipmaps;
-
-            if (texture.IsValid())
-                binding.texture = texture;
-
             return true;
         }
 
@@ -788,36 +739,27 @@ namespace hgl::mtl
         binding.resource_id = resource_id;
         binding.array_layer = array_layer;
         binding.required = required;
-        binding.texture = texture;
         binding.auto_mipmaps = auto_mipmaps;
         recipe.textures.emplace_back(std::move(binding));
         return true;
     }
 
     inline bool MaterialRecipe::AddTexture(const std::string &texture_name,
-                                           const hgl::TextureHandle texture,
-                                           const hgl::scene::TextureAsset *borrowed_asset,
+                                           const std::string &resource_id,
                                            const bool required,
-                                           const uint32_t array_layer)
+                                           const uint32_t array_layer,
+                                           const bool auto_mipmaps)
     {
-        // 句柄是跨帧身份；借用资产只用来推导身份，**不落库**。
-        if (!texture.IsValid() || !borrowed_asset)
-            return false;
-
-        // 身份来自句柄的来源（文件路径 / RT 目标+附件 / 包装纹理的纹理 ID），加载前后一致。
-        const U8String resource_id = borrowed_asset->GetResourceId();
-
-        if (resource_id.IsEmpty())
+        if (texture_name.empty() || resource_id.empty())
             return false;
 
         return UpsertRecipeTextureBinding(
             *this,
             texture_name,
-            std::string(reinterpret_cast<const char *>(resource_id.c_str()), resource_id.Length()),
+            resource_id,
             required,
             array_layer,
-            texture,
-            borrowed_asset->GetAutoMipmaps());
+            auto_mipmaps);
     }
 
     /**
@@ -1012,7 +954,12 @@ namespace hgl::mtl
         return MaterialErrorKind::None;
     }
 
-    inline uint64_t HashMaterialRecipe(const MaterialRecipe &recipe) noexcept
+    // 纯描述哈希；可选的材质数据行身份由 Scene 运行层传入，保持旧配方哈希字节口径：
+    // 行绑定存在时折入 (type, ssbo_id)，data_index 属每实例运行行、不入配方身份。
+    inline uint64_t HashMaterialRecipe(const MaterialRecipe &recipe,
+                                       const bool has_material_binding = false,
+                                       const uint8_t material_binding_type = 0,
+                                       const uint32_t material_binding_ssbo_id = 0) noexcept
     {
         hgl::hash::FNV1aHasher64 h;
 
@@ -1052,12 +999,12 @@ namespace hgl::mtl
         }
 
         const uint32_t ssbo_asset_count =
-            recipe.material_ssbo_binding.IsValid() ? 1u : 0u;
+            has_material_binding ? 1u : 0u;
         h << ssbo_asset_count;
         if (ssbo_asset_count != 0)
         {
-            h << recipe.material_ssbo_binding.ssbo_type
-              << recipe.material_ssbo_binding.ssbo_id;
+            h << material_binding_type
+              << material_binding_ssbo_id;
         }
 
         // A7b：回退（错误）材质的种类与根颜色属于配方身份 —— 多个错误种类可能落到
@@ -1073,8 +1020,8 @@ namespace hgl::mtl
     /**
      * 着色器**变体**键 —— 与实例键 HashMaterialRecipe 分工不同，两者不可互换。
      *
-     *  · HashMaterialRecipe            = 材质**实例行**身份（贴图、SSBO 行、回退标记色
-     *                                    全都算）。换张贴图必须换行，所以这些字段必须在内。
+     *  · HashMaterialRecipe            = 材质**实例行**身份（贴图、可选行绑定身份、回退
+     *                                    标记色）。换张贴图/行绑定类型必须换行。
      *  · HashMaterialRecipeShaderVariant = 材质**着色器变体**身份（只有会改变发射出的
      *                                    GLSL 字节的字段）。换张贴图 / 只改剔除模式
      *                                    **不得**换变体。

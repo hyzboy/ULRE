@@ -142,6 +142,10 @@ namespace hgl::scene
             return TextureHandle();
         }
 
+        /// 资源身份（`texfile:`/`rtex:`/`texarray:`/`texid:` 等）→ 句柄。
+        /// 索引只覆盖当前可解析的活资产；句柄失效/已退休后查询返回无效句柄。
+        TextureHandle FindHandleByResourceId(const U8String &resource_id) const;
+
         /**
          * 释放全部句柄：先让全部身份失效，再逐个 `Release` + delete；**在途**
          * （`IsAsyncRequested()`）的壳体例外 —— 只保留不销毁，等它在途解除后的下一次
@@ -390,6 +394,7 @@ namespace hgl::scene
 
         hgl::UnorderedMap<uint64_t, TextureHandle> async_requests;
         hgl::UnorderedMap<uint64_t, TextureHandle> upload_handles;
+        mutable hgl::UnorderedMap<AnsiString, TextureHandle> handle_by_resource_id;
 
     private:
 

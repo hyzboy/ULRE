@@ -214,7 +214,7 @@ private:
 
         mesh_recipe = *loaded_recipe;
 
-        return (mesh_recipe.material_ssbo_binding = material_data_ssbo_accessor).IsValid();
+        return (material_data_ssbo_accessor).IsValid();
     }
 
     bool CreateRenderObjects()

@@ -158,11 +158,8 @@ private:
         for (uint32_t i = 0; i < kMaterialRows; ++i)
             alpha_rows[i] = first.RowOffset(i);
 
-        cube_recipe.material_ssbo_binding = cube_rows[0];
-        alpha_test_recipe.material_ssbo_binding = alpha_rows[0];
-        alpha_blend_recipe.material_ssbo_binding = alpha_rows[1];
 
-        return cube_recipe.material_ssbo_binding.IsValid();
+        return cube_rows[0].IsValid();
     }
 
     bool CreateGeometries()

@@ -366,7 +366,7 @@ private:
             sphere_data_block->GetSSBOId(),
             sphere_data_block->RowIDAt(0)};
 
-        if (!(sphere_recipe.material_ssbo_binding = block_binding).IsValid())
+        if (!(block_binding).IsValid())
         {
             printf("[ERROR] InitECS: invalid material SSBO binding\n");
             return false;
@@ -374,7 +374,6 @@ private:
 
         // T3i：第二配方共用同一 material SSBO 绑定（数据行差异由 per-entity 4-ID 表承载）
         if (multibatch_enabled)
-            sphere_recipe_b.material_ssbo_binding = sphere_recipe.material_ssbo_binding;
 
         if (!CreateBasePrimitives())
             return false;

@@ -151,7 +151,7 @@ public:
             // 运行期换图 = 换配方绑定：纹理是配方（材质原型）的固有属性，
             // 因此这里给实体挂一份**配方覆盖**（与共享 recipe 同名 upsert），
             // 而不是回到实体级的裸纹理授权。采样器由 Bindless 预设统一管理。
-            // T3a：配方落库的是句柄；资产只在本次装配里临时借用。
+            // 配方只落库资源身份；句柄由 TextureManager 按 resource_id 持有。
             auto *tex_manager = GetManager<TextureManager>();
 
             if (!tex_manager)
@@ -168,12 +168,19 @@ public:
             if (!switched_asset)
                 return;
 
+            const U8String resource_id = switched_asset->GetResourceId();
+            if (resource_id.IsEmpty())
+                return;
+
             ::hgl::mtl::MaterialRecipe switched_recipe = quad_recipe;
 
-            if (!switched_recipe.AddTexture("base_color",
-                                            switched,
-                                            switched_asset,
-                                            true))
+            if (!switched_recipe.AddTexture(
+                    "base_color",
+                    std::string(reinterpret_cast<const char *>(resource_id.c_str()),
+                                static_cast<size_t>(resource_id.Length())),
+                    true,
+                    0,
+                    switched_asset->GetAutoMipmaps()))
                 return;
 
             quad_material_data->SetRecipe(switched_recipe);
@@ -278,17 +285,24 @@ private:
         quad_recipe = *loaded_recipe;
 
         // 纹理是材质原型固有属性 ⇒ 写进配方（**必须在配方赋值之后**，否则被整体覆盖）。
-        // T3a：配方落库的是句柄，资产只在本次装配里临时借用。
+        // 配方只落库资源身份；句柄由 TextureManager 按 resource_id 持有。
         auto *tex_manager = GetManager<TextureManager>();
         const TextureAsset *placeholder =
             (tex_manager && placeholder_asset.IsValid())
                 ? tex_manager->ResolveTextureAsset(placeholder_asset)
                 : nullptr;
 
-        if (!placeholder)
+        const U8String placeholder_resource_id = placeholder ? placeholder->GetResourceId() : U8String();
+        if (placeholder_resource_id.IsEmpty())
             return false;
 
-        if (!quad_recipe.AddTexture("base_color", placeholder_asset, placeholder, true))
+        if (!quad_recipe.AddTexture(
+                "base_color",
+                std::string(reinterpret_cast<const char *>(placeholder_resource_id.c_str()),
+                            static_cast<size_t>(placeholder_resource_id.Length())),
+                true,
+                0,
+                placeholder->GetAutoMipmaps()))
             return false;
 
         quad_asset = PrimitiveAsset(geometry, &quad_recipe, PrimitiveType::Triangles);

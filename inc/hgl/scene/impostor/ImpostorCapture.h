@@ -2,6 +2,7 @@
 
 #include<hgl/scene/impostor/ImpostorTypes.h>
 #include<hgl/scene/impostor/ImpostorViews.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/type/String.h>
 #include<hgl/type/Smart.h>
@@ -117,6 +118,7 @@ namespace hgl::scene::impostor
         /// ECS 路径使用受管句柄和份额，禁止把临时 BorrowPrimitiveAsset 结果存进这里。
         scene::Geometry *geometry = nullptr;
         mtl::MaterialRecipe recipe;
+        scene::GlobalSSBOBinding material_binding;
         glm::mat4 world_matrix{ 1.0f };
     };
 

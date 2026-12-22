@@ -122,7 +122,7 @@ private:
         // near/far 两套纹理都在配方文件的 `[[textures]]` 里声明（near 走 texarray 数组 URI，
         // far 走文件 URI）。far 的句柄由注册表创建后停在 MetaOnly，而远距材质在第 1 帧
         // 就可能被切到，不能等 TextureStreamingSystem 异步完成 ⇒ 这里显式同步读盘。
-        // T3a：配方只存句柄，指针现场借用（解析失败 = 表已换代）。
+        // 配方只存资源身份，句柄由 TextureManager 持有（解析失败 = 表已换代）。
         auto *tex_manager = GetManager<TextureManager>();
 
         if (!tex_manager)
@@ -130,9 +130,8 @@ private:
 
         for (::hgl::mtl::RecipeTextureBinding &binding : far_recipe.textures)
         {
-            TextureAsset *asset = binding.texture.IsValid()
-                ? tex_manager->ResolveTextureAsset(binding.texture)
-                : nullptr;
+            TextureAsset *asset =
+                tex_manager->ResolveTextureAssetByResourceId(binding.resource_id.c_str());
 
             if (!asset)
                 return LogFail("InitTextures", "far recipe texture handle is invalid");
@@ -157,11 +156,11 @@ private:
         if (!near_loaded_recipe || !far_loaded_recipe)
             return LogFail("InitMaterials", "material recipe not found");
         near_recipe = *near_loaded_recipe;
-        if (!(near_recipe.material_ssbo_binding = near_material_data_ssbo_accessor).IsValid())
+        if (!(near_material_data_ssbo_accessor).IsValid())
             return LogFail("InitMaterials", "near material SSBO binding failed");
 
         far_recipe = *far_loaded_recipe;
-        if (!(far_recipe.material_ssbo_binding = far_material_data_ssbo_accessor).IsValid())
+        if (!(far_material_data_ssbo_accessor).IsValid())
             return LogFail("InitMaterials", "far material SSBO binding failed");
 
         // 纹理是材质原型固有属性 ⇒ 两套配方各自在文件里声明，切换时只换配方即可。

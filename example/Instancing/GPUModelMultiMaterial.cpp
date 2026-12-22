@@ -77,13 +77,13 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     ::hgl::mtl::MaterialRecipe lit_recipes[2];
     ::hgl::mtl::MaterialRecipe ground_recipe;
 
-    /// T3a：配方绑定只存句柄（表所有）。自查需要读就绪/改状态时必须现场借用；
+    /// 配方只存资源身份，句柄由 TextureManager 持有。自查需要读就绪/改状态时必须按 ID 借用；
     /// 解析失败返回 nullptr（表已换代 / 未就绪），调用点一律按「不可用」处理。
     TextureAsset *BorrowRecipeTexture(::hgl::mtl::MaterialRecipe &recipe, size_t index)
     {
         auto *textures = GetManager<TextureManager>();
         return (textures && index < recipe.textures.size())
-            ? textures->ResolveTextureAsset(recipe.textures[index].texture)
+            ? textures->ResolveTextureAssetByResourceId(recipe.textures[index].resource_id.c_str())
             : nullptr;
     }
 
@@ -972,7 +972,6 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             if (!GetMaterialDataBinding("mtldata:pack(ShaderLibrary):asset/material_data/gpu_model_multi_material", i, data[i]))
                 return false;
             recipes[i] = i == 1 ? *double_sided : *solid;
-            recipes[i].material_ssbo_binding = data[i];
             assets[i] = PrimitiveAsset(cube, &recipes[i], PrimitiveType::Triangles);
             seeds[i] = CreatePrimitive("MaterialPreparation", {1000.0f + float(i) * 2.0f, 0.0f, 0.0f}, &assets[i]);
             parts[i].geometry = cube;
@@ -998,14 +997,12 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             if (selfcheck && !core_only)
                 if (TextureAsset *texture = BorrowRecipeTexture(lit_recipes[i], 0))
                     texture->FailAsyncLoad("GMM expected placeholder retry fixture");
-            lit_recipes[i].material_ssbo_binding = lit_data;
             lit_assets[i] = PrimitiveAsset(cube, &lit_recipes[i], PrimitiveType::Triangles);
             lit_seeds[i] = CreatePrimitive("LitPreparation", {1100.0f + float(i) * 2.0f, 0.0f, 0.0f}, &lit_assets[i]);
         }
         const auto *ground_source = GetRecipe("rcp:pack(res):asset/recipe/Examples/Shadow/DualWorldShadows.Lit");
         if (!ground_source) return false;
         ground_recipe = *ground_source;
-        ground_recipe.material_ssbo_binding = lit_data;
         ground_asset = PrimitiveAsset(cube, &ground_recipe, PrimitiveType::Triangles);
         ground = CreatePrimitive("ShadowReceiver", {0.0f, 0.0f, -0.12f}, &ground_asset);
         world->Spatial().GetTransformByEntity(ground->GetEntityID()).SetLocalScale({14.0f, 8.0f, 0.1f});

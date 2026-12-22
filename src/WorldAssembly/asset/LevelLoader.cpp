@@ -315,7 +315,7 @@ namespace hgl::world
                 return false;
             }
 
-            runtime->recipe.material_ssbo_binding =
+            runtime->material_binding =
                 material->accessor.GetGlobalSSBOBinding();
 
             scene::TextureManager *texture_manager = gc->GetTextureManager();
@@ -332,14 +332,20 @@ namespace hgl::world
                     texture_manager
                         ? texture_manager->CreateTextureAsset(texture_uri, true)
                         : TextureHandle();
-                // T3a：落库的是句柄；资产只是装配期临时借用（推导资源身份用）。
+                // 配方只落库资源身份；句柄由 TextureManager 按 resource_id 持有。
                 const scene::TextureAsset *asset =
                     (texture_manager && handle.IsValid())
                         ? texture_manager->ResolveTextureAsset(handle)
                         : nullptr;
-                if (!asset
+                const U8String resource_id = asset ? asset->GetResourceId() : U8String();
+                if (resource_id.IsEmpty()
                     || !runtime->recipe.AddTexture(
-                        texture.name.c_str(), handle, asset, texture.required))
+                        texture.name.c_str(),
+                        std::string(reinterpret_cast<const char *>(resource_id.c_str()),
+                                    static_cast<size_t>(resource_id.Length())),
+                        texture.required,
+                        0,
+                        asset->GetAutoMipmaps()))
                 {
                     MLogError(LevelLoader, "Instantiate: scene texture could not be added to recipe");
                     return false;
@@ -428,7 +434,7 @@ namespace hgl::world
                 options.mobility = trs.mobility;
                 if (material_bound)
                 {
-                    options.material_rows = &runtime->recipe.material_ssbo_binding;
+                    options.material_rows = &runtime->material_binding;
                     options.material_row_count = 1;
                 }
                 if (!runtime->model_instance.Instantiate(
@@ -511,7 +517,7 @@ namespace hgl::world
                 return false;
             }
             if (material_bound)
-                builder.WithMaterialDataResource(runtime->recipe.material_ssbo_binding);
+                builder.WithMaterialDataResource(runtime->material_binding);
 
             if (uses_primitive_asset)
             {

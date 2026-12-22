@@ -264,7 +264,7 @@ private:
             return false;
 
         scene_recipe = *loaded_recipe;
-        if (!(scene_recipe.material_ssbo_binding = solid.debug_rows[0]).IsValid())
+        if (!(solid.debug_rows[0]).IsValid())
             return false;
 
         out_default = &scene_recipe;
@@ -349,7 +349,7 @@ private:
                 return false;
 
             scene_recipe = *loaded_recipe;
-            if (!(scene_recipe.material_ssbo_binding = solid.debug_rows[0]).IsValid())
+            if (!(solid.debug_rows[0]).IsValid())
                 return false;
 
             default_recipe = &scene_recipe;

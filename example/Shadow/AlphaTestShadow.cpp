@@ -508,8 +508,7 @@ public:
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, material_accessor))
             return false;
 
-        alpha_recipe.material_ssbo_binding = material_accessor;
-        if (!alpha_recipe.material_ssbo_binding.IsValid())
+        if (!(material_accessor).IsValid())
             return false;
 
         // 纹理随配方一起来：base_color 在 Lit / Ground 各自的文件里声明。
@@ -614,7 +613,6 @@ public:
                 ::hgl::mtl::MaterialRecipe masked_recipe = *masked_loaded;
 
                 // 配方只带纹理与渲染状态，材质数据行仍要按本块绑一次
-                masked_recipe.material_ssbo_binding = material_accessor;
 
                 material_data_comp->SetRecipe(masked_recipe);
             }

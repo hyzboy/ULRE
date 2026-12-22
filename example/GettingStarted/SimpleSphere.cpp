@@ -91,7 +91,6 @@ private:
         if (!loaded_recipe)
             return false;
         sphere_recipe = *loaded_recipe;
-        sphere_recipe.material_ssbo_binding = material_binding;
 
         return material_binding.IsValid();
     }

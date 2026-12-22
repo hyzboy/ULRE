@@ -347,8 +347,7 @@ class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
         if (!GetMaterialDataBinding(kGridMaterialDataURI, kGridMaterialDataRow, plane_material_data_accessor))
             return false;
 
-        plane_recipe.material_ssbo_binding = plane_material_data_accessor;
-        if (!plane_recipe.material_ssbo_binding.IsValid())
+        if (!(plane_material_data_accessor).IsValid())
             return false;
 
         const GeometryVertexFormat plane_format = CreateGridVertexFormat();

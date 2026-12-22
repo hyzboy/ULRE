@@ -185,8 +185,8 @@ private:
          || !GetMaterialDataBinding(MATERIAL_DATA_URI, 1, line_material_data_accessor))
             return false;
 
-        if (!(plane_recipe.material_ssbo_binding = plane_material_data_accessor).IsValid()
-         || !(line_recipe.material_ssbo_binding = line_material_data_accessor).IsValid())
+        if (!(plane_material_data_accessor).IsValid()
+         || !(line_material_data_accessor).IsValid())
             return false;
 
         // === 步骤2: 创建平面网格实体 ===

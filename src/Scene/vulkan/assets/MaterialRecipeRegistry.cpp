@@ -232,8 +232,8 @@ namespace hgl::mtl
                 return false;
             }
 
-            // T3a：句柄直接进配方；资产只作为**装配期临时借用**用于推导资源身份，
-            // 不写入绑定字段。解析失败说明表已换代，按创建失败处理。
+            // 描述层只保存规范化后的资源身份；TextureHandle 由 Scene 侧句柄表按 ID 持有。
+            // 资产只作为装配期临时借用，解析失败说明表已换代，按创建失败处理。
             const hgl::scene::TextureAsset *texture_asset =
                 texture_manager->ResolveTextureAsset(texture_handle);
 
@@ -246,17 +246,19 @@ namespace hgl::mtl
                 return false;
             }
 
-            if (!recipe.AddTexture(binding.texture_name,
-                                   texture_handle,
-                                   texture_asset,
-                                   binding.required,
-                                   binding.array_layer))
+            const U8String canonical_id = texture_asset->GetResourceId();
+            if (canonical_id.IsEmpty())
             {
-                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 无法绑定纹理句柄: recipe={} slot={}",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 纹理资源身份为空: recipe={} slot={} resource={}",
                           recipe.recipe_name.c_str(),
-                          binding.texture_name.c_str());
+                          binding.texture_name.c_str(),
+                          binding.resource_id.c_str());
                 return false;
             }
+
+            binding.resource_id.assign(
+                reinterpret_cast<const char *>(canonical_id.c_str()),
+                static_cast<size_t>(canonical_id.Length()));
 
             // 每个纹理槽都会在 TextureManager 的句柄表里落一个句柄，之后
             // TextureStreamingSystem 会按整张表读盘。

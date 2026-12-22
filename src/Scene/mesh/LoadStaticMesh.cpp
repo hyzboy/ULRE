@@ -982,7 +982,6 @@ bool ResolveSelfContainedModelMaterials(
         if (kind == ::hgl::mtl::MaterialErrorKind::None)
         {
             out.recipes[i] = *picked;
-            out.recipes[i].material_ssbo_binding = binding;
             out.bindings[i] = binding;
             out.table[i] = &out.recipes[i];
             MLogInfo(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: material[")

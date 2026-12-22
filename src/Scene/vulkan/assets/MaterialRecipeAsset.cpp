@@ -89,10 +89,10 @@ namespace hgl::mtl
 
         for (const RecipeTextureBinding &binding : recipe.textures)
         {
-            // 跨帧只存句柄；就绪度必须现场解析成借用再判断（解析失败 = 表已释放/换代）。
+            // 描述层只存资源身份；就绪度必须按 ID 从 Scene 句柄表现场解析（解析失败 = 表已释放/换代）。
             const scene::TextureAsset *asset =
-                (textures && binding.texture.IsValid())
-                ? textures->ResolveTextureAsset(binding.texture)
+                (textures && !binding.resource_id.empty())
+                ? textures->ResolveTextureAssetByResourceId(binding.resource_id.c_str())
                 : nullptr;
 
             if (!asset)

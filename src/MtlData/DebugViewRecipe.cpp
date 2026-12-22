@@ -37,9 +37,7 @@ namespace hgl::mtl
 
         if(base_recipe)
         {
-            // 材质行**原样保留**：调试通道读的就是这份数据（PBRSurface 行与
-            // StandardOpaque 逐字节同构，切通道不搬行）。
-            out_recipe.material_ssbo_binding=base_recipe->material_ssbo_binding;
+            // 材质数据行绑定由 Scene 运行层保留在原运行行上；描述层不携带。
             out_recipe.vertex_node_config=base_recipe->vertex_node_config;
 
             // 贴图绑定按目标领域槽表过滤后保留：

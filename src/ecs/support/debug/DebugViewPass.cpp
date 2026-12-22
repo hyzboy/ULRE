@@ -315,7 +315,7 @@ namespace hgl::ecs
                 if(!item_format) return "item_missing_geometry_format";
                 const mtl::MaterialRecipe &recipe=row->cached_normalized_recipe;
                 if(recipe.domain!=mtl::MaterialDomain::StandardOpaque) return "domain_not_standard_opaque";
-                const auto &binding=row->cached_effective_recipe.material_ssbo_binding;
+                const auto &binding=row->material_ssbo_binding;
                 if(!binding.IsValid() || binding.ssbo_type!=::hgl::scene::GlobalSSBOType::PBRSurface)
                     return "material_rows_not_pbr_surface";
                 mtl::ResolvedMaterial definition{};

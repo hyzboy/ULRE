@@ -347,7 +347,7 @@ private:
         if (!InitMaterialForDBS(&solid))
             return false;
 
-        return (solid_recipe.material_ssbo_binding = solid.material_data_ssbo_accessors[0]).IsValid();
+        return (solid.material_data_ssbo_accessors[0]).IsValid();
     }
 
     bool InitGeometryBufferPool()

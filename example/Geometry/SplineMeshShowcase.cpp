@@ -335,7 +335,6 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
             fixture.entity_id = entity->GetEntityID();
             fixture.geometry = geometry;
             fixture.recipe = *loaded_recipe;
-            fixture.recipe.material_ssbo_binding = material_binding;
             fixture.primitive = PrimitiveAsset(fixture.geometry,
                                                &fixture.recipe,
                                                PrimitiveType::Triangles);

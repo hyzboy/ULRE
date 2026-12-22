@@ -249,10 +249,9 @@ private:
     bool InitScene()
     {
         // 配方绑定材质数据行池（行本身 per-entity，绑定只是"池身份"）
-        if (!(opaque_recipe.material_ssbo_binding = surface_rows[0][0]).IsValid())
+        if (!(surface_rows[0][0]).IsValid())
             return false;
 
-        dither_recipe.material_ssbo_binding = opaque_recipe.material_ssbo_binding;
 
         if (!CreateSphereGeometry())
             return false;

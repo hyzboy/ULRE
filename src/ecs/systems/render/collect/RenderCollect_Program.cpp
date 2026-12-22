@@ -30,6 +30,7 @@
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/vulkan/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/MaterialRuntimeBinding.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
@@ -148,14 +149,11 @@ namespace hgl::ecs
         }
 
         /// 运行期行键的"自有材质 SSBO 行"维度（无有效绑定记 0）。
-        /// ⚠ 必须入键：`HashMaterialRecipe` 不含 `material_ssbo_binding.data_index`
-        /// （inc/hgl/mtl/MaterialRecipe.h:641-648），只按配方去重会让"同配方、不同
-        /// 数据行"的实体共用一行（PBRSpheres 每球一行数据 ⇒ 整体串味）。
-        uint32_t ResolveRowDataIndex(const ::hgl::mtl::MaterialRecipe &recipe)
+        /// ⚠ 必须入键：`HashMaterialRuntimeRecipe` 不含 `data_index`，只按配方去重会让
+        /// "同配方、不同数据行"的实体共用一行（PBRSpheres 每球一行数据 ⇒ 整体串味）。
+        uint32_t ResolveRowDataIndex(const scene::GlobalSSBOBinding &binding)
         {
-            return recipe.material_ssbo_binding.IsValid()
-                ? recipe.material_ssbo_binding.data_index
-                : 0u;
+            return binding.IsValid() ? binding.data_index : 0u;
         }
 
         // ── A4：共享行的取/换（intern + refcount）──
@@ -281,14 +279,17 @@ namespace hgl::ecs
         }
 
         /// 把**根颜色**挂到回退配方上：经**已有机制**（材质数据行 EmissiveSurface.color →
-        /// `recipe.material_ssbo_binding`）下发 —— 与 `builtin/pure_color` 完全同一条路径，
+        /// 运行行绑定）下发 —— 与 `builtin/pure_color` 完全同一条路径，
         /// 不新建并行机制。无图形设备（单元测试路径）时回退配方依然成立，只是颜色不下发；
         /// **绝不因此剔除图元**。
         bool AttachFallbackMarkerColor(Entity *primitive_comp,
-                                       ::hgl::mtl::MaterialRecipe &out_recipe)
+                                       ::hgl::mtl::MaterialRecipe &out_recipe,
+                                       scene::GlobalSSBOBinding &out_material_binding)
         {
             if (out_recipe.fallback_error_kind == ::hgl::mtl::MaterialErrorKind::None)
                 return true;
+
+            out_material_binding = {};
 
             ECSContext *context = primitive_comp ? primitive_comp->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
             scene::GraphicsContext *graphics = context ? context->Environment().GetGraphicsContext() : nullptr;
@@ -313,7 +314,6 @@ namespace hgl::ecs
                 // 走同一条路 ⇒ 一致）。
                 out_recipe.domain = ::hgl::mtl::kMarkerlessFallbackMaterialDomain;
                 out_recipe.recipe_name = "fallback_without_marker";
-                out_recipe.material_ssbo_binding = scene::GlobalSSBOBinding{};
 
                 MLogWarningF(ECSRenderSystems,"[MaterialFallback] marker row unavailable (no graphics device or pool not ready); degrade to markerless domain {}: owner={}",
                             ::hgl::mtl::GetMaterialDomainName(out_recipe.domain), GetOwnerName(primitive_comp));
@@ -328,7 +328,7 @@ namespace hgl::ecs
                 ? registry->GetPool(type)->GetSSBOId() : 0u;
             binding.data_index = row;
 
-            out_recipe.material_ssbo_binding = binding;
+            out_material_binding = binding;
             return true;
         }
 
@@ -433,8 +433,10 @@ namespace hgl::ecs
         bool BuildResolvedRecipe(Entity *primitive_comp,
                                  const ::hgl::render::vulkan::ShaderProgram *material_program,
                                  ::hgl::mtl::MaterialRecipe &out_recipe,
+                                 scene::GlobalSSBOBinding &out_material_binding,
                                  const ::hgl::mtl::OrientationMode *orientation_override = nullptr)
         {
+            out_material_binding = {};
             if (!primitive_comp)
                 return false;
 
@@ -452,7 +454,8 @@ namespace hgl::ecs
 
             if (material_data->BuildResolvedRecipe(out_recipe,
                                                    material_program,
-                                                   geometry ? geometry->GetAssetMaterialRecipe() : nullptr))
+                                                   geometry ? geometry->GetAssetMaterialRecipe() : nullptr,
+                                                   &out_material_binding))
             {
                 // 必需纹理的异步读盘/解码已进入终态失败：不能用 handle 0 静默伪装成功，
                 // 按统一错误规则降级为分类棋盘格。仍处于 MetaOnly/Loading 的纹理不在此判。
@@ -470,12 +473,12 @@ namespace hgl::ecs
                     {
                         for (const auto &binding : out_recipe.textures)
                         {
-                            if (!binding.required || binding.resource_id.empty() || !binding.texture.IsValid())
+                            if (!binding.required || binding.resource_id.empty())
                                 continue;
                             if (material_data->GetTextureResource(binding.texture_name) != nullptr)
                                 continue;
                             const scene::TextureAsset *texture_asset =
-                                const_cast<scene::TextureManager *>(texture_manager)->ResolveTextureAsset(binding.texture);
+                                texture_manager->ResolveTextureAssetByResourceId(binding.resource_id.c_str());
                             if (!texture_asset
                              || texture_asset->GetPayloadState() != hgl::PayloadState::LoadFailed)
                                 continue;
@@ -509,7 +512,7 @@ namespace hgl::ecs
                 if (out_recipe.fallback_error_kind != ::hgl::mtl::MaterialErrorKind::None)
                     ++g_fallback_recipe_builds;
 
-                const bool attached = AttachFallbackMarkerColor(primitive_comp, out_recipe);
+                const bool attached = AttachFallbackMarkerColor(primitive_comp, out_recipe, out_material_binding);
                 if (orientation_override)
                     out_recipe.vertex_node_config.orientation = *orientation_override;
                 return attached;
@@ -542,7 +545,7 @@ namespace hgl::ecs
                         rule.marker_color[2], rule.marker_color[3],
                         GetOwnerName(primitive_comp));
 
-            const bool attached = AttachFallbackMarkerColor(primitive_comp, out_recipe);
+            const bool attached = AttachFallbackMarkerColor(primitive_comp, out_recipe, out_material_binding);
             if (orientation_override)
                 out_recipe.vertex_node_config.orientation = *orientation_override;
             return attached;
@@ -709,7 +712,7 @@ namespace hgl::ecs
             graphics->GetPhysicalDeviceProfile(), purpose, ambient_provider.c_str(),
             build_meshlet_task_pipeline);
         const auto variant_id = variant_table->Intern(MaterialVariantKey{
-            build_hash, ::hgl::mtl::HashMaterialRecipe(effective_recipe)});
+            build_hash, scene::HashMaterialRuntimeRecipe(effective_recipe, row->material_ssbo_binding)});
         auto *record = variant_table->GetMutable(variant_id);
         if (!record)
             return nullptr;
@@ -826,15 +829,17 @@ namespace hgl::ecs
         //     AdvanceShadowRetry 无变体键可记账 ⇒ 不 bump（与 graphics 缺失同类，
         //     该失败本身逐帧有独立告警）。代价换来"不同材质不再共用一条记录"。
         ::hgl::mtl::MaterialRecipe effective_recipe{};
+        scene::GlobalSSBOBinding material_binding{};
         if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe,
-                                 orientation_override))
+                                 material_binding, orientation_override))
         {
             MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] ShadowCaster BuildResolvedRecipe failed for {}",
                         GetOwnerName(primitive_comp));
             return false;
         }
 
-        const uint64_t recipe_hash = ::hgl::mtl::HashMaterialRecipe(effective_recipe);
+        const uint64_t recipe_hash =
+            scene::HashMaterialRuntimeRecipe(effective_recipe, material_binding);
 
         // A4：先把**运行期共享行**挂好——键里的 program 身份取**前向** purpose，
         // 于是"阴影 pass 先于主帧"（首帧 prepass / 只有阴影帧的条带重画）也会落在与
@@ -854,7 +859,9 @@ namespace hgl::ecs
 
             AssignSlotRow(runtime_table, slot,
                           MaterialRuntimeKey{forward_build_context, recipe_hash,
-                                             ResolveRowDataIndex(effective_recipe)});
+                                             ResolveRowDataIndex(material_binding)});
+            if (MaterialRuntimeRow *bound_row = runtime_table->GetMutable(slot.row))
+                bound_row->material_ssbo_binding = material_binding;
         }
 
         // ⚠ 本处**不走** `VariantKeyOf()`：阴影变体键用的是 **ShadowDepth** 的 build context
@@ -876,7 +883,10 @@ namespace hgl::ecs
 
         // Intern 可能让 records 扩容搬家 ⇒ 重新取行/记录，不复用上面的指针。
         if (MaterialRuntimeRow *row = runtime_table ? runtime_table->GetMutable(slot.row) : nullptr)
+        {
             row->shadow_variant = shadow_variant;
+            row->material_ssbo_binding = material_binding;
+        }
 
         // 同键记录可能已被同材质/同上下文的其它实体解析过 ⇒ program 已就绪即复用。
         // 此处**不写** program（program 只在解析成功那一刻写一次，不能每帧写共享记录）。
@@ -884,7 +894,10 @@ namespace hgl::ecs
         if (shadow_record && shadow_record->program)
         {
             if (MaterialRuntimeRow *row = runtime_table ? runtime_table->GetMutable(slot.row) : nullptr)
+            {
                 row->shadow_cached_normalized_recipe = effective_recipe;
+                row->material_ssbo_binding = material_binding;
+            }
             slot.shadow_tracked_material_data_generation =
                 MaterialAuthoredGenerationOf(primitive_comp);
             return true;
@@ -932,7 +945,10 @@ namespace hgl::ecs
         // 的唯一写入点之一，只在解析路径发生）。
         shadow_record->program = resolved_program;
         if (MaterialRuntimeRow *row = runtime_table ? runtime_table->GetMutable(slot.row) : nullptr)
+        {
             row->shadow_cached_normalized_recipe = effective_recipe;
+            row->material_ssbo_binding = material_binding;
+        }
         slot.shadow_tracked_material_data_generation =
             MaterialAuthoredGenerationOf(primitive_comp);
         return true;
@@ -988,8 +1004,9 @@ namespace hgl::ecs
             return true;
 
         ::hgl::mtl::MaterialRecipe effective_recipe{};
+        scene::GlobalSSBOBinding material_binding{};
         if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe,
-                                 orientation_override))
+                                 material_binding, orientation_override))
         {
             MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] BuildResolvedRecipe failed for {}",
                         GetOwnerName(primitive_comp));
@@ -998,7 +1015,8 @@ namespace hgl::ecs
         if (complement_dither)
             detail::render_collect::ApplyComplementDitherRecipe(effective_recipe);
 
-        const uint64_t recipe_hash = ::hgl::mtl::HashMaterialRecipe(effective_recipe);
+        const uint64_t recipe_hash =
+            scene::HashMaterialRuntimeRecipe(effective_recipe, material_binding);
         scene::GraphicsContext *graphics = nullptr;
         scene::ShaderProgramManager *material_manager = nullptr;
         if (!ResolveGraphicsAndMaterialManager(world, graphics, material_manager))
@@ -1036,7 +1054,7 @@ namespace hgl::ecs
         if (!row
          || row->key.recipe_hash != recipe_hash
          || row->key.program_build_context != build_context_hash
-         || row->key.data_index_row != ResolveRowDataIndex(effective_recipe))
+         || row->key.data_index_row != ResolveRowDataIndex(material_binding))
         {
             slot.program_dirty = true;
             InvalidateRecipeRuntime(world, slot, false, false);
@@ -1064,8 +1082,9 @@ namespace hgl::ecs
                 if (MaterialRuntimeRow *refresh = runtime_table->GetMutable(slot.row))
                 {
                     refresh->cached_effective_recipe = effective_recipe;
+                    refresh->material_ssbo_binding = material_binding;
                     refresh->cached_effective_recipe_hash =
-                        ::hgl::mtl::HashMaterialRecipe(effective_recipe);
+                        scene::HashMaterialRuntimeRecipe(effective_recipe, material_binding);
                 }
                 slot.runtime_dirty = true;
                 slot.tracked_material_data_generation =
@@ -1125,16 +1144,19 @@ namespace hgl::ecs
         }
 
         ::hgl::mtl::MaterialRecipe material_binding_recipe{};
+        scene::GlobalSSBOBinding material_binding_final{};
         if (!BuildResolvedRecipe(
                 primitive_comp,
                 resolved_program,
                 material_binding_recipe,
+                material_binding_final,
                 orientation_override))
             return false;
         if (complement_dither)
             detail::render_collect::ApplyComplementDitherRecipe(material_binding_recipe);
         if (!ValidateMaterialRecipeForRuntime(
                 material_binding_recipe,
+                material_binding_final,
                 resolved_program,
                 template_definition,
                 GetOwnerName(primitive_comp)))
@@ -1163,7 +1185,7 @@ namespace hgl::ecs
         const MaterialRuntimeKey runtime_key{
             build_context_hash,
             recipe_hash,
-            ResolveRowDataIndex(material_binding_recipe)};
+            ResolveRowDataIndex(material_binding_final)};
 
         // A3：登记/复用该键的变体记录并落 program（记录 program 只在解析路径写）。
         // 变体键 = 运行期键的**前缀**（去掉"自有 SSBO 行"维）⇒ 这里由 `VariantKeyOf()`
@@ -1208,8 +1230,7 @@ namespace hgl::ecs
                 if (!binding.resource_id.empty())
                     ++planned_textures;
             const uint32_t planned_data =
-                material_binding_recipe.material_ssbo_binding.IsValid()
-                    ? 1u : 0u;
+                material_binding_final.IsValid() ? 1u : 0u;
             MLogVerboseF(ECSRenderSystems,"[DeferredResource] owner={} program={} planned_texture={} planned_data={} recipe_texture={} recipe_data={}",
                 GetOwnerName(primitive_comp),
                 resolved_program->GetName().c_str(),
@@ -1228,11 +1249,12 @@ namespace hgl::ecs
         // 已 NormalizeRecipe），直接缓存供 CreatePipeline 使用，无需再规范化。
         row->cached_normalized_recipe = effective_recipe;
 
-        // P3: Cache effective recipe (with program-resolved SSBO types) for
-        // direct resource preparation and BDA materialization.
+        // P3: Cache effective recipe and Scene runtime binding for direct
+        // resource preparation and BDA materialization.
         row->cached_effective_recipe = material_binding_recipe;
+        row->material_ssbo_binding = material_binding_final;
         row->cached_effective_recipe_hash =
-            ::hgl::mtl::HashMaterialRecipe(material_binding_recipe);
+            scene::HashMaterialRuntimeRecipe(material_binding_recipe, material_binding_final);
 
         slot.tracked_material_data_generation = MaterialAuthoredGenerationOf(primitive_comp);
 

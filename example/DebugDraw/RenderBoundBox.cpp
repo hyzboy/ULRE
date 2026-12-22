@@ -361,7 +361,7 @@ private:
         if (!InitMaterialForDBS(&solid))
             return false;
 
-        return (solid_recipe.material_ssbo_binding = solid.material_data_ssbo_accessors[0]).IsValid();
+        return (solid.material_data_ssbo_accessors[0]).IsValid();
     }
 
     bool InitWireMDP()
@@ -369,7 +369,7 @@ private:
         if (!InitMaterialForDBS(&wire))
             return false;
 
-        return (wire_recipe.material_ssbo_binding = wire.material_data_ssbo_accessors[0]).IsValid();
+        return (wire.material_data_ssbo_accessors[0]).IsValid();
     }
 
     bool InitGeometryBufferPool()

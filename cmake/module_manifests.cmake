@@ -529,6 +529,7 @@ set(ULRE_SCENE_VULKAN_FILES
     "inc/hgl/scene/vulkan/assets/MaterialDataBlockObject.h"
     "inc/hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h"
     "inc/hgl/scene/vulkan/assets/MaterialRecipeAsset.h"
+    "inc/hgl/scene/vulkan/assets/MaterialRuntimeBinding.h"
     "inc/hgl/scene/vulkan/assets/MaterialRecipeSpec.h"
     "inc/hgl/scene/vulkan/assets/ModelAsset.h"
     "inc/hgl/scene/vulkan/assets/ModelDependencyExtractor.h"

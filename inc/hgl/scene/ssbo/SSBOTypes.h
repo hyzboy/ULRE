@@ -29,7 +29,7 @@ namespace hgl::scene
         PBRAdvancedSurface,     // Filament 高级材质扩展行（64 B）：前 32B 与 PBRSurfaceRow 逐字节同构
         GeometryAABB,           // 几何本地 AABB（32 B），与 MeshDrawParams 同 ID 索引的平行表
         // （原 MaterialData 材质数据组件行已退役：GPU 侧从未消费该池 —— 收集路径经
-        //  MaterialAuthoringSideTable 直接把 content 行三元组写进 recipe.material_ssbo_binding，
+        //  MaterialAuthoringSideTable 把 content 行三元组写入 Scene 运行行绑定（MaterialRuntimeRow），
         //  shader 只经 MaterialInstanceAddresses 的 BDA 读内容行。2026-11 refactor）
         ModelTemplatePool,      // 模型模板行（128 B）：部件段索引 + LOD/阴影代理槽（GPU 常驻模板池，plan T1）
         ModelPartPool,          // 模型部件行（128 B）：模板内连续部件段（local_matrix + AABB + geometry/material id）

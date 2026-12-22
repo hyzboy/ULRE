@@ -124,7 +124,7 @@ private:
         if (!loaded_recipe)
             return false;
         mesh_recipe = *loaded_recipe;
-        if (!(mesh_recipe.material_ssbo_binding = material_data_ssbo_accessor).IsValid())
+        if (!(material_data_ssbo_accessor).IsValid())
             return false;
 
         return true;

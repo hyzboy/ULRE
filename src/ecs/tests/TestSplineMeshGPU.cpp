@@ -186,7 +186,6 @@ namespace
         out.entity_id = out.entity->GetEntityID();
         out.geometry = geometry;
         out.recipe = *recipe;
-        out.recipe.material_ssbo_binding = material_binding;
         out.primitive = PrimitiveAsset(out.geometry, &out.recipe, PrimitiveType::Triangles);
         if(!out.primitive.IsValid())
             return false;

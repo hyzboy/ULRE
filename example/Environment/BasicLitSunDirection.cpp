@@ -191,7 +191,7 @@ private:
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, material_data_ssbo_accessor))
             return false;
 
-        return (mesh_recipe.material_ssbo_binding = material_data_ssbo_accessor).IsValid();
+        return (material_data_ssbo_accessor).IsValid();
     }
 
     bool InitGeometryBufferPool()

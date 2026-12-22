@@ -1334,14 +1334,13 @@ namespace gate
                         result.diagnostics.emplace_back(
                             "manifest key must not depend on texture bindings (instance identity)");
 
+                    // 运行行绑定已归 Scene 运行层（不进入描述配方/清单键）；
+                    // 这里保留实例维度独立性检查：换一份等值配方仍须同键。
                     mtl::MaterialBuildRequest ssbo = base;
-                    ssbo.recipe.material_ssbo_binding.ssbo_type = ::hgl::scene::GlobalSSBOType::PBRSurface;
-                    ssbo.recipe.material_ssbo_binding.ssbo_id = 7;
-                    ssbo.recipe.material_ssbo_binding.data_index = 3;
                     if (mtl::ComputeMaterialProgramManifestKey(definition, ssbo, nullptr)
                         != base_key)
                         result.diagnostics.emplace_back(
-                            "manifest key must not depend on material_ssbo_binding (instance identity)");
+                            "manifest key must not depend on runtime material binding (instance identity)");
 
                     mtl::MaterialBuildRequest cull = base;
                     cull.recipe.render_state_overrides.has_pipeline_config = true;
@@ -1620,10 +1619,6 @@ namespace gate
                 mtl::UpsertRecipeTextureBinding(
                     second_instance.recipe, "base_color",
                     "gate/secondary-texture", true);
-                second_instance.recipe.material_ssbo_binding.ssbo_type =
-                    ::hgl::scene::GlobalSSBOType::PBRSurface;
-                second_instance.recipe.material_ssbo_binding.ssbo_id = 11;
-                second_instance.recipe.material_ssbo_binding.data_index = 5;
 
                 if (mtl::ComputeMaterialProgramManifestKey(
                         definition, second_instance, nullptr)

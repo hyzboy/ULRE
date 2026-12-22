@@ -1161,6 +1161,7 @@ void main()
             model_dir.Clear();
             resolved_ansi.Clear();
             materials.recipes.clear();
+            materials.bindings.clear();
             draw_items.Clear();
             bounds = ImpostorBounds();
             bool any_bounds = false;
@@ -1194,6 +1195,7 @@ void main()
                 MergeTransformedAabb(bounds, any_bounds, proxy_geometry->GetBoundingVolumes().aabb, p->world_matrix);
                 const int32_t mat_idx = static_cast<int32_t>(materials.recipes.size());
                 materials.recipes.push_back(p->recipe);
+                materials.bindings.push_back(p->material_binding);
                 DrawItem item;
                 item.geometry = proxy_geometry;
                 item.material_index = mat_idx;
@@ -1474,13 +1476,14 @@ void main()
                 mu.base_color_factor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
                 mu.pbr = glm::vec4(1.0f, 0.0f, 1.0f, 0.04f);
                 mu.emissive = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-                if (!recipe.material_ssbo_binding.IsValid() || !ssbo)
+                if (mi >= materials.bindings.size()
+                 || !materials.bindings[mi].IsValid() || !ssbo)
                 {
                     FLogErrorF("[Impostor] material row unavailable for material {}", mi);
                     if (reason) *reason = ImpostorStatusReason::ResourceNotReady;
                     return false;
                 }
-                const scene::GlobalSSBOBinding &binding = recipe.material_ssbo_binding;
+                const scene::GlobalSSBOBinding &binding = materials.bindings[mi];
                 const scene::ssbo::PBRSurfaceRow *row = nullptr;
                 float subsurface_strength = 0.0f;
                 if (binding.ssbo_type == scene::GlobalSSBOType::PBRSurface)

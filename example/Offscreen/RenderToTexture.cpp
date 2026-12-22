@@ -284,7 +284,7 @@ public:
         if (!loaded_sphere_recipe)
             return LogStageFail("OffscreenPass::BuildSphere", "material recipe not found");
         sphere_recipe = *loaded_sphere_recipe;
-        if (!(sphere_recipe.material_ssbo_binding = material_data_ssbo_accessor).IsValid())
+        if (!(material_data_ssbo_accessor).IsValid())
             return LogStageFail("OffscreenPass::BuildSphere", "register material SSBO binding failed");
 
         // 纹理是材质原型固有属性 ⇒ 写在配方文件里（实体端零纹理调用）。
@@ -465,7 +465,7 @@ private:
         if (!loaded_cube_recipe)
             return LogStageFail("RenderToTextureApp::CreateCube", "material recipe not found");
         cube_recipe = *loaded_cube_recipe;
-        if (!(cube_recipe.material_ssbo_binding = cube_material_data_ssbo_accessor).IsValid())
+        if (!(cube_material_data_ssbo_accessor).IsValid())
             return LogStageFail("RenderToTextureApp::CreateCube", "register material SSBO binding failed");
 
         // 底座 = 离屏 RT 的颜色附件（`rt:` URI），其余两张是文件纹理 —— 都在配方文件里。

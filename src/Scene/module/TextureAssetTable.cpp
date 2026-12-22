@@ -48,6 +48,7 @@ namespace hgl::scene
         // T3c：身份已全部失效 ⇒ 请求索引也随之作废（在途壳体仍留在表里，但已不可达）。
         async_requests.Clear();
         upload_handles.Clear();
+        handle_by_resource_id.Clear();
 
         if (assets.GetCount() <= 0)
             return;
@@ -206,6 +207,13 @@ namespace hgl::scene
         if (!RetireAdmission(handle))
             return false;
 
+        const bool retired_has_source_identity =
+            !asset->GetFilename().IsEmpty()
+            || asset->IsRenderTarget()
+            || asset->IsTextureArray()
+            || asset->HasMipStreaming();
+        const U8String retired_resource_id =
+            retired_has_source_identity ? asset->GetResourceId() : U8String();
         const TextureRetireRing::RetireResult result = texture_retire_ring_.RetireDetailed(handle, token, reason);
 
         if (result != TextureRetireRing::RetireResult::Retired &&
@@ -230,6 +238,12 @@ namespace hgl::scene
 
         for (int i = 0; i < stale_tasks.GetCount(); ++i)
             upload_handles.DeleteByKey(stale_tasks[i]);
+
+        // 身份已失效：资源 ID 索引同步摘除（保留陈旧项会返回已死句柄）。
+        if (!retired_resource_id.IsEmpty())
+            handle_by_resource_id.DeleteByKey(AnsiString(
+                reinterpret_cast<const char *>(retired_resource_id.c_str()),
+                static_cast<int>(retired_resource_id.Length())));
 
         // 归还表持有的那一份引用：MetaObject 的归零策略只卸载负载，而
         // TextureAsset::OnUnloadPayload 仅放弃观察权，不销毁 Texture 本体。
@@ -271,6 +285,13 @@ namespace hgl::scene
         if (!RetireAdmission(handle))
             return false;
 
+        const bool retired_has_source_identity =
+            !asset->GetFilename().IsEmpty()
+            || asset->IsRenderTarget()
+            || asset->IsTextureArray()
+            || asset->HasMipStreaming();
+        const U8String retired_resource_id =
+            retired_has_source_identity ? asset->GetResourceId() : U8String();
         const TextureRetireRing::RetireResult result =
             texture_retire_ring_.RetireQuiesced(handle, quiesce_proven, reason);
 
@@ -280,6 +301,11 @@ namespace hgl::scene
 
         if (result == TextureRetireRing::RetireResult::RetiredPendingUses)
             asset->Release();
+
+        if (!retired_resource_id.IsEmpty())
+            handle_by_resource_id.DeleteByKey(AnsiString(
+                reinterpret_cast<const char *>(retired_resource_id.c_str()),
+                static_cast<int>(retired_resource_id.Length())));
 
         EraseRequestOf(handle);
 
@@ -486,6 +512,25 @@ namespace hgl::scene
         assets.Add(asset);
         handles.Add(handle);
 
+        const bool has_source_identity =
+            !asset->GetFilename().IsEmpty()
+            || asset->IsRenderTarget()
+            || asset->IsTextureArray()
+            || asset->HasMipStreaming();
+        if (has_source_identity)
+        {
+            const U8String resource_id = asset->GetResourceId();
+            if (!resource_id.IsEmpty())
+            {
+                const AnsiString key(reinterpret_cast<const char *>(resource_id.c_str()),
+                                     static_cast<int>(resource_id.Length()));
+                if (handle_by_resource_id.GetValuePointer(key))
+                    handle_by_resource_id.Update(key, handle);
+                else
+                    handle_by_resource_id.Add(key, handle);
+            }
+        }
+
         if (out_handle)
             *out_handle = handle;
 
@@ -503,6 +548,55 @@ namespace hgl::scene
     TextureHandle TextureAssetTable::HandleOf(const TextureAsset *asset) const
     {
         return slot_map.FindHandle(asset);
+    }
+
+    TextureHandle TextureAssetTable::FindHandleByResourceId(const U8String &resource_id) const
+    {
+        if (resource_id.IsEmpty())
+            return TextureHandle();
+
+        const AnsiString key(reinterpret_cast<const char *>(resource_id.c_str()),
+                             static_cast<int>(resource_id.Length()));
+        const TextureHandle *stored = handle_by_resource_id.GetValuePointer(key);
+        if (stored && stored->IsValid())
+        {
+            const TextureAsset *asset = ResolveAsset(*stored);
+            if (asset && asset->GetResourceId() == resource_id)
+                return *stored;
+        }
+
+        // 包装纹理（无来源身份，ID 由本体 ID 派生）未在入表时建索引：
+        // 首次查询时惰性补建，避免登记点过早触达纹理本体。
+        const int count = assets.GetCount() < handles.GetCount() ? assets.GetCount() : handles.GetCount();
+        for (int i = 0; i < count; ++i)
+        {
+            TextureAsset *asset = assets[i];
+            if (!asset)
+                continue;
+
+            const bool has_source_identity =
+                !asset->GetFilename().IsEmpty()
+                || asset->IsRenderTarget()
+                || asset->IsTextureArray()
+                || asset->HasMipStreaming();
+            if (has_source_identity)
+                continue;
+
+            if (asset->GetResourceId() != resource_id)
+                continue;
+
+            const TextureHandle handle = handles[i];
+            if (!ResolveAsset(handle))
+                continue;
+
+            if (handle_by_resource_id.GetValuePointer(key))
+                handle_by_resource_id.Update(key, handle);
+            else
+                handle_by_resource_id.Add(key, handle);
+            return handle;
+        }
+
+        return TextureHandle();
     }
 
     GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats

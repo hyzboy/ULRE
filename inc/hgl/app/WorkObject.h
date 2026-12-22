@@ -112,13 +112,13 @@ namespace hgl::app
          * @brief 按 `mtldata` URI + 行号取材质数据行的全局绑定。
          *
          * 这是**手工建实体**示例的入口：它们不走 `RenderableBuilder`，但要给
-         * `MaterialRecipe::material_ssbo_binding` 和 `MaterialData::SetDataResource()`
+         * Scene 运行行绑定（`GlobalSSBOBinding`）并配套 `MaterialData::SetDataResource()`
          * 各填一个 `GlobalSSBOBinding` —— 一个 URI + 一个行号就够，数据本身在文件里。
          *
          * @code
          * GlobalSSBOBinding binding{};
          * if (!GetMaterialDataBinding("mtldata:@sphere", 0, binding)) return false;
-         * recipe.material_ssbo_binding = binding;
+         * material_data->SetDataResource(binding);
          * ...
          * material_data_comp->SetDataResource(binding);
          * @endcode

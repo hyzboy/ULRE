@@ -76,6 +76,7 @@ namespace hgl::ecs
             bool ResolveResolvedMaterial(const ::hgl::mtl::MaterialRecipe &recipe,
                                          ::hgl::mtl::ResolvedMaterial &definition);
             bool ValidateMaterialRecipeForRuntime(const ::hgl::mtl::MaterialRecipe &recipe,
+                                                  const ::hgl::scene::GlobalSSBOBinding &material_binding,
                                                   const ::hgl::render::vulkan::ShaderProgram *program,
                                                   const ::hgl::mtl::ResolvedMaterial &definition,
                                                   const char *owner_name);

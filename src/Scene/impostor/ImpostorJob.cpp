@@ -752,14 +752,11 @@ namespace hgl::scene::impostor
                 const mtl::RecipeTextureBinding &ta = a.textures[i];
                 const mtl::RecipeTextureBinding &tb = b.textures[i];
                 if (ta.texture_name != tb.texture_name || ta.resource_id != tb.resource_id
-                 || !(ta.texture == tb.texture) || ta.required != tb.required
+                 || ta.required != tb.required
                  || ta.array_layer != tb.array_layer || ta.auto_mipmaps != tb.auto_mipmaps)
                     return false;
             }
-            return a.material_ssbo_binding.ssbo_type == b.material_ssbo_binding.ssbo_type
-                && a.material_ssbo_binding.ssbo_id == b.material_ssbo_binding.ssbo_id
-                && a.material_ssbo_binding.data_index == b.material_ssbo_binding.data_index
-                && a.fallback_error_kind == b.fallback_error_kind
+            return a.fallback_error_kind == b.fallback_error_kind
                 && memcmp(a.fallback_marker_color, b.fallback_marker_color,
                           sizeof(a.fallback_marker_color)) == 0;
         }
@@ -771,7 +768,10 @@ namespace hgl::scene::impostor
                 && a.primitive_handle.high == b.primitive_handle.high
                 && a.geometry == b.geometry
                 && memcmp(&a.world_matrix, &b.world_matrix, sizeof(a.world_matrix)) == 0
-                && SameMaterialRecipe(a.recipe, b.recipe);
+                && SameMaterialRecipe(a.recipe, b.recipe)
+                && a.material_binding.ssbo_type == b.material_binding.ssbo_type
+                && a.material_binding.ssbo_id == b.material_binding.ssbo_id
+                && a.material_binding.data_index == b.material_binding.data_index;
         }
 
         static bool SameSourceIdentity(const ImpostorJobRequest &a, const ImpostorJobRequest &b)
@@ -1287,7 +1287,7 @@ namespace hgl::scene::impostor
                     h.AppendBytes(texture.resource_id.data(), texture.resource_id.size());
                 h << texture.array_layer << texture.required << texture.auto_mipmaps;
             }
-            h << p.recipe.material_ssbo_binding.ssbo_id << p.recipe.material_ssbo_binding.data_index;
+            h << p.material_binding.ssbo_id << p.material_binding.data_index;
         }
         return h.Result();
     }

@@ -33,10 +33,9 @@
  *   · `program_build_context` —— program 身份（图元类型 + 顶点格式 + 设备 profile + purpose）；
  *   · `recipe_hash`           —— 材质配方身份（`::hgl::mtl::HashMaterialRecipe`）；
  *   · `data_index_row`        —— 材质 SSBO 行号（**自有 SSBO 行**的判据）。
- *     ⚠ **必须入键**：`HashMaterialRecipe` **不含** `material_ssbo_binding.data_index`
- *     （见 `inc/hgl/mtl/MaterialRecipe.h:641-648`，只哈希 ssbo_type/ssbo_id）——只按
- *     recipe 哈希去重会把"同配方、不同数据行"的实体并成一行（PBRSpheres 每个球一行
- *     数据 ⇒ 全体材质串味）。
+ *     ⚠ **必须入键**：`HashMaterialRecipe` / `HashMaterialRuntimeRecipe` 都不含
+ *     `data_index`（只哈希绑定类型与 ssbo_id）——只按配方哈希去重会把"同配方、不同
+ *     数据行"的实体并成一行（PBRSpheres 每个球一行数据 ⇒ 全体材质串味）。
  *   · **绝不能入键**：每实例选择器（pass / LOD / dither）、帧号、脏标志、重试计数、
  *     行地址与纹理配置 —— 它们是**行的产物**，不是行的身份（放进去会让表随帧/实体
  *     无界增长，正是 v2 §9.3 要避免的形态）。
@@ -57,6 +56,7 @@
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/scene/module/MaterialTextureReferencePool.h>
 #include<hgl/scene/render/RenderItemDescriptor.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/type/UnorderedMap.h>
 #include<cstdint>
@@ -200,7 +200,9 @@ namespace hgl::ecs
         MaterialVariantID forward_variant = INVALID_MATERIAL_VARIANT_ID;
         MaterialVariantID shadow_variant  = INVALID_MATERIAL_VARIANT_ID;
 
-        // ── 材质 SSBO 行（授权态：`data_index_row` 同时是行键的一维）──
+        // ── 材质 SSBO 行（Scene 运行绑定；`data_index_row` 同时是行键的一维）──
+        // 纯描述配方不持行绑定；运行绑定在解析时写入本行，供物化、调试与诊断消费。
+        scene::GlobalSSBOBinding material_ssbo_binding{};
         // 初值 `uint32_t(-1)` = **尚未物化**（批处理侧据此判定"行未就绪"）；
         // 物化完成写回真实行号（无绑定 ⇒ 0）。
         uint32_t data_index_row = uint32_t(-1);

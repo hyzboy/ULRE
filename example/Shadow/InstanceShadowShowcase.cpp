@@ -254,8 +254,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         if (!loaded || !GetMaterialDataBinding(kGroundMaterialURI, 0u, material_accessor))
             return false;
         ground_recipe = *loaded;
-        ground_recipe.material_ssbo_binding = material_accessor;
-        if (!ground_recipe.material_ssbo_binding.IsValid())
+        if (!(material_accessor).IsValid())
             return false;
 
         GeometryCreater creator(pool);

@@ -243,7 +243,7 @@ private:
             adv_data_block->GetSSBOId(),
             adv_data_block->RowIDAt(0)};
 
-        if (!(adv_recipe.material_ssbo_binding = block_binding).IsValid())
+        if (!(block_binding).IsValid())
         {
             GLogError(u8"PBRAdvanced: 材质 SSBO 绑定无效");
             return false;

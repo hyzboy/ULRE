@@ -224,7 +224,7 @@ private:
                 CreateStandardGeometryVertexFormat(VF_V2UN8)))
             return false;
 
-        return (solid_recipe.material_ssbo_binding = solid.material_data_ssbo_accessors[0]).IsValid();
+        return (solid.material_data_ssbo_accessors[0]).IsValid();
     }
 
     bool InitWireMDP()
@@ -234,7 +234,7 @@ private:
                 CreatePureColorGeometryVertexFormat()))
             return false;
 
-        return (wire_recipe.material_ssbo_binding = wire.material_data_ssbo_accessors[0]).IsValid();
+        return (wire.material_data_ssbo_accessors[0]).IsValid();
     }
 
     bool CreateBoundingBoxMesh()
@@ -285,11 +285,14 @@ private:
         const char *mat_env = getenv("LG_MAT");
         const std::string needle = mat_env && mat_env[0] ? mat_env : "Chessboard";
 
-        for (auto *r : pack_materials_.table)
+        size_t board_index = 0;
+        for (size_t idx = 0; idx < pack_materials_.table.size(); ++idx)
         {
+            auto *r = pack_materials_.table[idx];
             if (r && r->recipe_name.find(needle) != std::string::npos)
             {
                 board_recipe_ = r;
+                board_index = idx;
                 break;
             }
         }
@@ -297,14 +300,15 @@ private:
         {
             printf("[LGPACK] 未找到包含 \"%s\" 的配方，回退到第 0 行\n", needle.c_str());
             board_recipe_ = pack_materials_.table[0];
+            board_index = 0;
         }
-        if (!board_recipe_)
+        if (!board_recipe_ || board_index >= pack_materials_.bindings.size())
         {
             printf("[LGPACK] pack 材质表为空\n");
             return false;
         }
 
-        board_binding_ = board_recipe_->material_ssbo_binding;
+        board_binding_ = pack_materials_.bindings[board_index];
         printf("[LGPACK] recipe=%s\n", board_recipe_->recipe_name.c_str());
         return board_binding_.IsValid();
     }

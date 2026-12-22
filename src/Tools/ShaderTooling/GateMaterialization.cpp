@@ -2,6 +2,7 @@
 #include "GateTestSupport.h"
 
 #include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
+#include <hgl/scene/vulkan/assets/MaterialRuntimeBinding.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>
 
 namespace gate
@@ -24,46 +25,46 @@ namespace gate
             ::hgl::scene::GlobalSSBOType::PBRSurface,
             41,
             3};
-        recipe.material_ssbo_binding = asset;
 
-        const auto *initial_binding =
-            recipe.material_ssbo_binding.IsValid()
-                ? &recipe.material_ssbo_binding : nullptr;
+        const auto *initial_binding = asset.IsValid() ? &asset : nullptr;
         if (!initial_binding
          || initial_binding->data_index != 3
          || !initial_binding->IsValid())
         {
-            result.diagnostics.emplace_back("shared recipe binding resolve failed");
+            result.diagnostics.emplace_back("scene runtime binding resolve failed");
             result.passed = false;
             return result;
         }
 
         // Instance separation: changing the per-instance data_index must not
-        // leak into the shared recipe identity (HashMaterialRecipe), while
-        // the direct recipe binding must still carry the new data_index.
-        recipe.material_ssbo_binding.data_index = 9;
-        const auto *changed_binding =
-            recipe.material_ssbo_binding.IsValid()
-                ? &recipe.material_ssbo_binding : nullptr;
+        // leak into the shared recipe identity, while the Scene runtime binding
+        // still carries the new data_index.
+        asset.data_index = 9;
+        const auto *changed_binding = asset.IsValid() ? &asset : nullptr;
         if (!changed_binding
          || changed_binding->data_index != 9)
         {
             result.diagnostics.emplace_back(
-                "instance data_index was not preserved in the direct recipe binding");
+                "instance data_index was not preserved in the Scene runtime binding");
             result.passed = false;
             return result;
         }
 
-        recipe.material_ssbo_binding.data_index = 3;
-        const uint64_t first_recipe_hash = mtl::HashMaterialRecipe(recipe);
-        recipe.material_ssbo_binding.data_index = 9;
-        const uint64_t second_recipe_hash = mtl::HashMaterialRecipe(recipe);
-        if (first_recipe_hash != second_recipe_hash)
+        asset.data_index = 3;
+        const uint64_t second_recipe_hash =
+            scene::HashMaterialRuntimeRecipe(recipe, asset);
+
+        asset.data_index = 9;
+        const uint64_t changed_index_hash =
+            scene::HashMaterialRuntimeRecipe(recipe, asset);
+        if (second_recipe_hash != changed_index_hash)
             result.diagnostics.emplace_back(
             "instance data_index must not change shared recipe identity");
 
-        recipe.material_ssbo_binding.ssbo_id = 42;
-        const uint64_t changed_buffer_hash = mtl::HashMaterialRecipe(recipe);
+        asset.data_index = 3;
+        asset.ssbo_id = 42;
+        const uint64_t changed_buffer_hash =
+            scene::HashMaterialRuntimeRecipe(recipe, asset);
         if (second_recipe_hash == changed_buffer_hash)
             result.diagnostics.emplace_back(
             "SSBO buffer identity must change shared recipe identity");

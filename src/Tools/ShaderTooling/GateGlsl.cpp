@@ -1,5 +1,6 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 descriptor,glsl,module_invariants,reflection 的 case 实现。
 #include "GateTestSupport.h"
+#include <hgl/scene/vulkan/assets/MaterialRuntimeBinding.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -38,74 +39,60 @@ namespace gate
         result.name = "Y1a.material-ssbo-binding-key";
 
         mtl::MaterialRecipe recipe{};
-        recipe.material_ssbo_binding = {
+        scene::GlobalSSBOBinding binding{
             ::hgl::scene::GlobalSSBOType::EmissiveSurface,
             11,
             7};
-        if (!recipe.material_ssbo_binding.IsValid())
+        if (!binding.IsValid())
         {
             result.diagnostics.emplace_back(
                 "material SSBO binding rejected a valid binding");
         }
 
-        recipe.material_ssbo_binding = {
+        binding = {
             ::hgl::scene::GlobalSSBOType::EmissiveSurface,
             44,
             9};
-        if (!recipe.material_ssbo_binding.IsValid())
+        if (!binding.IsValid())
         {
             result.diagnostics.emplace_back(
                 "material SSBO binding replacement is invalid");
         }
 
-        mtl::MaterialRecipe missing_row_id_recipe{};
-        missing_row_id_recipe.material_ssbo_binding = {
+        const scene::GlobalSSBOBinding missing_row_id_binding{
             ::hgl::scene::GlobalSSBOType::EmissiveSurface,
             55,
             uint32_t(-1)};
-        if (missing_row_id_recipe.material_ssbo_binding.IsValid())
+        if (missing_row_id_binding.IsValid())
         {
             result.diagnostics.emplace_back(
                 "material SSBO binding accepted a missing active row ID");
         }
 
-        const auto *material_data =
-            recipe.material_ssbo_binding.IsValid()
-                ? &recipe.material_ssbo_binding : nullptr;
-        if (!material_data || material_data->ssbo_id != 44
-         || material_data->data_index != 9
-         || material_data->ssbo_type != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
+        if (binding.ssbo_id != 44
+         || binding.data_index != 9
+         || binding.ssbo_type != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
         {
             result.diagnostics.emplace_back(
                 "material SSBO binding replacement did not preserve its identity");
         }
 
-        if (!material_data
-         || material_data->ssbo_type != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
+        if (binding.ssbo_type != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
         {
             result.diagnostics.emplace_back(
                 "material SSBO binding type did not remain explicit");
         }
 
-        mtl::MaterialRecipe no_binding_recipe{};
-        if (mtl::ResolveRecipeSSBOType(
-                recipe,
-                ::hgl::scene::GlobalSSBOType::PBRSurface)
-                != ::hgl::scene::GlobalSSBOType::EmissiveSurface
-         || mtl::ResolveRecipeSSBOType(
-                no_binding_recipe,
-                ::hgl::scene::GlobalSSBOType::PBRSurface)
-                != ::hgl::scene::GlobalSSBOType::PBRSurface
-         || mtl::ResolveRecipeSSBOType(
-                recipe,
-                ::hgl::scene::GlobalSSBOType::EmissiveSurface)
-                != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
+        const scene::GlobalSSBOBinding no_binding{};
+        const uint64_t recipe_hash = mtl::HashMaterialRecipe(recipe);
+        if (recipe_hash != scene::HashMaterialRuntimeRecipe(recipe, no_binding)
+         || recipe_hash == scene::HashMaterialRuntimeRecipe(recipe, binding))
         {
             result.diagnostics.emplace_back(
-                "material authoring must inherit recipe SSBO type unless an explicit material override is supplied");
+                "Scene runtime binding hash must keep pure recipe hash when absent and change when present");
         }
 
-        if (recipe.material_ssbo_binding.data_index == uint32_t(-1))
+        if (binding.data_index == uint32_t(-1))
         {
             result.diagnostics.emplace_back(
                 "valid material SSBO binding lost its active row ID");

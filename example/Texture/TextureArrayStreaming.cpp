@@ -417,17 +417,24 @@ bool TextureArrayStreamingApp::AttachIcon(const uint32_t index,const U8String &i
     // 采样器由 Bindless 预设统一管理，这里不再有 sampler。
     ::hgl::mtl::MaterialRecipe layer_recipe = icon_recipe;
 
-    // T3a：配方落库的是句柄，资产只在本次装配里临时借用（解析失败 = 表已换代）。
+    // 配方只落库资源身份；句柄由 TextureManager 按 resource_id 持有。
     auto *tex_manager = GetManager<TextureManager>();
     const TextureAsset *icon_asset_ptr =
         (tex_manager && icon_handle.IsValid())
             ? tex_manager->ResolveTextureAsset(icon_handle)
             : nullptr;
 
-    if (!icon_asset_ptr)
+    const U8String icon_resource_id = icon_asset_ptr ? icon_asset_ptr->GetResourceId() : U8String();
+    if (icon_resource_id.IsEmpty())
         return false;
 
-    if (!layer_recipe.AddTexture("base_color", icon_handle, icon_asset_ptr, true, index))
+    if (!layer_recipe.AddTexture(
+            "base_color",
+            std::string(reinterpret_cast<const char *>(icon_resource_id.c_str()),
+                        static_cast<size_t>(icon_resource_id.Length())),
+            true,
+            index,
+            icon_asset_ptr->GetAutoMipmaps()))
         return false;
 
     ecs_world->RenderData().GetOrCreateMaterialData(entity)->SetRecipe(layer_recipe);

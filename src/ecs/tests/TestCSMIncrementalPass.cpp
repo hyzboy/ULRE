@@ -5325,8 +5325,8 @@ int main(int argc, char** argv)
               "EmissiveSurfaceRow",
               "根颜色不再经材质数据行（EmissiveSurface）下发（改走未验证的新机制）" },
             { "RenderCollectSystem.cpp", OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
-              "material_ssbo_binding = binding",
-              "回退配方没有材质 SSBO 绑定（着色器读不到根颜色）" },
+              "out_material_binding = binding",
+              "回退材质没有运行行绑定（着色器读不到根颜色）" },
 
             // ③-b 材质私有数据行校验：程序要行就必须有行，且类型必须与定义声明一致
             //     （原本缺校验：绑定位无效时 material_row_gpu 留在 0，BDA 地址 0 直接

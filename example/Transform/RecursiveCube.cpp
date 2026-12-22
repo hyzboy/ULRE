@@ -135,7 +135,6 @@ private:
         if (!loaded_recipe)
             return false;
         cube_recipe = *loaded_recipe;
-        cube_recipe.material_ssbo_binding = mtl_data_ssbo_accessor;
 
         cube_asset = PrimitiveAsset(geometry, &cube_recipe, PrimitiveType::Triangles);
 

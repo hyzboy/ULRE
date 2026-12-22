@@ -48,8 +48,8 @@ namespace hgl::ecs
                 continue;
 
             const hgl::scene::TextureAsset *asset =
-                (textures && texture.texture.IsValid())
-                ? textures->ResolveTextureAsset(texture.texture)
+                (textures && !texture.resource_id.empty())
+                ? textures->ResolveTextureAssetByResourceId(texture.resource_id.c_str())
                 : nullptr;
 
             if (!asset)

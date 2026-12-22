@@ -636,6 +636,14 @@ public: // TextureAsset
     /// 由句柄解析资产；失效（已释放 / 设备换代 / 非本表）返回 nullptr。
     TextureAsset *ResolveTextureAsset(const TextureHandle handle) const;
 
+    /// 由资源身份（`texfile:`/`rtex:`/`texarray:`/`texid:` 等）查找当前活句柄。
+    TextureHandle FindTextureAssetHandleByResourceId(const U8String &resource_id) const;
+    TextureHandle FindTextureAssetHandleByResourceId(const char *resource_id_utf8) const;
+
+    /// 由资源身份解析资产（临时借用）；不存在/已释放/已换代返回 nullptr。
+    TextureAsset *ResolveTextureAssetByResourceId(const U8String &resource_id) const;
+    TextureAsset *ResolveTextureAssetByResourceId(const char *resource_id_utf8) const;
+
     // ── 异步读盘请求索引（T3c）──────────────────────────────────────────
     //
     // 消费者（`TextureStreamingSystem`）按 request_id 反查句柄，并按在途数判定工作量；

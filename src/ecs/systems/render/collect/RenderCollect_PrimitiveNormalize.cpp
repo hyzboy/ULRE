@@ -143,7 +143,7 @@ namespace hgl::ecs
 
                     const bool needs_materialization =
                         !row->cached_effective_recipe.textures.empty()
-                        || row->cached_effective_recipe.material_ssbo_binding.IsValid();
+                        || row->material_ssbo_binding.IsValid();
                     if (!needs_materialization)
                         continue;
 

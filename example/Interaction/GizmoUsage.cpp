@@ -192,7 +192,7 @@ private:
             if (!loaded_grid_recipe)
                 return false;
             grid_recipe = *loaded_grid_recipe;
-            if (!(grid_recipe.material_ssbo_binding = grid_mtl_data_ssbo_accessor).IsValid())
+            if (!(grid_mtl_data_ssbo_accessor).IsValid())
                 return false;
             grid_asset = PrimitiveAsset(grid_geometry, &grid_recipe, PrimitiveType::Lines);
         }
@@ -213,7 +213,7 @@ private:
             if (!loaded_cube_recipe)
                 return false;
             cube_recipe = *loaded_cube_recipe;
-            if (!(cube_recipe.material_ssbo_binding = cube_mtl_data_ssbo_accessor).IsValid())
+            if (!(cube_mtl_data_ssbo_accessor).IsValid())
                 return false;
             cube_asset = PrimitiveAsset(cube_geometry, &cube_recipe, PrimitiveType::Triangles);
         }

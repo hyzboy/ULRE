@@ -334,7 +334,6 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
             return false;
         }
         std_recipe = *loaded;
-        std_recipe.material_ssbo_binding = material_binding;
 
         const float ground_p[4][3] = {
             {-6.0f, -6.0f, 0.0f}, {6.0f, -6.0f, 0.0f},

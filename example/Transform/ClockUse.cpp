@@ -123,7 +123,7 @@ private:
         if (!loaded_recipe)
             return false;
         clock_recipe = *loaded_recipe;
-        if (!(clock_recipe.material_ssbo_binding = tick_data_ssbo_accessor).IsValid())
+        if (!(tick_data_ssbo_accessor).IsValid())
             return false;
         clock_asset = PrimitiveAsset(geometry, &clock_recipe, PrimitiveType::Triangles);
 

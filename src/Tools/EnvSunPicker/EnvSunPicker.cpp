@@ -395,9 +395,7 @@ private:
 
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW_LINE, line_material_data_accessor))
             return false;
-        if (!(line_recipe.material_ssbo_binding = line_material_data_accessor).IsValid())
-            return false;
-        return true;
+        return line_material_data_accessor.IsValid();
     }
 
     // ════════════════════════════════════════════════════════════

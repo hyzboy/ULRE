@@ -244,7 +244,7 @@ private:
         if (!loaded_recipe)
             return LogStageFail("CreateSharedResources", "material recipe not found");
         lit_recipe = *loaded_recipe;
-        if (!(lit_recipe.material_ssbo_binding = material_accessor).IsValid())
+        if (!(material_accessor).IsValid())
             return LogStageFail("CreateSharedResources", "material SSBO binding invalid");
 
         // 私有缓冲：每几何一套独立 GeometryBufferPool/缓冲（顶点布局由本处统一指定）
@@ -473,7 +473,7 @@ private:
             return LogStageFail("BindChildScreenTexture", "screen recipe not found");
 
         ::hgl::mtl::MaterialRecipe screen_recipe = *screen_loaded;
-        if (!(screen_recipe.material_ssbo_binding = lit_recipe.material_ssbo_binding).IsValid())
+        if (!material_accessor.IsValid())
             return LogStageFail("BindChildScreenTexture", "screen recipe SSBO binding invalid");
 
         material_data->SetRecipe(screen_recipe);

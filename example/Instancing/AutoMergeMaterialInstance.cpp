@@ -107,7 +107,7 @@ private:
         if (!loaded_recipe)
             return false;
         triangle_recipe = *loaded_recipe;
-        if (!(triangle_recipe.material_ssbo_binding = triangle_data_accessors[0]).IsValid())
+        if (!(triangle_data_accessors[0]).IsValid())
             return false;
 
         triangle_asset = PrimitiveAsset(geometry, &triangle_recipe, PrimitiveType::Triangles);

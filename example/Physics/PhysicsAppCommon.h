@@ -185,8 +185,6 @@ namespace hgl::example
             wire_rows_[i] = solid_rows_[i];
         }
         // 配方的默认行只需合法；逐实体颜色经 MaterialData 行覆盖
-        solid_recipe_.material_ssbo_binding = solid_rows_[0];
-        wire_recipe_.material_ssbo_binding  = wire_rows_[0];
         return true;
     }
 

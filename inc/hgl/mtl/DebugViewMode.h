@@ -100,8 +100,8 @@ namespace hgl::mtl
     // 把「一份正常材质配方」变成「同一份材质行、不同解读方式」的调试配方：
     //
     //   · domain 换成 DebugAttribute（领域契约决定顶点语义与片元模板）；
-    //   · `base_recipe` 的材质行绑定（material_ssbo_binding）**原样保留** ——
-    //     调试通道读的就是这份数据（PBRSurface 行与 StandardOpaque 逐字节同构）；
+    //   · 材质行绑定归 Scene 运行行（MaterialRuntimeRow::material_ssbo_binding），
+    //     调试通道继续读同一份数据（PBRSurface 行与 StandardOpaque 逐字节同构）；
     //   · 贴图绑定**按 StandardOpaque 槽表过滤后保留** —— 这样「纹理没绑上」在
     //     base_color 通道里表现为纯白（bindless fallback 1.0），而不是整块消失；
     //   · `compile_defines` 只放本通道的那一个宏（覆盖 base 的定义，避免叠加）。

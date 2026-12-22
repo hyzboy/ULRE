@@ -9,6 +9,7 @@
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
 #include <hgl/scene/vulkan/assets/ModelTemplateManager.h>
+#include <hgl/scene/vulkan/assets/MaterialRuntimeBinding.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/geo/VKGeometry.h>
@@ -315,19 +316,16 @@ namespace hgl::ecs
                 }
 
                 ::hgl::mtl::MaterialRecipe recipe = *variant->material_recipe;
-                scene::GlobalSSBOBinding material_binding =
-                    recipe.material_ssbo_binding;
+                scene::GlobalSSBOBinding material_binding{};
                 if (options.material_rows && options.material_row_count > 0)
                 {
                     const uint32_t row_index =
                         ResolveMaterialRowIndex(*asset, options, mount_order);
                     material_binding = options.material_rows[row_index];
                 }
-                if (material_binding.IsValid())
-                    recipe.material_ssbo_binding = material_binding;
 
-                const uint32_t data_index = recipe.material_ssbo_binding.IsValid()
-                    ? recipe.material_ssbo_binding.data_index
+                const uint32_t data_index = material_binding.IsValid()
+                    ? material_binding.data_index
                     : 0u;
                 const AnsiString &ambient_provider =
                     world->Environment().GetAmbientProviderName();
@@ -342,7 +340,7 @@ namespace hgl::ecs
                         GetForwardPurpose(variant->purpose),
                         ambient_name);
                 const uint64_t recipe_hash =
-                    ::hgl::mtl::HashMaterialRecipe(recipe);
+                    scene::HashMaterialRuntimeRecipe(recipe, material_binding);
                 const MaterialRuntimeKey key{
                     build_context, recipe_hash, data_index};
                 const MaterialRuntimeRowID row_id = runtime_table->Intern(key);
@@ -361,6 +359,7 @@ namespace hgl::ecs
                     release_acquired_rows();
                     return false;
                 }
+                runtime_row->material_ssbo_binding = material_binding;
                 if (runtime_row->cached_effective_recipe_hash == 0u)
                 {
                     runtime_row->recipe_hash = recipe_hash;

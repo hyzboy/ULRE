@@ -45,7 +45,7 @@
 //   · `kMarkerlessFallbackMaterialDomain` —— 标记色行拿不到时的零依赖降级领域
 // 运行期把标记色挂到配方上的唯一入口是
 // `RenderCollectSystem::AttachFallbackMarkerColor`（走与保底纯色配方
-// 完全相同的 `EmissiveSurface.color` → `recipe.material_ssbo_binding` 路径）。
+// 完全相同的 `EmissiveSurface.color` → Scene 运行行绑定路径）。
 //
 // 期望日志（每个错误实体一条）：
 //   [MaterialFallback] 未声明材质领域（domain 缺失）: "EF.UnknownDomain" => 回退错误材质
@@ -327,13 +327,10 @@ private:
             recipe.domain = domain;
         }
 
-        // StandardOpaque 的材质私有数据（PBRSurface）走材质数据行 —— 与其它 PBR 示例同一条路径。
+        // StandardOpaque 的材质私有数据（PBRSurface）走实体材质数据行 —— 与其它 PBR 示例同一条路径。
         // 注意：这里**故意不设任何纹理**（该领域 6 张纹理全是 binding_required=false）⇒
         // 不触发 MissingTextureResource 判定；#07/#08 要验证的是**几何侧**错配，
         // 所以配方本身必须完全合法。
-        if (desc.use_pbr_surface_row)
-            recipe.material_ssbo_binding =
-                material_data_ssbo_accessor;
 
         // #06：故意**不**给 base_color 纹理资源 —— UnlitTexture 契约里该槽声明为
         // `binding_required = true`，缺资源 ⇒ 数据层分类为 MissingTextureResource ⇒ 青棋盘格。
@@ -385,6 +382,23 @@ private:
             }
 
             geometry_data->SetPrimitiveAsset(&assets[i]);
+
+            if (kErrorCases[i].use_pbr_surface_row)
+            {
+                auto *material_data =
+                    entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(entity);
+                if (!material_data)
+                {
+                    GLogError(u8"[MaterialErrorFallback] 取材质数据失败：index=%d", i);
+                    return false;
+                }
+                const scene::GlobalSSBOBinding binding = material_data_ssbo_accessor;
+                if (!material_data->SetDataResource(binding))
+                {
+                    GLogError(u8"[MaterialErrorFallback] 设置材质数据行失败：index=%d", i);
+                    return false;
+                }
+            }
         }
 
         return true;

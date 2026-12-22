@@ -318,6 +318,12 @@ namespace hgl::ecs
         /// 是否已绑上材质数据行（未授权 ⇒ false）。
         bool HasDataResource() const;
 
+        /// 已绑定的材质数据行（未授权返回 nullptr）。
+        const hgl::scene::GlobalSSBOBinding *GetDataResourceBinding() const
+        {
+            return has_data_resource ? &data_resource : nullptr;
+        }
+
         /// Write a typed material row through a caller-owned lease and bind it.
         /// The accessor must outlive this record's use of the bound row.
         template<typename T>
@@ -366,7 +372,8 @@ namespace hgl::ecs
         /// @param asset_default_recipe asset 里的默认配方（基底；可为 nullptr）
         bool BuildResolvedRecipe(hgl::mtl::MaterialRecipe &out_recipe,
                                  const hgl::render::vulkan::ShaderProgram *material_program,
-                                 const hgl::mtl::MaterialRecipe *asset_default_recipe) const;
+                                 const hgl::mtl::MaterialRecipe *asset_default_recipe,
+                                 hgl::scene::GlobalSSBOBinding *out_material_binding = nullptr) const;
 
     private:
 

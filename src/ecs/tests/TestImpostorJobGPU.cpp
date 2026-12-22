@@ -242,7 +242,12 @@ int main()
                 ImpostorCaptureProxy *p0 = proxies->Create();
                 p0->geometry = prims[0]->GetGeometry();
                 const int32_t m0 = prims[0]->GetMaterialIndex();
-                p0->recipe = mats.recipes[(m0 >= 0 && static_cast<size_t>(m0) < mats.recipes.size()) ? m0 : 0];
+                const size_t mat_index =
+                    (m0 >= 0 && static_cast<size_t>(m0) < mats.recipes.size())
+                        ? static_cast<size_t>(m0) : 0;
+                p0->recipe = mats.recipes[mat_index];
+                if (mat_index < mats.bindings.size())
+                    p0->material_binding = mats.bindings[mat_index];
                 p0->world_matrix = glm::mat4(1.0f);
 
                 ImpostorJobRequest proxy_req;
