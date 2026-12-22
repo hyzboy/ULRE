@@ -1,7 +1,5 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlIncludes.h>
-
 namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>

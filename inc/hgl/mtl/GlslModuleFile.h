@@ -1,7 +1,5 @@
 #pragma once
 
-#include<hgl/mtl/MtlIncludes.h>
-
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/type/String.h>
 #include <hgl/type/StringList.h>

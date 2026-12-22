@@ -1,13 +1,9 @@
 #pragma once
 
-#include<hgl/mtl/MtlIncludes.h>
-
-#include<hgl/mtl/MaterialRecipe.h>
-
-#include<hgl/render/vulkan/VkFwd.h>
-
 namespace hgl::mtl
 {
+    struct MaterialRecipe;
+
     // ═══════════════════════════════════════════════════════════════════════════
     // 材质源贴图的**投影表示**（projection）
     // ═══════════════════════════════════════════════════════════════════════════

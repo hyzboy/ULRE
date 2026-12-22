@@ -1,8 +1,5 @@
 #include<hgl/mtl/MaterialTextureProjection.h>
-
-#include<hgl/mtl/MtlIncludes.h>
-
-
+#include <hgl/mtl/MaterialRecipe.h>
 
 namespace hgl::mtl
 {

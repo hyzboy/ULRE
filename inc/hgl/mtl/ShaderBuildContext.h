@@ -1,29 +1,20 @@
 #pragma once
 
-#include<hgl/mtl/MtlIncludes.h>
-
+#include <hgl/CoreType.h>
 #include<hgl/mtl/ShaderCreateInfoMap.h>
 #include<hgl/mtl/ShaderCreateInfo.h>
 #include<hgl/mtl/ShaderLinkSpec.h>
 #include<hgl/mtl/ShaderArtifactContract.h>
-#include<hgl/mtl/MaterialRecipe.h>
+#include <hgl/render/contracts/DescriptorSetTypeDef.h>
 #include<hgl/render/contracts/PrimitiveType.h>
 #include<hgl/render/contracts/ShaderStageDef.h>
-#include <hgl/render/contracts/TextureSamplerTypeDef.h>
-#include <hgl/scene/ssbo/SSBOTypes.h>
 
 namespace hgl::mtl
 {
         using hgl::render::ShaderStage;
         using hgl::render::DescriptorSetType;
 
-        namespace contract
-        {
-            struct PhysicalDeviceProfileLite;
-        }
         class ShaderArtifactStore;
-        class ShaderCreateInfo;
-        class ShaderCreateInfoMap;
 
         class ShaderBuildContext
         {
