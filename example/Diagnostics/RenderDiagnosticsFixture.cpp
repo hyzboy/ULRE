@@ -219,13 +219,13 @@ int os_main(int argc,os_char **argv)
             ready_reported=false;
         }
         const uint64_t target=DebugViewPass::GetTargetID();
-        if(remaining==0 && mode!=::hgl::mtl::DebugViewMode::Off &&
+        if(remaining==0 && mode!=::hgl::render::DebugViewMode::Off &&
            DebugViewPass::GetAppliedMode()==mode && target)
         {
             if(!ready_reported)
             {
                 GLogInfo(u8"DIAGNOSTIC_FIXTURE_READY mode=%s target=%llu warmup=%u",
-                         ::hgl::mtl::GetDebugViewModeName(mode),
+                         ::hgl::render::GetDebugViewModeName(mode),
                          static_cast<unsigned long long>(target),warmup_frames);
                 ready_reported=true;
             }
@@ -238,7 +238,7 @@ int os_main(int argc,os_char **argv)
                 continue;
             }
         }
-        else if(remaining==0 && mode==::hgl::mtl::DebugViewMode::Off)
+        else if(remaining==0 && mode==::hgl::render::DebugViewMode::Off)
         {
             if(!ready_reported)
             {

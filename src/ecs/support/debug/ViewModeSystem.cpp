@@ -12,12 +12,12 @@ namespace hgl::ecs
 {
     namespace
     {
-        using ::hgl::mtl::DebugViewMode;
+        using ::hgl::render::DebugViewMode;
 
         struct AltDigitBinding
         {
             uint32 digit;                 // 键盘上显示的数字
-            mtl::DebugViewMode mode;
+            render::DebugViewMode mode;
             io::KeyboardButton main_row;  // 主键盘数字键
             io::KeyboardButton numpad;    // 小键盘数字键（与主键盘等价）
         };
@@ -32,22 +32,22 @@ namespace hgl::ecs
         // `Emissive` 与 `Wireframe` 有意不占槽位（理由见 ViewModeSystem.h::kUnboundModeMask）。
         constexpr AltDigitBinding kAltBindings[] =
         {
-            { 1, mtl::DebugViewMode::Off,           io::KeyboardButton::_1, io::KeyboardButton::Num1 },
-            { 2, mtl::DebugViewMode::GeometryID,    io::KeyboardButton::_2, io::KeyboardButton::Num2 },
-            { 3, mtl::DebugViewMode::MeshletID,     io::KeyboardButton::_3, io::KeyboardButton::Num3 },
-            { 4, mtl::DebugViewMode::WorldNormal,   io::KeyboardButton::_4, io::KeyboardButton::Num4 },
-            { 5, mtl::DebugViewMode::ShadingNormal, io::KeyboardButton::_5, io::KeyboardButton::Num5 },
-            { 6, mtl::DebugViewMode::BaseColor,     io::KeyboardButton::_6, io::KeyboardButton::Num6 },
-            { 7, mtl::DebugViewMode::Surface,       io::KeyboardButton::_7, io::KeyboardButton::Num7 },
-            { 8, mtl::DebugViewMode::UV0,           io::KeyboardButton::_8, io::KeyboardButton::Num8 },
-            { 9, mtl::DebugViewMode::WorldPosition, io::KeyboardButton::_9, io::KeyboardButton::Num9 },
-            { 0, mtl::DebugViewMode::CullIdentity,  io::KeyboardButton::_0, io::KeyboardButton::Num0 },
+            { 1, render::DebugViewMode::Off,           io::KeyboardButton::_1, io::KeyboardButton::Num1 },
+            { 2, render::DebugViewMode::GeometryID,    io::KeyboardButton::_2, io::KeyboardButton::Num2 },
+            { 3, render::DebugViewMode::MeshletID,     io::KeyboardButton::_3, io::KeyboardButton::Num3 },
+            { 4, render::DebugViewMode::WorldNormal,   io::KeyboardButton::_4, io::KeyboardButton::Num4 },
+            { 5, render::DebugViewMode::ShadingNormal, io::KeyboardButton::_5, io::KeyboardButton::Num5 },
+            { 6, render::DebugViewMode::BaseColor,     io::KeyboardButton::_6, io::KeyboardButton::Num6 },
+            { 7, render::DebugViewMode::Surface,       io::KeyboardButton::_7, io::KeyboardButton::Num7 },
+            { 8, render::DebugViewMode::UV0,           io::KeyboardButton::_8, io::KeyboardButton::Num8 },
+            { 9, render::DebugViewMode::WorldPosition, io::KeyboardButton::_9, io::KeyboardButton::Num9 },
+            { 0, render::DebugViewMode::CullIdentity,  io::KeyboardButton::_0, io::KeyboardButton::Num0 },
         };
 
         constexpr uint32 kAltBindingCount =
             static_cast<uint32>(sizeof(kAltBindings) / sizeof(kAltBindings[0]));
 
-        constexpr uint32 ModeBit(const mtl::DebugViewMode mode)
+        constexpr uint32 ModeBit(const render::DebugViewMode mode)
         {
             return 1u << static_cast<uint32>(mode);
         }
@@ -72,7 +72,7 @@ namespace hgl::ecs
         }
 
         constexpr uint32 kBoundModeMask = BoundModeMask();
-        constexpr uint32 kAllModeMask = (1u << ::hgl::mtl::DebugViewModeCount) - 1u;
+        constexpr uint32 kAllModeMask = (1u << ::hgl::render::DebugViewModeCount) - 1u;
 
         static_assert(kAltBindingCount == ViewModeSystem::kAltDigitCount,
                       "Alt+数字 键位表必须覆盖主键盘 0-9");
@@ -94,7 +94,7 @@ namespace hgl::ecs
         }
     }
 
-    ::hgl::mtl::DebugViewMode ViewModeSystem::ModeForAltDigit(uint32 digit)
+    ::hgl::render::DebugViewMode ViewModeSystem::ModeForAltDigit(uint32 digit)
     {
         for (const AltDigitBinding &binding : kAltBindings)
         {
@@ -102,7 +102,7 @@ namespace hgl::ecs
                 return binding.mode;
         }
 
-        return ::hgl::mtl::DebugViewMode::Off;
+        return ::hgl::render::DebugViewMode::Off;
     }
 
     ViewModeSystem::ViewModeSystem()
@@ -158,7 +158,7 @@ namespace hgl::ecs
         {
             LogInfoF("Alt+{} pressed: Switched ViewMode to {}",
                     static_cast<int>(binding.digit),
-                    ::hgl::mtl::GetDebugViewModeName(binding.mode));
+                    ::hgl::render::GetDebugViewModeName(binding.mode));
         }
     }
 }

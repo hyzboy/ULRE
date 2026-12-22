@@ -3,7 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/CoreType.h>
-#include<hgl/mtl/DebugViewMode.h>
+#include<hgl/render/contracts/DebugViewMode.h>
 
 namespace hgl::ecs
 {
@@ -21,17 +21,17 @@ namespace hgl::ecs
     {
     public:
         /// 任意线程：登记期望模式。返回 false = 模式未知（未做任何改动）。
-        static bool RequestMode(::hgl::mtl::DebugViewMode mode);
+        static bool RequestMode(::hgl::render::DebugViewMode mode);
 
         /// 任意线程：当前登记的模式。
-        static ::hgl::mtl::DebugViewMode GetRequestedMode();
+        static ::hgl::render::DebugViewMode GetRequestedMode();
 
         /// 最近成功提交的离屏视图模式。
-        static ::hgl::mtl::DebugViewMode GetAppliedMode();
+        static ::hgl::render::DebugViewMode GetAppliedMode();
 
         /// 不支持 Scene 批次的处理策略（默认 Partial）。
-        static bool SetPolicy(::hgl::mtl::DebugViewPolicy policy);
-        static ::hgl::mtl::DebugViewPolicy GetPolicy();
+        static bool SetPolicy(::hgl::render::DebugViewPolicy policy);
+        static ::hgl::render::DebugViewPolicy GetPolicy();
 
         /// 兼容旧调用：不再修改世界；离屏绘制由帧调度自动执行，恒返回 false。
         static bool Apply(ECSContext *world);

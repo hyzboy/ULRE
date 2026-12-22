@@ -7,8 +7,9 @@
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/render/vulkan/DebugViewState.h>
+#include<hgl/mtl/DebugViewRecipe.h>
 #include<hgl/mtl/MaterialDomain.h>
-#include<hgl/mtl/DebugViewMode.h>
+#include<hgl/render/contracts/DebugViewMode.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/io/event/KeyboardEvent.h>
 #include<hgl/io/FileInputStream.h>
@@ -62,7 +63,7 @@ int main()
     using hgl::ecs::DebugViewController;
     using hgl::ecs::ECSContext;
     using hgl::ecs::ViewModeSystem;
-    using hgl::mtl::DebugViewMode;
+    using hgl::render::DebugViewMode;
     using hgl::mtl::MaterialDomain;
     using hgl::mtl::MaterialRecipe;
     using hgl::mtl::ResolvedMaterial;
@@ -70,9 +71,24 @@ int main()
     using hgl::mtl::ResolveMaterialRenderState;
     using hgl::mtl::BuildDebugViewRecipe;
     using hgl::mtl::GetDebugViewCompileDefine;
-    using hgl::mtl::GetDebugViewModeName;
-    using hgl::mtl::ParseDebugViewMode;
-    using hgl::mtl::DebugViewModeCount;
+    using hgl::render::GetDebugViewModeName;
+    using hgl::render::ParseDebugViewMode;
+    using hgl::render::DebugViewModeCount;
+
+    const char *const protocol_names[] = {
+        "off", "world_normal", "base_color", "surface", "emissive", "uv0",
+        "world_position", "shading_normal", "meshlet", "cull_identity", "geometry_id", "wireframe"
+    };
+    if (DebugViewModeCount != sizeof(protocol_names) / sizeof(protocol_names[0]))
+        return 63;
+    for (uint32_t i = 0; i < DebugViewModeCount; ++i)
+    {
+        const auto mode = static_cast<DebugViewMode>(i);
+        auto parsed = static_cast<DebugViewMode>(DebugViewModeCount);
+        if (hgl::strcmp(GetDebugViewModeName(mode), protocol_names[i]) != 0
+         || !ParseDebugViewMode(protocol_names[i], parsed) || parsed != mode)
+            return 63;
+    }
 
     DebugViewMode parsed_mode=DebugViewMode::Off;
     if(hgl::strcmp(GetDebugViewModeName(DebugViewMode::MeshletID),"meshlet")!=0
@@ -124,17 +140,17 @@ int main()
             return 51;
     }
 
-    if(!hgl::render::vulkan::DebugViewState::SetPolicy(hgl::mtl::DebugViewPolicy::Partial)
-       || hgl::render::vulkan::DebugViewState::GetPolicy()!=hgl::mtl::DebugViewPolicy::Partial)
+    if(!hgl::render::vulkan::DebugViewState::SetPolicy(hgl::render::DebugViewPolicy::Partial)
+       || hgl::render::vulkan::DebugViewState::GetPolicy()!=hgl::render::DebugViewPolicy::Partial)
         return 43;
     {
-        hgl::mtl::DebugViewPolicy parsed_policy=hgl::mtl::DebugViewPolicy::Strict;
-        if(!hgl::mtl::ParseDebugViewPolicy("strict",parsed_policy)
-           || parsed_policy!=hgl::mtl::DebugViewPolicy::Strict
-           || !hgl::mtl::ParseDebugViewPolicy("partial",parsed_policy)
-           || parsed_policy!=hgl::mtl::DebugViewPolicy::Partial
-           || hgl::mtl::ParseDebugViewPolicy("unknown",parsed_policy)
-           || hgl::strcmp(hgl::mtl::GetDebugViewPolicyName(hgl::mtl::DebugViewPolicy::Partial),"partial")!=0)
+        hgl::render::DebugViewPolicy parsed_policy=hgl::render::DebugViewPolicy::Strict;
+        if(!hgl::render::ParseDebugViewPolicy("strict",parsed_policy)
+           || parsed_policy!=hgl::render::DebugViewPolicy::Strict
+           || !hgl::render::ParseDebugViewPolicy("partial",parsed_policy)
+           || parsed_policy!=hgl::render::DebugViewPolicy::Partial
+           || hgl::render::ParseDebugViewPolicy("unknown",parsed_policy)
+           || hgl::strcmp(hgl::render::GetDebugViewPolicyName(hgl::render::DebugViewPolicy::Partial),"partial")!=0)
             return 44;
     }
 

@@ -44,7 +44,7 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/debug/DebugViewController.h>
-#include<hgl/mtl/DebugViewMode.h>
+#include<hgl/render/contracts/DebugViewMode.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/transform/TransformID.h>
 
@@ -125,7 +125,7 @@ private:
     // DebugViewPass 会按 `unsupported_scene_batch` 失败并锁存复位），
     // 等批进入稳态后再请求，避免瞬态失败把视图永久关掉。
     static constexpr uint32_t kDebugViewRequestFrame = 10u;
-    ::hgl::mtl::DebugViewMode debug_view_mode = ::hgl::mtl::DebugViewMode::Off;
+    ::hgl::render::DebugViewMode debug_view_mode = ::hgl::render::DebugViewMode::Off;
     bool debug_view_pending = false;
 
     Entity * occluder_entity = nullptr;
@@ -421,8 +421,8 @@ public:
         // 让 GPU-driven 批先接管（否则首帧瞬态失败会锁存关闭视图）。
         if (const char * debug_view = getenv("CAF_DEBUG_VIEW"))
         {
-            ::hgl::mtl::DebugViewMode mode = ::hgl::mtl::DebugViewMode::Off;
-            if (!::hgl::mtl::ParseDebugViewMode(debug_view, mode))
+            ::hgl::render::DebugViewMode mode = ::hgl::render::DebugViewMode::Off;
+            if (!::hgl::render::ParseDebugViewMode(debug_view, mode))
             {
                 GLogError(u8"[CAF] Invalid CAF_DEBUG_VIEW='%s'", debug_view);
                 return false;
@@ -430,7 +430,7 @@ public:
             debug_view_mode = mode;
             debug_view_pending = true;
             GLogInfo(u8"[CAF] CAF_DEBUG_VIEW=%s (deferred to frame %u)",
-                     ::hgl::mtl::GetDebugViewModeName(mode), kDebugViewRequestFrame);
+                     ::hgl::render::GetDebugViewModeName(mode), kDebugViewRequestFrame);
         }
 
         GLogInfo(u8"[CAF] scenario=E%u static=%d dynamic_frame=%u",
@@ -455,7 +455,7 @@ public:
             {
                 debug_view_pending = false;
                 GLogInfo(u8"[CAF] debug view applied: %s (frame %u)",
-                         ::hgl::mtl::GetDebugViewModeName(debug_view_mode), frame_index);
+                         ::hgl::render::GetDebugViewModeName(debug_view_mode), frame_index);
             }
             else if (!DebugViewController::RequestMode(debug_view_mode))
             {

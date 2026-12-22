@@ -24,9 +24,8 @@ set(SHADERMATERIALDATA_FILES
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialDataBlockFile.h
     MaterialDataBlockFile.cpp
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialRecipe.h
-    # 引擎内嵌调试视图：协议词汇/解析始终保留；配方合成随功能开关裁剪。
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/DebugViewMode.h
-    DebugViewMode.cpp
+    # 调试视图配方随功能开关裁剪；协议词汇在 Render.Contracts。
+    ${ROOT_INCLUDE_PATH}/hgl/mtl/DebugViewRecipe.h
     DebugViewRecipe.cpp
     # 材质源贴图的投影表示（2D / cubemap / 八面体展开图）。纯数据判定，只读
     # recipe 里的 resource_id 后缀；不改装载路径，也不新增材质领域。
@@ -101,8 +100,6 @@ set(SHADERMATERIALDATA_FILES
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MeshShaderMode.h
     ${ROOT_INCLUDE_PATH}/hgl/common/RenderTargetOutputConfig.h)
 
-# DebugView 配方合成随独立功能开关裁剪；DebugViewMode.h 是协议词汇表，
-# 与 Bridge 的 JSON 状态共用，始终保留。
 if(NOT ULRE_ENABLE_DEBUG_VIEW)
     list(REMOVE_ITEM SHADERMATERIALDATA_FILES DebugViewRecipe.cpp)
 endif()
@@ -116,7 +113,8 @@ add_cm_library(ULRE.ShaderMaterialData "ULRE"
 # 数据面吃契约类型（ShaderProgramKey / ShaderArtifactContract / 设备 profile）。PUBLIC：
 # 吃掉本库的目标同样需要这些类型。
 target_link_libraries(ULRE.ShaderMaterialData PUBLIC ULRE.ShaderRuntimeContract
-                                                    ULRE.Debug)
+                                                    ULRE.Debug
+                                                    ULRE.Render.Contracts)
 
 # MaterialRecipeFile / MaterialDataBlockFile 走 `hgl::serialize` 统一通路；该库的
 # 文本/字节入口已下沉为 CMAssetsManage 的实现细节，不再是头文件 inline，需真链。

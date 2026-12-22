@@ -23,7 +23,7 @@
 #include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/scene/impostor/ImpostorDemand.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
-#include <hgl/mtl/DebugViewMode.h>
+#include <hgl/render/contracts/DebugViewMode.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
 #include <hgl/render/vulkan/VkFwd.h>
@@ -704,7 +704,7 @@ namespace hgl::ecs
         /// 几何**未经任何实体/部件/meshlet 剔除**，其部件可见性不是两阶段剔除链路的
         /// 产物。若照常发布，会污染下一帧的历史门控与零世代/饥饿审计。
         /// ⇒ 旁路帧只失效历史、不发布新历史。
-        static bool ShouldPublishPartHistory(::hgl::mtl::DebugViewMode mode);
+        static bool ShouldPublishPartHistory(::hgl::render::DebugViewMode mode);
         bool CommitPartHistoryFrame(bool submission_succeeded);
         bool CommitPartHistoryFrameStatus(::hgl::render::vulkan::SyncSubmitStatus status);
         bool MarkPartHistoryWriteContentsProduced();

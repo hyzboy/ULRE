@@ -12,7 +12,7 @@
 #include<hgl/render/vulkan/VKSyncTrace.h>
 #if ULRE_ENABLE_DEBUG_VIEW
 #include<hgl/render/vulkan/DebugViewState.h>
-#include<hgl/mtl/DebugViewMode.h>
+#include<hgl/render/contracts/DebugViewMode.h>
 #endif
 #include<hgl/ecs/support/cull/CullDiagnosticController.h>
 #include<hgl/ecs/support/cull/CullDiagnosticComparator.h>
@@ -33,8 +33,6 @@
 #include "../Vulkan/DebugBridgeProtocol.h"
 #include "../Vulkan/DebugBridgeJson.h"
 #include<hgl/render/vulkan/VkContractAliases.h>
-
-#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::render::diagnostics
 {
@@ -580,15 +578,15 @@ static nlohmann::json MakeCameraViewportJSON()
 static nlohmann::json SetDebugViewFromRequest(const char *mode_name,const char *policy_name=nullptr)
 {
 #if ULRE_ENABLE_DEBUG_VIEW
-    ::hgl::mtl::DebugViewMode mode;
+    ::hgl::render::DebugViewMode mode;
 
-    if(!::hgl::mtl::ParseDebugViewMode(mode_name,mode))
+    if(!::hgl::render::ParseDebugViewMode(mode_name,mode))
         return nlohmann::json{{"valid",false},{"error","unknown_debug_view_mode"}};
 
     if(policy_name && policy_name[0])
     {
-        ::hgl::mtl::DebugViewPolicy policy;
-        if(!::hgl::mtl::ParseDebugViewPolicy(policy_name,policy))
+        ::hgl::render::DebugViewPolicy policy;
+        if(!::hgl::render::ParseDebugViewPolicy(policy_name,policy))
             return nlohmann::json{{"valid",false},{"error","unknown_debug_view_policy"}};
         DebugViewState::SetPolicy(policy);
     }
@@ -1987,16 +1985,16 @@ bool DebugBridgeServer::Execute()
         else if(method=="set_offscreen_debug_view")
         {
 #if ULRE_ENABLE_DEBUG_VIEW
-            ::hgl::mtl::DebugViewMode view_mode;
-            if(!::hgl::mtl::ParseDebugViewMode(mode.c_str(),view_mode))
+            ::hgl::render::DebugViewMode view_mode;
+            if(!::hgl::render::ParseDebugViewMode(mode.c_str(),view_mode))
                 result=nlohmann::json{{"valid",false},{"error","unknown_debug_view_mode"}};
             else
             {
                 bool policy_ok=true;
                 if(has_policy)
                 {
-                    ::hgl::mtl::DebugViewPolicy view_policy;
-                    if(!::hgl::mtl::ParseDebugViewPolicy(policy.c_str(),view_policy))
+                    ::hgl::render::DebugViewPolicy view_policy;
+                    if(!::hgl::render::ParseDebugViewPolicy(policy.c_str(),view_policy))
                     {
                         policy_ok=false;
                         result=nlohmann::json{{"valid",false},{"error","unknown_debug_view_policy"}};

@@ -54,7 +54,7 @@
 #if ULRE_ENABLE_DEBUG_VIEW
 #include <hgl/render/vulkan/DebugViewState.h>
 #endif
-#include <hgl/mtl/DebugViewMode.h>
+#include <hgl/render/contracts/DebugViewMode.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/type/Smart.h>
 #include <hgl/debug/DebugChannel.h>
@@ -1216,11 +1216,11 @@ namespace hgl::ecs
         part_history_buffer_.Invalidate();
     }
 
-    bool GPUCullSystem::ShouldPublishPartHistory(::hgl::mtl::DebugViewMode mode)
+    bool GPUCullSystem::ShouldPublishPartHistory(::hgl::render::DebugViewMode mode)
     {
         // CullIdentity 旁路剔除后 gather 出的部件集合与两阶段剔除结果无关，
         // 发布它等于把"全可见"冒充成本帧剔除产物 ⇒ 只对常规属性视图发布。
-        return mode != ::hgl::mtl::DebugViewMode::CullIdentity;
+        return mode != ::hgl::render::DebugViewMode::CullIdentity;
     }
 
     bool GPUCullSystem::CommitPartHistoryFrame(const bool submission_succeeded)
@@ -3743,7 +3743,7 @@ namespace hgl::ecs
                           ? scene::kModelExpansionFlagEnabled : 0u;
 #if ULRE_ENABLE_DEBUG_VIEW
         if (::hgl::render::vulkan::DebugViewState::GetRequestedMode()
-            == ::hgl::mtl::DebugViewMode::CullIdentity)
+            == ::hgl::render::DebugViewMode::CullIdentity)
             arena.flags |= scene::kModelExpansionFlagCullBypass;
 #endif
         arena.flags |= cull_diagnostic_flags_ | cull_fault_env_mask_;

@@ -3,7 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/ecs/systems/render/RenderSystem.h>
-#include <hgl/mtl/DebugViewMode.h>
+#include <hgl/render/contracts/DebugViewMode.h>
 
 namespace hgl::ecs
 {
@@ -28,8 +28,8 @@ namespace hgl::ecs
         /// 热键。通过 MCP `set_debug_view wireframe`、环境变量
         /// `ULRE_DEBUG_VIEW=wireframe` 或 DebugViewController API 请求。
         static constexpr uint32 kUnboundModeMask =
-            (1u << static_cast<uint32>(::hgl::mtl::DebugViewMode::Emissive))
-            | (1u << static_cast<uint32>(::hgl::mtl::DebugViewMode::Wireframe));
+            (1u << static_cast<uint32>(::hgl::render::DebugViewMode::Emissive))
+            | (1u << static_cast<uint32>(::hgl::render::DebugViewMode::Wireframe));
 
     private:
         InputSystem *input_system = nullptr;
@@ -41,6 +41,6 @@ namespace hgl::ecs
 
         /// digit 取键盘上的数字（0..9），返回该键绑定的视图模式；越界返回 Off。
         /// 键位表见 `ViewModeSystem.cpp::kAltBindings`。
-        static ::hgl::mtl::DebugViewMode ModeForAltDigit(uint32 digit);
+        static ::hgl::render::DebugViewMode ModeForAltDigit(uint32 digit);
     };
 }

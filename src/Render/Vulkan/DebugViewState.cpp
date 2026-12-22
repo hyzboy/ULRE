@@ -5,16 +5,10 @@
 #include<hgl/debug/DebugChannel.h>
 #include<cstdio>
 #include<cstring>
-#include<hgl/render/vulkan/VkContractAliases.h>
-
-#include<hgl/mtl/MtlIncludes.h>
-
 namespace hgl::render::vulkan
 {
     namespace
     {
-        using namespace hgl::mtl;
-
         struct Status
         {
             hgl::Mutex lock;
@@ -72,23 +66,23 @@ namespace hgl::render::vulkan
         }
     }
 
-    bool DebugViewState::RequestMode(::hgl::mtl::DebugViewMode mode)
+    bool DebugViewState::RequestMode(::hgl::render::DebugViewMode mode)
     {
-        if(static_cast<uint32_t>(mode)>=::hgl::mtl::DebugViewModeCount) return false;
+        if(static_cast<uint32_t>(mode)>=::hgl::render::DebugViewModeCount) return false;
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         status.requested=mode;
         return true;
     }
 
-    ::hgl::mtl::DebugViewMode DebugViewState::GetRequestedMode()
+    ::hgl::render::DebugViewMode DebugViewState::GetRequestedMode()
     {
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         return status.requested;
     }
 
-    ::hgl::mtl::DebugViewMode DebugViewState::GetAppliedMode()
+    ::hgl::render::DebugViewMode DebugViewState::GetAppliedMode()
     {
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
@@ -109,16 +103,16 @@ namespace hgl::render::vulkan
         return status.entities;
     }
 
-    bool DebugViewState::SetPolicy(::hgl::mtl::DebugViewPolicy policy)
+    bool DebugViewState::SetPolicy(::hgl::render::DebugViewPolicy policy)
     {
-        if(static_cast<uint32_t>(policy)>=::hgl::mtl::DebugViewPolicyCount) return false;
+        if(static_cast<uint32_t>(policy)>=::hgl::render::DebugViewPolicyCount) return false;
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         status.policy=policy;
         return true;
     }
 
-    ::hgl::mtl::DebugViewPolicy DebugViewState::GetPolicy()
+    ::hgl::render::DebugViewPolicy DebugViewState::GetPolicy()
     {
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
@@ -156,11 +150,11 @@ namespace hgl::render::vulkan
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         AnsiString json="{\"valid\":true,\"mode\":\"";
-        json+=::hgl::mtl::GetDebugViewModeName(status.applied);
+        json+=::hgl::render::GetDebugViewModeName(status.applied);
         json+="\",\"requested_mode\":\"";
-        json+=::hgl::mtl::GetDebugViewModeName(status.requested);
+        json+=::hgl::render::GetDebugViewModeName(status.requested);
         json+="\",\"policy\":\"";
-        json+=::hgl::mtl::GetDebugViewPolicyName(status.policy);
+        json+=::hgl::render::GetDebugViewPolicyName(status.policy);
         json+="\",\"wire_raster_available\":";
         json+=status.wire_raster_available?"true":"false";
         json+=",\"wire_raster_reason\":\"";
@@ -220,7 +214,7 @@ namespace hgl::render::vulkan
         return json;
     }
 
-    void DebugViewState::SetStatus(const void *owner,::hgl::mtl::DebugViewMode mode,uint64_t target_id,
+    void DebugViewState::SetStatus(const void *owner,::hgl::render::DebugViewMode mode,uint64_t target_id,
                                    uint32_t batches,const char *error,uint32_t entities,
                                    const char *error_detail,const DebugViewReport *report)
     {
@@ -257,8 +251,8 @@ namespace hgl::render::vulkan
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         if(status.owner!=owner) return;
-        if(reset_requested) status.requested=::hgl::mtl::DebugViewMode::Off;
-        status.applied=::hgl::mtl::DebugViewMode::Off;
+        if(reset_requested) status.requested=::hgl::render::DebugViewMode::Off;
+        status.applied=::hgl::render::DebugViewMode::Off;
         status.owner=nullptr;
         status.target_id=0;
         status.batches=0;

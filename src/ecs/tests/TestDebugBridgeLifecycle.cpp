@@ -160,7 +160,7 @@ int main()
     ::memset(response,0,sizeof(response));
     if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
        || !::strstr(response,"\"requested_mode\":\"world_normal\"")
-       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::mtl::DebugViewMode::WorldNormal)
+       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::render::DebugViewMode::WorldNormal)
         return 22;
     CloseHandle(pipe);
     pipe=Connect(name);
@@ -174,7 +174,7 @@ int main()
     ::memset(response,0,sizeof(response));
     if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
        || !::strstr(response,"unknown_debug_view_mode")
-       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::mtl::DebugViewMode::WorldNormal)
+       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::render::DebugViewMode::WorldNormal)
         return 25;
     CloseHandle(pipe);
     pipe=Connect(name);
@@ -188,7 +188,7 @@ int main()
     ::memset(response,0,sizeof(response));
     if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
        || !::strstr(response,"\"requested_mode\":\"cull_identity\"")
-       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::mtl::DebugViewMode::CullIdentity)
+       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::render::DebugViewMode::CullIdentity)
         return 32;
     CloseHandle(pipe);
 #endif
@@ -318,7 +318,7 @@ int main()
         CloseHandle(pipe);
     }
 #if ULRE_ENABLE_DEBUG_VIEW
-    if(!hgl::ecs::DebugViewController::RequestMode(hgl::mtl::DebugViewMode::Off))
+    if(!hgl::ecs::DebugViewController::RequestMode(hgl::render::DebugViewMode::Off))
         return 26;
 #endif
 

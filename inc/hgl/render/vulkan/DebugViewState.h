@@ -1,10 +1,7 @@
 #pragma once
 
-#include<hgl/mtl/MtlIncludes.h>
-
 #include<hgl/type/String.h>
-#include<hgl/mtl/DebugViewMode.h>
-#include<hgl/render/vulkan/VkContractAliases.h>
+#include<hgl/render/contracts/DebugViewMode.h>
 
 namespace hgl::render::vulkan
 {
@@ -32,11 +29,11 @@ namespace hgl::render::vulkan
     class DebugViewState
     {
     public:
-        static bool RequestMode(::hgl::mtl::DebugViewMode);
-        static ::hgl::mtl::DebugViewMode GetRequestedMode();
-        static ::hgl::mtl::DebugViewMode GetAppliedMode();
-        static bool SetPolicy(::hgl::mtl::DebugViewPolicy);
-        static ::hgl::mtl::DebugViewPolicy GetPolicy();
+        static bool RequestMode(::hgl::render::DebugViewMode);
+        static ::hgl::render::DebugViewMode GetRequestedMode();
+        static ::hgl::render::DebugViewMode GetAppliedMode();
+        static bool SetPolicy(::hgl::render::DebugViewPolicy);
+        static ::hgl::render::DebugViewPolicy GetPolicy();
         /// 返回 nullptr 表示 Wireframe 光栅可用；否则返回稳定不可用原因。
         static const char *EvaluateWireframeRaster(bool fill_mode_non_solid,
                                                    bool polygon_mode_dynamic) noexcept;
@@ -46,12 +43,10 @@ namespace hgl::render::vulkan
         /// 最近一次失败原因（深拷贝返回；不会被 ClearStatus 抹掉）。
         static AnsiString GetLastError();
         static AnsiString GetStatusJSON();
-        static void SetStatus(const void *owner,::hgl::mtl::DebugViewMode,uint64_t target_id,
+        static void SetStatus(const void *owner,::hgl::render::DebugViewMode,uint64_t target_id,
                               uint32_t batches,const char *error,uint32_t entities=0,
                               const char *error_detail=nullptr,
                               const DebugViewReport *report=nullptr);
         static void ClearStatus(const void *owner,bool reset_requested);
     };
 }
-
-#include<hgl/render/vulkan/VkFwd.h>

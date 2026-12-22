@@ -7,7 +7,7 @@
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/render/vulkan/Format.h>
 #include<hgl/graph/CameraInfo.h>
-#include<hgl/mtl/DebugViewMode.h>
+#include<hgl/render/contracts/DebugViewMode.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/io/FileOutputStream.h>
 #include<hgl/sync/Mutex.h>
@@ -19,8 +19,6 @@
 #include<cstdio>
 #include<cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
-
-#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::render::vulkan
 {
@@ -369,7 +367,7 @@ namespace hgl::render::vulkan
                   result.source==DebugCaptureQueue::Source::Offscreen?"offscreen":"swapchain";
             json+="\",\"debug_view_mode\":\"";
 #if ULRE_ENABLE_DEBUG_VIEW
-            json+=::hgl::mtl::GetDebugViewModeName(static_cast<::hgl::mtl::DebugViewMode>(result.debug_mode));
+            json+=::hgl::render::GetDebugViewModeName(static_cast<::hgl::render::DebugViewMode>(result.debug_mode));
 #else
             json+="unavailable";
 #endif
@@ -466,18 +464,18 @@ namespace hgl::render::vulkan
             else json+="null";
             if(result.source==DebugCaptureQueue::Source::DebugView
                && result.attachment==DebugCaptureQueue::Attachment::Color
-               && result.debug_mode==static_cast<uint32_t>(::hgl::mtl::DebugViewMode::WorldPosition))
+               && result.debug_mode==static_cast<uint32_t>(::hgl::render::DebugViewMode::WorldPosition))
                 json+=",\"position\":{\"space\":\"world_absolute\",\"origin\":[0,0,0],"
                       "\"coordinate_system\":\"right_handed_z_up\",\"representation\":\"ieee754_binary32\","
                       "\"format\":\"rgba32f\",\"mask\":\"alpha_nonzero\","
                       "\"precision_note\":\"float32 fragment output; no fixed physical error guarantee\"}";
             if(result.source==DebugCaptureQueue::Source::DebugView
                && result.attachment==DebugCaptureQueue::Attachment::Color
-               && (result.debug_mode==static_cast<uint32_t>(::hgl::mtl::DebugViewMode::WorldNormal)
-                   || result.debug_mode==static_cast<uint32_t>(::hgl::mtl::DebugViewMode::ShadingNormal)))
+               && (result.debug_mode==static_cast<uint32_t>(::hgl::render::DebugViewMode::WorldNormal)
+                   || result.debug_mode==static_cast<uint32_t>(::hgl::render::DebugViewMode::ShadingNormal)))
             {
                 json+=",\"normal\":{\"space\":\"world\",\"encoding\":\"unorm01_to_signed_xyz\",\"source\":\"";
-                json+=result.debug_mode==static_cast<uint32_t>(::hgl::mtl::DebugViewMode::WorldNormal)
+                json+=result.debug_mode==static_cast<uint32_t>(::hgl::render::DebugViewMode::WorldNormal)
                     ?"interpolated_vertex":"standard_opaque_shading";
                 json+="\"}";
             }

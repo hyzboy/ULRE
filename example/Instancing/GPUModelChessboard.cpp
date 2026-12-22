@@ -56,7 +56,7 @@
 #if ULRE_ENABLE_DEBUG_VIEW
 #include<hgl/ecs/support/debug/DebugViewController.h>
 #endif
-#include<hgl/mtl/DebugViewMode.h>
+#include<hgl/render/contracts/DebugViewMode.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Log.h>
@@ -575,8 +575,8 @@ public:
         if (const char * debug_view = getenv("CB_DEBUG_VIEW"))
         {
 #if ULRE_ENABLE_DEBUG_VIEW
-            ::hgl::mtl::DebugViewMode mode = ::hgl::mtl::DebugViewMode::Off;
-            if (!::hgl::mtl::ParseDebugViewMode(debug_view, mode))
+            ::hgl::render::DebugViewMode mode = ::hgl::render::DebugViewMode::Off;
+            if (!::hgl::render::ParseDebugViewMode(debug_view, mode))
             {
                 printf("[ERROR] CB_DEBUG_VIEW='%s' is not a valid debug view mode\n",
                        debug_view);
@@ -591,7 +591,7 @@ public:
                 return false;
             }
             printf("[GPUModelChessboard] CB_DEBUG_VIEW=%s\n",
-                   ::hgl::mtl::GetDebugViewModeName(mode));
+                   ::hgl::render::GetDebugViewModeName(mode));
             fflush(stdout);
 #else
             GLogError(u8"CB_DEBUG_VIEW is unavailable when ULRE_ENABLE_DEBUG_VIEW=OFF");

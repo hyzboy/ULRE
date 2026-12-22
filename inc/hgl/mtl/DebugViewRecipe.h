@@ -1,10 +1,9 @@
 #pragma once
 
-#include<hgl/CoreType.h>
-#include<hgl/type/EnumUtil.h>
+#include <hgl/render/contracts/DebugViewMode.h>
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// DebugViewMode — 引擎内嵌调试视图通道
+// DebugViewRecipe — 引擎内嵌调试视图材质
 // ═══════════════════════════════════════════════════════════════════════════════
 //
 // ## 它解决什么
@@ -47,53 +46,8 @@ namespace hgl::mtl
 {
     struct MaterialRecipe;
 
-    enum class DebugViewMode : uint8
-    {
-        Off = 0,        ///< 关闭离屏调试视图
-        WorldNormal,    ///< 插值顶点世界法线；不是三角形面法线或法线贴图结果
-        BaseColor,      ///< PBR 行的 base_color（含 base_color 贴图）
-        Surface,        ///< (roughness, metallic, ao)
-        Emissive,       ///< 自发光（含 emissive 贴图）
-        UV0,            ///< fract(uv0) 映射到 RGB
-        WorldPosition,  ///< fragment world position，RGBA32F，alpha 为有效 mask
-        ShadingNormal,  ///< StandardOpaque 的法线贴图扰动后世界空间法线
-        MeshletID,      ///< Meshlet 全局 descriptor row 通过颜色调色板着色
-        CullIdentity,   ///< Entity/generation/Part/Meshlet 的无空间剔除整数身份图
-        GeometryID,     ///< 几何 id（MeshDrawParams 行号）调色板着色，两条几何路径同色
-        Wireframe,      ///< 真实 polygonMode=LINE 白色透视线框（固定 1px，无实体深度预通道）
-
-        ENUM_CLASS_RANGE(Off, Wireframe)
-    };
-
-    constexpr uint32 DebugViewModeCount = static_cast<uint32>(DebugViewMode::RANGE_SIZE);
-
-    /// 稳定名字（配置文件 / JSON-RPC / MCP 参数共用这一份）。
-    /// 稳定字符串包括 world_normal、shading_normal 和 world_position。
-    const char *GetDebugViewModeName(DebugViewMode mode) noexcept;
-
-    /// 严格解析；未知名返回 false（调用方负责报错，不做静默回退）。
-    bool ParseDebugViewMode(const char *name, DebugViewMode &out_mode) noexcept;
-
     /// 该模式在 `generated/frag_options.glsl` 里发射的宏名；`Off` ⇒ nullptr。
-    const char *GetDebugViewCompileDefine(DebugViewMode mode) noexcept;
-
-    /// 是否真的需要切换材质（Off ⇒ false）。
-    inline bool IsDebugViewActive(const DebugViewMode mode) noexcept
-    {
-        return mode != DebugViewMode::Off;
-    }
-
-    /// 不支持 Scene 批次的处理策略。
-    enum class DebugViewPolicy : uint8
-    {
-        Partial = 0,    ///< 跳过不支持的批并标记 complete=false（默认）
-        Strict          ///< 任意不支持的 Scene 批导致整帧失败
-    };
-
-    constexpr uint32 DebugViewPolicyCount = 2u;
-
-    const char *GetDebugViewPolicyName(DebugViewPolicy policy) noexcept;
-    bool ParseDebugViewPolicy(const char *name, DebugViewPolicy &out_policy) noexcept;
+    const char *GetDebugViewCompileDefine(render::DebugViewMode mode) noexcept;
 
     // ── 调试配方合成 ────────────────────────────────────────────────────────────
     //
@@ -107,7 +61,7 @@ namespace hgl::mtl
     //   · `compile_defines` 只放本通道的那一个宏（覆盖 base 的定义，避免叠加）。
     //
     // 返回 false = 输入非法（mode 为 Off / base_recipe 为空 / 目标领域无契约）。
-    bool BuildDebugViewRecipe(DebugViewMode mode,
+    bool BuildDebugViewRecipe(render::DebugViewMode mode,
                               const MaterialRecipe *base_recipe,
                               MaterialRecipe &out_recipe);
 }//namespace hgl::mtl

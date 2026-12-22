@@ -5,27 +5,27 @@
 
 namespace hgl::ecs
 {
-    bool DebugViewController::RequestMode(::hgl::mtl::DebugViewMode mode)
+    bool DebugViewController::RequestMode(::hgl::render::DebugViewMode mode)
     {
         return DebugViewPass::RequestMode(mode);
     }
 
-    ::hgl::mtl::DebugViewMode DebugViewController::GetRequestedMode()
+    ::hgl::render::DebugViewMode DebugViewController::GetRequestedMode()
     {
         return DebugViewPass::GetRequestedMode();
     }
 
-    ::hgl::mtl::DebugViewMode DebugViewController::GetAppliedMode()
+    ::hgl::render::DebugViewMode DebugViewController::GetAppliedMode()
     {
         return DebugViewPass::GetAppliedMode();
     }
 
-    bool DebugViewController::SetPolicy(::hgl::mtl::DebugViewPolicy policy)
+    bool DebugViewController::SetPolicy(::hgl::render::DebugViewPolicy policy)
     {
         return DebugViewPass::SetPolicy(policy);
     }
 
-    ::hgl::mtl::DebugViewPolicy DebugViewController::GetPolicy()
+    ::hgl::render::DebugViewPolicy DebugViewController::GetPolicy()
     {
         return DebugViewPass::GetPolicy();
     }

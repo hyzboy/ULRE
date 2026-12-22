@@ -47,7 +47,8 @@ cmake -S . -B build-release `
   `DebugViewPass`、`ViewModeSystem`（ECS）、`DebugViewState`（Vulkan）与
   `DebugViewRecipe`（ShaderMaterialData）；Alt+数字 全部调试视图热键（off / geometry_id /
   meshlet / world_normal / shading_normal / base_color / surface / uv0 /
-  world_position / cull_identity，`emissive` 未绑键）一并关闭。`DebugViewMode.h` 枚举词汇表始终编译（材质域合同依赖它）。
+  world_position / cull_identity，`emissive` 未绑键）一并关闭。`Render.Contracts` 的
+  `DebugViewMode.h` 仍提供协议枚举和名称；材质调试配方合成才受此开关裁剪。
   该开关**独立于** `ULRE_ENABLE_DEBUG_BRIDGE`：Bridge 关闭时 Debug View 仍可用
   （走 blit 直显路径，无捕获排队）；Debug View 关闭而 Bridge 开启时，
   `set_debug_view` / `get_debug_view` / `set_offscreen_debug_view` RPC 返回

@@ -108,7 +108,7 @@ namespace hgl::mtl
         // 它**不是**给美术用的材质，而是「同一份材质行的另一种解读」：
         // 配方切到本领域时材质行绑定保持不变（PBRSurface 行与 StandardOpaque
         // 逐字节同构），通道由配方的 `compile_defines`（`HGL_DEBUG_VIEW_*`）选择。
-        // 详见 doc/debug-analysis-and-view-modes.md 与 inc/hgl/mtl/DebugViewMode.h。
+        // 详见 doc/debug-analysis-and-view-modes.md 与 inc/hgl/render/contracts/DebugViewMode.h。
         DebugAttribute,
 
         // ── Impostor 前向重建（引擎内部批量管线）────────────────────────────

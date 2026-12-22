@@ -8,6 +8,6 @@ target_link_libraries(ULRE.Render.DebugBridge
         ULRE.Render.Vulkan
         ULRE.ECS.Core
         ULRE.Debug
-        ULRE.ShaderMaterialData
+        ULRE.Render.Contracts
         CMUtil
         nlohmann_json::nlohmann_json)

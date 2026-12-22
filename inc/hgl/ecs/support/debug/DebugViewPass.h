@@ -3,7 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/type/String.h>
-#include<hgl/mtl/DebugViewMode.h>
+#include<hgl/render/contracts/DebugViewMode.h>
 #include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::ecs
@@ -19,11 +19,11 @@ namespace hgl::ecs
             Failed          ///< 构建/内部/视图级失败，始终整帧失败
         };
 
-        static bool RequestMode(::hgl::mtl::DebugViewMode);
-        static ::hgl::mtl::DebugViewMode GetRequestedMode();
-        static ::hgl::mtl::DebugViewMode GetAppliedMode();
-        static bool SetPolicy(::hgl::mtl::DebugViewPolicy);
-        static ::hgl::mtl::DebugViewPolicy GetPolicy();
+        static bool RequestMode(::hgl::render::DebugViewMode);
+        static ::hgl::render::DebugViewMode GetRequestedMode();
+        static ::hgl::render::DebugViewMode GetAppliedMode();
+        static bool SetPolicy(::hgl::render::DebugViewPolicy);
+        static ::hgl::render::DebugViewPolicy GetPolicy();
         static BatchRejectClass ClassifyBatchReject(const char *reason) noexcept;
         static uint64_t GetTargetID();
         static uint32_t GetTrackedCount();

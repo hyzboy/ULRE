@@ -440,6 +440,4 @@ endif()
 # 消费者（SceneGraph/ECS/测试）继续通过 ULRE.Render.Vulkan 取得这些符号。
 target_link_libraries(ULRE.Render.Vulkan PUBLIC ULRE.Render.Vulkan.UseEvidenceCore)
 
-# hgl/mtl/DebugViewMode.h（ULRE.ShaderMaterialData 拥有）：Vulkan 的调试视图桥
-# 与 DescriporSetType 等数据面类型来自该目标，显式声明这条边。
-target_link_libraries(ULRE.Render.Vulkan PUBLIC ULRE.ShaderMaterialData)
+target_link_libraries(ULRE.Render.Vulkan PUBLIC ULRE.ShaderRuntimeContract)

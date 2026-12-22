@@ -1,15 +1,32 @@
-#include<hgl/mtl/DebugViewMode.h>
+#include <hgl/mtl/DebugViewRecipe.h>
 #include<hgl/mtl/MaterialDomain.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include<cstring>
-
-#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl
 {
-    bool BuildDebugViewRecipe(const DebugViewMode mode,
+    const char *GetDebugViewCompileDefine(const render::DebugViewMode mode) noexcept
+    {
+        using render::DebugViewMode;
+        switch (mode)
+        {
+            case DebugViewMode::WorldNormal:   return "HGL_DEBUG_VIEW_WORLD_NORMAL";
+            case DebugViewMode::BaseColor:     return "HGL_DEBUG_VIEW_BASE_COLOR";
+            case DebugViewMode::Surface:       return "HGL_DEBUG_VIEW_SURFACE";
+            case DebugViewMode::Emissive:      return "HGL_DEBUG_VIEW_EMISSIVE";
+            case DebugViewMode::UV0:           return "HGL_DEBUG_VIEW_UV0";
+            case DebugViewMode::WorldPosition: return "HGL_DEBUG_VIEW_WORLD_POSITION";
+            case DebugViewMode::ShadingNormal: return "HGL_DEBUG_VIEW_SHADING_NORMAL";
+            case DebugViewMode::MeshletID:     return "HGL_DEBUG_VIEW_MESHLET";
+            case DebugViewMode::CullIdentity:  return "HGL_DEBUG_VIEW_CULL_IDENTITY";
+            case DebugViewMode::GeometryID:    return "HGL_DEBUG_VIEW_GEOMETRY_ID";
+            case DebugViewMode::Wireframe:     return "HGL_DEBUG_VIEW_WIREFRAME";
+            default:                           return nullptr;
+        }
+    }
+
+    bool BuildDebugViewRecipe(const render::DebugViewMode mode,
                               const MaterialRecipe *base_recipe,
                               MaterialRecipe &out_recipe)
     {
@@ -24,7 +41,7 @@ namespace hgl::mtl
         if(!GetMaterialDomainContract(MaterialDomain::DebugAttribute))
         {
             MLogErrorF(MtlData,"[DebugView] DebugAttribute 领域无契约，调试通道不可用（mode={}）",
-                      GetDebugViewModeName(mode));
+                      render::GetDebugViewModeName(mode));
             return false;
         }
 
@@ -33,7 +50,7 @@ namespace hgl::mtl
         out_recipe=MaterialRecipe{};
         out_recipe.domain=MaterialDomain::DebugAttribute;
         out_recipe.recipe_name="ULRE.DebugView.";
-        out_recipe.recipe_name+=GetDebugViewModeName(mode);
+        out_recipe.recipe_name+=render::GetDebugViewModeName(mode);
 
         if(base_recipe)
         {
