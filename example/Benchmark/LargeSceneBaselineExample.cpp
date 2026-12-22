@@ -25,7 +25,7 @@
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/assets/AssetSourceMount.h>
-#include <hgl/scene/vulkan/assets/PackSummaryRegistry.h>
+#include <hgl/scene/assets/PackSummaryRegistry.h>
 #include <hgl/asset/AssetURI.h>
 #include <hgl/asset/AssetSource.h>
 #include <hgl/asset/AssetIndex.h>
