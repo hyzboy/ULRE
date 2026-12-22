@@ -1,6 +1,5 @@
 #include <hgl/ecs/core/GameplayContext.h>
-#include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>
-#include <hgl/ecs/systems/tick/SpatialTransformSystem.h>
+#include <hgl/ecs/support/spatial/ISpatialStateAware.h>
 
 namespace hgl::ecs
 {
@@ -19,15 +18,10 @@ namespace hgl::ecs
     {
         ECSCoreContext::ConfigureSystem(system);
 
-        if (auto *physics = dynamic_cast<JoltPhysicsSystem *>(system))
+        if (auto *spatial_consumer = dynamic_cast<ISpatialStateAware *>(system))
         {
-            if (!physics->GetSpatialState())
-                physics->SetSpatialState(&spatial_state);
-        }
-        else if (auto *spatial_tf = dynamic_cast<SpatialTransformSystem *>(system))
-        {
-            if (!spatial_tf->GetSpatialState())
-                spatial_tf->SetSpatialState(&spatial_state);
+            if (!spatial_consumer->GetSpatialState())
+                spatial_consumer->SetSpatialState(&spatial_state);
         }
     }
 

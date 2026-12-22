@@ -81,6 +81,7 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/support/line/LineShapeGenerator.h"
     "inc/hgl/ecs/support/line/LineShapeTypes.h"
     "inc/hgl/ecs/support/pipeline/RenderPassSlot.h"
+    "inc/hgl/ecs/support/spatial/ISpatialStateAware.h"
     "inc/hgl/ecs/support/spatial/WorldSpatialState.h"
     "inc/hgl/ecs/support/storage/ComponentPool.h"
     "inc/hgl/ecs/support/storage/ComponentPoolRegistry.h"

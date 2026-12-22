@@ -284,6 +284,22 @@ namespace
         physics->Shutdown();
     }
 
+    // ── 判据 6b：两个上下文通过最小空间契约注入，不覆盖显式预设 ─────────────
+    void TestSpatialInjectionContract()
+    {
+        ECSContext default_ctx;
+        auto physics = default_ctx.RegisterSystem<JoltPhysicsSystem>();
+        EXPECT(physics != nullptr);
+        EXPECT(physics->GetSpatialState() == &default_ctx.Spatial());
+
+        ECSContext custom_ctx;
+        ECSContext other_ctx;
+        auto preset = std::make_shared<JoltPhysicsSystem>();
+        preset->SetSpatialState(&other_ctx.Spatial());
+        custom_ctx.RegisterSystem(preset);
+        EXPECT(preset->GetSpatialState() == &other_ctx.Spatial());
+    }
+
     // ── 判据 6：刚体释放与 OnDetach 自动清理 ────────────────────────────────
     void TestRigidBodyOnDetachCleanup()
     {
@@ -322,6 +338,7 @@ int main(int argc, char **argv)
     TestPhysicsDynamicFallingAndTransformSync();
     TestKinematicDriving();
     TestRaycastAndSpatialQueries();
+    TestSpatialInjectionContract();
     TestRigidBodyOnDetachCleanup();
 
     if (g_fail > 0)

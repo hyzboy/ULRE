@@ -12,7 +12,7 @@
 #include<hgl/ecs/systems/tick/TransformSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
-#include<hgl/ecs/systems/tick/JoltPhysicsSystem.h>
+#include <hgl/ecs/support/spatial/ISpatialStateAware.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/ecs/components/ShadowProxy.h>
@@ -141,10 +141,10 @@ namespace hgl
                 if (!camera->GetWorld())
                     camera->SetWorld(this);
             }
-            if (auto *physics = dynamic_cast<JoltPhysicsSystem *>(system))
+            if (auto *spatial_consumer = dynamic_cast<ISpatialStateAware *>(system))
             {
-                if (!physics->GetSpatialState())
-                    physics->SetSpatialState(&spatial_state);
+                if (!spatial_consumer->GetSpatialState())
+                    spatial_consumer->SetSpatialState(&spatial_state);
             }
         }
 

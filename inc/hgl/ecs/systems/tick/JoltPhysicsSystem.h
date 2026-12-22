@@ -16,6 +16,7 @@
 #include <hgl/ecs/core/system/System.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
 #include <hgl/ecs/support/spatial/WorldSpatialState.h>
+#include <hgl/ecs/support/spatial/ISpatialStateAware.h>
 #include <hgl/ecs/components/RigidBodyComponent.h>
 #include <hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include <hgl/math/VectorTypes.h>
@@ -55,7 +56,7 @@ namespace hgl::ecs
     /**
      * @brief Jolt 物理系统
      */
-    class JoltPhysicsSystem : public System
+    class JoltPhysicsSystem : public System, public ISpatialStateAware
     {
     private:
 
@@ -72,8 +73,8 @@ namespace hgl::ecs
 
     public:
 
-        void SetSpatialState(WorldSpatialState *s) { spatial_state = s; }
-        WorldSpatialState *GetSpatialState() const { return spatial_state; }
+        void SetSpatialState(WorldSpatialState *s) override { spatial_state = s; }
+        WorldSpatialState *GetSpatialState() const override { return spatial_state; }
 
         void Initialize() override;
         void Shutdown() override;

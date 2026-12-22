@@ -26,6 +26,13 @@ int main()
         return 1;
     }
 
+    if (tf_sys->GetSpatialState() != &world.Spatial()
+        || physics->GetSpatialState() != &world.Spatial())
+    {
+        GLogError(u8"[HeadlessGameplay] 本世界空间未注入到空间或物理系统");
+        return 7;
+    }
+
     // 1. 验证父子变换在无头世界中无需 Render/Vulkan 即可求值
     Entity *parent = world.CreateEntity("Parent");
     Entity *child = world.CreateEntity("Child");
