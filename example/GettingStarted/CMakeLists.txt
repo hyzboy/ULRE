@@ -2,10 +2,13 @@
 
 ulre_example_project(DrawTriangle
     SOURCES DrawTriangle.cpp ../Shared/ExampleBoundedRun.h
-    LIBS ULRE.Work ULRE.WorldAssembly CMCore)
+    LIBS ULRE.Work ULRE.WorldAssembly CMCore
+    CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(SimpleCube
     SOURCES SimpleCube.cpp ../Shared/ExampleBoundedRun.h
-    LIBS ULRE.Work ULRE.WorldAssembly CMCore CMCoreType)
+    LIBS ULRE.Work ULRE.WorldAssembly CMCore CMCoreType
+    CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(SimpleSphere
     SOURCES SimpleSphere.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData CMCoreType ${HGL_MATH_LIB})
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData CMCoreType ${HGL_MATH_LIB}
+    CAPABILITIES SHADER_PROGRAM_BUILD)

@@ -12,10 +12,13 @@ ulre_example_project(StaticBVHQuery
     LIBS CMMath CMCore ${HGL_MATH_LIB})
 ulre_example_project(ComputeDispatch
     SOURCES ComputeDispatch.cpp
-    LIBS ULRE.Work ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets CMCore ${HGL_MATH_LIB})
+    LIBS ULRE.Work ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets CMCore ${HGL_MATH_LIB}
+    CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(ComputeTransformHierarchy
     SOURCES ComputeTransformHierarchy.cpp
-    LIBS ULRE.Work ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets CMCore CMCoreType ${HGL_MATH_LIB})
+    LIBS ULRE.Work ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets CMCore CMCoreType ${HGL_MATH_LIB}
+    CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(ComputeIndirectCount
     SOURCES ComputeIndirectCount.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMCoreType ${HGL_MATH_LIB})
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMCoreType ${HGL_MATH_LIB}
+    CAPABILITIES SHADER_PROGRAM_BUILD)

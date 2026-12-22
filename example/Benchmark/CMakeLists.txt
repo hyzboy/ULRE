@@ -10,13 +10,16 @@ ulre_example_project(ChessboardStress
 
     SOURCES 01_ChessboardStress.cpp
 
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMHash ${HGL_MATH_LIB})
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMHash ${HGL_MATH_LIB}
+    CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(MultiframeSubmissionBench
     SOURCES MultiframeSubmissionBench.cpp
-    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.Render.Vulkan ULRE.Scene.Vulkan CMCore ${HGL_MATH_LIB})
+    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.Render.Vulkan ULRE.Scene.Vulkan CMCore ${HGL_MATH_LIB}
+    CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(LargeSceneBaselineExample
     SOURCES LargeSceneBaselineExample.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.Scene.Core ULRE.ShaderMaterialData CMAssetsManage CMCore CMCoreType CMHash ${HGL_MATH_LIB})
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.Scene.Core ULRE.ShaderMaterialData CMAssetsManage CMCore CMCoreType CMHash ${HGL_MATH_LIB}
+    CAPABILITIES SHADER_PROGRAM_BUILD)
 # T8.3：把压测包成 CTest。默认关——它需要**真实 Vulkan 设备 + 能开窗口的会话**，
 # 无头 CI 上必然失败；按 example/Culling 的既有约定用选项隔离。
 option(ULRE_ENABLE_GPU_MODEL_STRESS_TEST "注册 GPU 模型实机压测（729 棋盘 + 350 骰子，需真实 GPU）" OFF)
@@ -32,7 +35,7 @@ if(BUILD_TESTING AND ULRE_ENABLE_GPU_MODEL_STRESS_TEST AND NOT ULRE_ENABLE_PROFI
         "当前为 OFF ⇒ 不注册该测试。若确需压测验收，请以 -DULRE_ENABLE_PROFILING=ON 重新配置。")
 endif()
 
-if(BUILD_TESTING AND ULRE_ENABLE_GPU_MODEL_STRESS_TEST AND ULRE_ENABLE_PROFILING)
+if(BUILD_TESTING AND ULRE_ENABLE_GPU_MODEL_STRESS_TEST AND ULRE_ENABLE_PROFILING AND TARGET ChessboardStress)
     add_test(NAME GPUModelChessboardStress
         COMMAND ${CMAKE_COMMAND}
             "-DEXAMPLE=$<TARGET_FILE:ChessboardStress>"
