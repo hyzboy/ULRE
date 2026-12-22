@@ -103,14 +103,18 @@ namespace hgl::mtl
             const MaterialRecipeFileParseResult result,
             const MaterialRecipeFileParseError &error)
         {
+            const char *table = error.table.IsEmpty() ? "" : error.table.c_str();
+            const char *key = error.key.IsEmpty() ? "" : error.key.c_str();
+            const char *value = error.value.IsEmpty() ? "" : error.value.c_str();
+            const char *detail = error.detail.IsEmpty() ? "" : error.detail.c_str();
             MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方解析失败: {} ({}) line={} table={} key={} value=\"{}\" detail={}",
                       label,
                       GetMaterialRecipeFileParseResultName(result),
                       error.line,
-                      error.table.c_str(),
-                      error.key.c_str(),
-                      error.value.c_str(),
-                      error.detail.c_str());
+                      table,
+                      key,
+                      value,
+                      detail);
         }
     }
 
