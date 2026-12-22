@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/type/String.h>
@@ -79,6 +80,7 @@ namespace hgl::ecs
         void UnbindSimulation();
 
         bool GetStats(ParticleRenderStats &out) const;
+        bool GetPresentationFacts(presentation::FamilyPresentationFacts &out) const;
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
 
         /// 测试专用：用可控设备上限验证单次间接派发限制，不读回粒子活跃数。

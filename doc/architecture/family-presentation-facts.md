@@ -15,3 +15,13 @@ Dynamic geometry remains independent of physics/Jolt.
 Evidence: `TestDynamicMeshContract` verifies published/unready/removed facts;
 `TestDynamicMeshGPU`, `TestSplineMeshContract`, `TestSplineMeshGPU` preserve
 update and retirement behavior.
+
+## Particles (D11)
+
+`ParticleRenderPipeline::GetPresentationFacts` exports stable `ParticleGPU` facts
+with capacity as `item_count`, submitted draw count as `revision`, and readiness
+derived from source binding/status. Simulation step ordering is untouched.
+`TestParticleRenderGPU` checks facts, CPU/GPU counts, submission and shutdown;
+`TestParticleContract`, `TestParticleSimulation`, and the
+`GPUInstanceStaticParticles` example build provide the ordinary-particle and
+static-instance comparison evidence.

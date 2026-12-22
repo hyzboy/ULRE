@@ -88,6 +88,21 @@ namespace hgl::ecs
         return true;
     }
 
+    bool ParticleRenderPipeline::GetPresentationFacts(
+        presentation::FamilyPresentationFacts &out) const
+    {
+        out = presentation::FamilyPresentationFacts{};
+        out.family = presentation::PresentationFamily::ParticleGPU;
+        out.stable_id = 1u;
+        out.pass_slot = RenderPassSlot::Main;
+        out.pass_route = RenderPassRoute::Color;
+        out.revision = stats_.draw_submitted;
+        out.item_count = stats_.capacity;
+        out.visible = stats_.bound && stats_.source_ready;
+        out.drawable = out.visible && stats_.last_status == ParticleRenderStatus::Ok;
+        return true;
+    }
+
     void ParticleRenderPipeline::SetMeshDispatchLimitsForTesting(const uint32_t x, const uint32_t y,
                                                                  const uint32_t z, const uint32_t total)
     {

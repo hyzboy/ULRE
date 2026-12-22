@@ -269,6 +269,13 @@ int main()
         ok = Check(stats.last_status == ParticleRenderStatus::Ok && stats.source_ready
                    && stats.draw_submitted == 1u && stats.capacity == kCapacity && stats.groups_x == 1u,
                    "已绑定且源就绪的首次空绘制必须提交命令") && ok;
+        hgl::ecs::presentation::FamilyPresentationFacts particle_facts{};
+        ok = Check(pipeline->GetPresentationFacts(particle_facts)
+                   && particle_facts.family == hgl::ecs::presentation::PresentationFamily::ParticleGPU
+                   && particle_facts.item_count == stats.capacity
+                   && particle_facts.revision == stats.draw_submitted
+                   && particle_facts.visible && particle_facts.drawable,
+                   "GPU 粒子公共事实数量与提交状态一致") && ok;
         if(ok)
             ok = Check(ScanPixels(target, pixels), "空粒子读回失败") && ok;
         ok = Check(pixels.nonblack == 0u, "alive=0 时不得产生像素") && ok;
