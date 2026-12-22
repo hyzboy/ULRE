@@ -547,6 +547,11 @@ if(ULRE_ENABLE_DEBUG_BRIDGE AND ULRE_ENABLE_PROFILING)
     add_ecs_test(TestSyncTrace tests/TestSyncTrace.cpp)
 endif()
 add_ecs_test(TestCullOutputStreamContract tests/TestCullOutputStreamContract.cpp)
+# C2-01：每 pass 收集准备结果契约的无设备夹具。**只**链接 ULRE.ECS.Render，
+# 不链接 ULRE::Engine / ECS.Render.Vulkan；设备或 Vulkan 依赖进入契约会直接失败。
+add_executable(TestPassPrepareContract tests/TestPassPrepareContract.cpp)
+target_link_libraries(TestPassPrepareContract PRIVATE ULRE.ECS.Render)
+set_target_properties(TestPassPrepareContract PROPERTIES FOLDER "ULRE/Tests/ECS")
 add_ecs_test(TestGraphicsContextShutdownCallbacks tests/TestGraphicsContextShutdownCallbacks.cpp)
 
 # 方案 A / R2-D：ECSContext 关闭状态机契约（阶段状态、幂等回放、重入 Blocked、适配器语义）
@@ -3243,6 +3248,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestModelGroupRoutingTables
         PROPERTIES LABELS "ecs;render;cull" TIMEOUT 60)
+
+    add_test(
+        NAME TestPassPrepareContract
+        COMMAND TestPassPrepareContract)
+    set_tests_properties(
+        TestPassPrepareContract
+        PROPERTIES LABELS "ecs;render;prepare" TIMEOUT 60)
 
     add_test(
         NAME TestBatchLayoutStaging
