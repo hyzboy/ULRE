@@ -1,5 +1,6 @@
 #include<hgl/ecs/support/pipeline/RenderBatchPipeline.h>
 #include<hgl/ecs/support/pipeline/RenderStrategyParity.h>
+#include<hgl/ecs/support/pipeline/BatchPlanning.h>
 #include<hgl/ecs/support/cull/BoundingVolumeCull.h>
 #include<hgl/ecs/support/storage/PerfTimer.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
@@ -110,8 +111,8 @@ namespace hgl::ecs
                          uint32_t group_count,
                          uint32_t &out_offset)
             {
-                const uint64_t route_key = (uint64_t(template_id) << 32)
-                    | (uses_instance_material ? batch_index : 0u);
+                const uint64_t route_key = pass_prepare::MakeTemplateGroupRouteKey(
+                    template_id, uses_instance_material, batch_index);
 
                 if (uint32_t *offset_ptr = pass_template_group_offsets.GetValuePointer(route_key))
                 {
@@ -288,18 +289,17 @@ namespace hgl::ecs
                     return false;
                 }
 
-                uint32_t group_index = UINT32_MAX;
-                for (uint32_t g = 0; g < static_cast<uint32_t>(draft.template_groups.GetCount()); ++g)
-                {
-                    const TemplateGroupDraft &group = draft.template_groups[static_cast<int>(g)];
-                    if (group.template_id == owner_template
-                     && group.shading_group == target_group
-                     && group.group_table_offset == group_table_offset)
+                const pass_prepare::BatchTemplateGroupKey group_key{
+                    owner_template, target_group, group_table_offset};
+                uint32_t group_index = pass_prepare::FindBatchGroupIndex(
+                    draft.template_groups, group_key,
+                    [](const TemplateGroupDraft &group)
                     {
-                        group_index = g;
-                        break;
-                    }
-                }
+                        return pass_prepare::BatchTemplateGroupKey{
+                            group.template_id,
+                            group.shading_group,
+                            group.group_table_offset};
+                    });
 
                 if (group_index == UINT32_MAX)
                 {
@@ -792,27 +792,22 @@ namespace hgl::ecs
             auto* batch_ptr = cache.materialBatches.GetValuePointer(key);
 
             // 计划批下标（线性查找：批数极少，实测 1~2；仅慢路径执行）
-            uint32_t plan_batch = MaterialBatchPlanCache::kNoPlanBatch;
-
-            for (uint32_t pi = 0; pi < static_cast<uint32_t>(new_plan.GetCount()); ++pi)
-            {
-                if (new_plan[pi].key == key)
+            MaterialBatchPlanCache::CachedBatchPlan plan_entry{};
+            plan_entry.key = key;
+            const uint32_t plan_batch = pass_prepare::FindOrAppendBatchPlan(
+                new_plan, plan_entry,
+                [](const MaterialBatchPlanCache::CachedBatchPlan &entry)
+                    -> const ShaderProgramPipelineKey &
                 {
-                    plan_batch = pi;
-                    break;
-                }
-            }
+                    return entry.key;
+                },
+                [](const ShaderProgramPipelineKey &lhs,
+                   const ShaderProgramPipelineKey &rhs)
+                {
+                    return lhs == rhs;
+                });
 
-            if (plan_batch == MaterialBatchPlanCache::kNoPlanBatch)
-            {
-                plan_batch = static_cast<uint32_t>(new_plan.GetCount());
-
-                MaterialBatchPlanCache::CachedBatchPlan entry;
-                entry.key = key;
-                new_plan.Add(entry);
-            }
-
-            ++new_plan[plan_batch].item_count;
+            ++new_plan[static_cast<int>(plan_batch)].item_count;
             new_item_batch.Add(plan_batch);
 
             if (!batch_ptr)
@@ -968,7 +963,9 @@ namespace hgl::ecs
             //  本类里同名的那套 mesh per-draw 参数表构建 —— 两者都已不在。）
             const char *why = nullptr;
 
-            if (next_index >= GPUCullSystem::kMaxBatches)
+            pass_prepare::BatchRangePlan range_plan{};
+            if (!pass_prepare::CanBeginBatchRange(
+                    next_index, GPUCullSystem::kMaxBatches))
                 why = "接管素材桶数超 kMaxBatches(1024)";
             else if (!BuildBatchLayoutDraft(world,
                                             gpu_cull.get(),
@@ -985,39 +982,30 @@ namespace hgl::ecs
                     why = "批布局规划失败";
             }
 
-            if (!why
-             && next_index + static_cast<uint32_t>(bucket_drafts.GetCount()) > GPUCullSystem::kMaxBatches)
-            {
-                why = "接管素材桶数超 kMaxBatches(1024)";
-            }
-
             if (!why)
             {
-                // 竞技场容量前置校验：按 WriteBucketLayout 的 4 行对齐规则累计实际行游标，
-                // 恰好填满一个扇区（如单桶 40960 行）必须允许；超限仍整批拒绝，绝不越界写入。
                 const uint32_t sector_begin = GPUCullSystem::ArenaSectorBase(pass_index);
                 const uint32_t sector_end   = sector_begin + GPUCullSystem::kArenaRowsPerPass;
-
-                uint32_t need_rows = 0u;
-                bool row_layout_fits = true;
-                for (int bucket_index = 0; bucket_index < bucket_drafts.GetCount(); ++bucket_index)
-                {
-                    const uint32_t capacity = bucket_drafts[bucket_index].capacity;
-                    const uint32_t alignment = BatchLayoutStaging::kSliceRowAlignment;
-                    const uint32_t aligned_capacity =
-                        (capacity + (alignment - 1u)) & ~(alignment - 1u);
-                    if (aligned_capacity < capacity
-                     || need_rows > UINT32_MAX - aligned_capacity)
+                range_plan = pass_prepare::PlanBatchRangeWithLookup(
+                    next_index,
+                    static_cast<uint32_t>(bucket_drafts.GetCount()),
+                    [&bucket_drafts](const uint32_t bucket_index)
                     {
-                        row_layout_fits = false;
-                        break;
-                    }
-                    need_rows += aligned_capacity;
+                        return bucket_drafts[static_cast<int>(bucket_index)].capacity;
+                    },
+                    row_cursor, sector_begin, sector_end,
+                    GPUCullSystem::kMaxBatches,
+                    BatchLayoutStaging::kSliceRowAlignment);
+                if (!range_plan.accepted)
+                {
+                    if (range_plan.reject_reason
+                            == pass_prepare::BatchRangeRejectReason::BatchCapacityExceeded
+                     || range_plan.reject_reason
+                            == pass_prepare::BatchRangeRejectReason::BucketCapacityExceeded)
+                        why = "接管素材桶数超 kMaxBatches(1024)";
+                    else
+                        why = "竞技场实例行超容量（kArenaRowsPerPass）";
                 }
-                if (!row_layout_fits
-                 || row_cursor > sector_end
-                 || need_rows > sector_end - row_cursor)
-                    why = "竞技场实例行超容量（kArenaRowsPerPass）";
             }
 
             if (why)
@@ -1039,9 +1027,9 @@ namespace hgl::ecs
                 }
             }
 
-            const uint32_t bucket_total = static_cast<uint32_t>(bucket_drafts.GetCount());
-            const uint32_t bucket_first = next_index;
-            const uint32_t inst_base    = row_cursor;
+            const uint32_t bucket_total = range_plan.bucket_count;
+            const uint32_t bucket_first = range_plan.bucket_first;
+            const uint32_t inst_base    = range_plan.inst_base;
 
             // A6 前置：把本批的 dispatch 档随行下发（gather 按档选 X 公式）——
             // 线的 X 按段数、组大小 64，其余按顶点数、组大小 192，两值都出自

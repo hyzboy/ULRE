@@ -11,12 +11,14 @@
  *   · 普通图元/模板组的材质选择事实与请求投影（值所有权、用途/覆盖输入、
  *     材质/顶点/拓扑/pass/修订/就绪与缺失失败）；
  *   · 材质回退决策与前向/深度/阴影/模板组程序变体选择、请求与原因；
- *   · CPU 稳定排序的同键次序、混合普通/模板保序与 PrimitiveType 键传播。
+ *   · CPU 稳定排序的同键次序、混合普通/模板保序与 PrimitiveType 键传播；
+ *   · 批次范围/对齐容量、模板组键、路由键与计划分组边界。
  */
 
 #include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
 #include <hgl/ecs/support/pipeline/MaterialSelectionPolicy.h>
 #include <hgl/ecs/support/pipeline/BatchOrdering.h>
+#include <hgl/ecs/support/pipeline/BatchPlanning.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/log/Log.h>
 
@@ -1117,6 +1119,157 @@ int main()
                 && triangles_forward != triangles_meshlet,
                    "PrimitiveType and meshlet mode must remain part of program build-context identity without changing equal-input keys"))
             return 92;
+    }
+
+    // ── 9. C2-03：批次范围、分组键、计划分组与容量规划 ───────────────
+    {
+        using namespace hgl::ecs::pass_prepare;
+
+        if (!Check(CanBeginBatchRange(1023u, 1024u)
+                && !CanBeginBatchRange(1024u, 1024u),
+                   "batch range start must stop at the configured batch capacity"))
+            return 100;
+
+        const uint32_t capacities[3] = {1u, 3u, 5u};
+        const BatchRangePlan aligned = PlanBatchRange(
+            2u, 3u, capacities, 3, 8u, 0u, 24u, 1024u, 4u);
+        if (!Check(aligned.accepted
+                && aligned.reject_reason == BatchRangeRejectReason::None
+                && aligned.bucket_first == 2u
+                && aligned.bucket_count == 3u
+                && aligned.inst_base == 8u
+                && aligned.inst_rows == 16u
+                && aligned.next_batch_index == 5u,
+                   "batch range planner must preserve bucket range and sum 4-row-aligned slice capacities"))
+            return 101;
+
+        const uint32_t two_buckets[2] = {2u, 2u};
+        const BatchRangePlan exact_batch =
+            PlanBatchRange(1022u, 2u, two_buckets, 2, 0u, 0u, 64u, 1024u, 4u);
+        const BatchRangePlan over_batch =
+            PlanBatchRange(1023u, 2u, two_buckets, 2, 0u, 0u, 64u, 1024u, 4u);
+        const BatchRangePlan start_full =
+            PlanBatchRange(1024u, 0u, nullptr, 0, 0u, 0u, 64u, 1024u, 4u);
+        if (!Check(exact_batch.accepted
+                && exact_batch.next_batch_index == 1024u
+                && !over_batch.accepted
+                && over_batch.reject_reason
+                    == BatchRangeRejectReason::BucketCapacityExceeded
+                && !over_batch.accepted
+                && !start_full.accepted
+                && start_full.reject_reason
+                    == BatchRangeRejectReason::BatchCapacityExceeded,
+                   "batch capacity boundaries must accept exact fill and reject overflow without truncation"))
+            return 102;
+
+        const uint32_t bad_single[1] = {UINT32_MAX - 2u};
+        const BatchRangePlan overflow_single = PlanBatchRange(
+            0u, 1u, bad_single, 1, 0u, 0u, 64u, 1024u, 4u);
+        const uint32_t bad_sum[2] = {0x80000000u, 0x80000000u};
+        const BatchRangePlan overflow_sum = PlanBatchRange(
+            0u, 2u, bad_sum, 2, 0u, 0u, 4096u, 1024u, 4u);
+        if (!Check(!overflow_single.accepted
+                && overflow_single.reject_reason
+                    == BatchRangeRejectReason::SliceCapacityOverflow
+                && !overflow_sum.accepted
+                && overflow_sum.reject_reason
+                    == BatchRangeRejectReason::SliceCapacityOverflow,
+                   "slice alignment and cumulative slice rows must reject overflow"))
+            return 103;
+
+        const uint32_t one_bucket[1] = {1u};
+        const BatchRangePlan arena_full = PlanBatchRange(
+            4u, 1u, one_bucket, 1, 24u, 0u, 24u, 1024u, 4u);
+        const BatchRangePlan arena_ok = PlanBatchRange(
+            4u, 1u, one_bucket, 1, 20u, 0u, 24u, 1024u, 4u);
+        const BatchRangePlan bad_lookup = PlanBatchRange(
+            4u, 2u, one_bucket, 1, 0u, 0u, 24u, 1024u, 4u);
+        if (!Check(!arena_full.accepted
+                && arena_full.reject_reason
+                    == BatchRangeRejectReason::ArenaCapacityExceeded
+                && arena_full.next_batch_index == 4u
+                && arena_full.inst_rows == 0u
+                && arena_ok.accepted
+                && arena_ok.inst_rows == 4u
+                && arena_ok.next_batch_index == 5u
+                && !bad_lookup.accepted
+                && bad_lookup.reject_reason
+                    == BatchRangeRejectReason::BucketCapacityExceeded,
+                   "arena capacity rejection must not consume rows/batches and malformed bucket input must fail closed"))
+            return 104;
+
+        const BatchTemplateGroupKey k_a{10u, 1u, 100u};
+        const BatchTemplateGroupKey k_a_same{10u, 1u, 100u};
+        const BatchTemplateGroupKey k_group{10u, 2u, 100u};
+        const BatchTemplateGroupKey k_offset{10u, 1u, 200u};
+        const BatchTemplateGroupKey k_template{11u, 1u, 100u};
+        if (!Check(k_a == k_a_same
+                && !(k_a == k_group)
+                && !(k_a == k_offset)
+                && !(k_a == k_template)
+                && MakeTemplateGroupRouteKey(10u, false, 1u)
+                    == MakeTemplateGroupRouteKey(10u, false, 2u)
+                && MakeTemplateGroupRouteKey(10u, true, 1u)
+                    != MakeTemplateGroupRouteKey(10u, true, 2u)
+                && MakeTemplateGroupRouteKey(10u, true, 1u)
+                    != MakeTemplateGroupRouteKey(10u, false, 1u)
+                && MakeTemplateGroupRouteKey(10u, true, 1u)
+                    != MakeTemplateGroupRouteKey(11u, true, 1u),
+                   "template group key and route key must separate template/group/offset/pass material ownership"))
+            return 105;
+
+        struct GroupEntry
+        {
+            BatchTemplateGroupKey key{};
+            uint32_t ordinal = 0u;
+        };
+        ValueArray<GroupEntry> groups;
+        groups.Add(GroupEntry{k_a, 0u});
+        groups.Add(GroupEntry{k_group, 1u});
+        groups.Add(GroupEntry{k_offset, 2u});
+        auto get_group_key = [](const GroupEntry &entry)
+        {
+            return entry.key;
+        };
+        if (!Check(FindBatchGroupIndex(groups, k_a, get_group_key) == 0u
+                && FindBatchGroupIndex(groups, k_group, get_group_key) == 1u
+                && FindBatchGroupIndex(groups, k_offset, get_group_key) == 2u
+                && FindBatchGroupIndex(groups, k_template, get_group_key)
+                    == UINT32_MAX,
+                   "batch group lookup must merge only exact template/group/offset keys and preserve first-occurrence order"))
+            return 106;
+
+        struct PlanEntry
+        {
+            uint32_t key = 0u;
+            bool template_carrier = false;
+            uint32_t item_count = 0u;
+        };
+        ValueArray<PlanEntry> plans;
+        auto get_plan_key = [](const PlanEntry &entry) { return entry.key; };
+        auto equal_plan_key = [](const uint32_t lhs, const uint32_t rhs)
+        {
+            return lhs == rhs;
+        };
+        const PlanEntry normal_a{101u, false, 0u};
+        const PlanEntry template_b{202u, true, 0u};
+        const PlanEntry same_key_template{101u, true, 0u};
+        const PlanEntry pass_other{303u, false, 0u};
+        const uint32_t i0 = FindOrAppendBatchPlan(
+            plans, normal_a, get_plan_key, equal_plan_key);
+        const uint32_t i1 = FindOrAppendBatchPlan(
+            plans, template_b, get_plan_key, equal_plan_key);
+        const uint32_t i2 = FindOrAppendBatchPlan(
+            plans, same_key_template, get_plan_key, equal_plan_key);
+        const uint32_t i3 = FindOrAppendBatchPlan(
+            plans, pass_other, get_plan_key, equal_plan_key);
+        if (!Check(i0 == 0u && i1 == 1u && i2 == 0u && i3 == 2u
+                && plans.GetCount() == 3
+                && plans[0].key == 101u && !plans[0].template_carrier
+                && plans[1].key == 202u && plans[1].template_carrier
+                && plans[2].key == 303u,
+                   "batch plan grouping must merge equal keys across mixed carriers and keep distinct material/pass keys separate"))
+            return 107;
     }
 
     GLogInfo(u8"=== All PassCandidateExtraction fixture checks passed (ECS.Render-only) ===");
