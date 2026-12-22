@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/core/system/System.h>
+#include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/type/RectScope.h>
 #include<vector>
 
@@ -61,5 +62,10 @@ namespace hgl::ecs
 
         /// 已按 sort_key 升序的可见节点表（本帧 Update 前有效）
         const std::vector<DrawEntry2D> &GetSortedEntries() const { return entries; }
+
+        /// Export the existing sorted 2D nodes as pointer-free family facts.
+        /// Sprite bridge and overlay/Gizmo execution remain untouched.
+        void CollectPresentationFacts(
+            ValueArray<presentation::FamilyPresentationFacts> &out) const;
     };
 }//namespace hgl::ecs

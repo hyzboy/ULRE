@@ -62,4 +62,29 @@ namespace hgl::ecs
                       return a.sort_key < b.sort_key;
                   });
     }
+
+    void CullAndSort2DSystem::CollectPresentationFacts(
+        ValueArray<presentation::FamilyPresentationFacts> &out) const
+    {
+        out.Clear();
+        for (const DrawEntry2D &entry : entries)
+        {
+            if (!entry.entity)
+                continue;
+
+            const EntityID id = entry.entity->GetEntityID();
+            presentation::FamilyPresentationFacts fact{};
+            fact.family = presentation::PresentationFamily::Sprite2D;
+            fact.stable_id = (static_cast<uint64_t>(id.index) << 32u)
+                           | static_cast<uint64_t>(id.generation);
+            fact.pass_slot = RenderPassSlot::Main;
+            fact.pass_route = RenderPassRoute::Color;
+            fact.sort_layer = static_cast<uint32_t>(entry.sort_key >> 48u);
+            fact.sort_depth = entry.sort_key & 0x0000FFFFFFFFFFFFull;
+            fact.item_count = 1u;
+            fact.visible = true;
+            fact.drawable = true;
+            out.Add(fact);
+        }
+    }
 }//namespace hgl::ecs

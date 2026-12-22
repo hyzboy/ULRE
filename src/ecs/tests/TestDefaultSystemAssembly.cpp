@@ -5,6 +5,8 @@
 #include <hgl/ecs/systems/render/collect/LineStatsSystem.h>
 #include <hgl/ecs/systems/render/collect/SimpleLineStatsSystem.h>
 #include <hgl/ecs/components/Transform2DComponent.h>
+#include <hgl/ecs/components/Layer2DComponent.h>
+#include <hgl/ecs/support/hierarchy2d/CullAndSort2DSystem.h>
 #include <hgl/ecs/support/line/SimpleLineRenderPipeline.h>
 #include <hgl/ecs/support/line/LineRenderPipeline.h>
 #include <hgl/ecs/support/text/TextRenderPipeline.h>
@@ -113,9 +115,46 @@ int main()
         return 9;
     }
 
+    ECSContext ordered("Ordered2DFacts");
+    Entity *front = ordered.CreateEntity("Layer1");
+    Entity *back = ordered.CreateEntity("Layer2");
+    if (!front || !back
+        || !front->AddComponent<Transform2DComponent>()
+        || !front->AddComponent<Layer2DComponent>()
+        || !back->AddComponent<Transform2DComponent>()
+        || !back->AddComponent<Layer2DComponent>())
+    {
+        GLogError(u8"[DefaultAssembly] 无法创建 2D 顺序夹具");
+        return 10;
+    }
+    front->GetComponent<Transform2DComponent>()->tree_order = 0u;
+    back->GetComponent<Transform2DComponent>()->tree_order = 0u;
+    front->GetComponent<Layer2DComponent>()->SetLayer(1u, 0u);
+    back->GetComponent<Layer2DComponent>()->SetLayer(2u, 0u);
+
+    CullAndSort2DSystem sorter;
+    sorter.SetWorld(&ordered);
+    sorter.Update(0.0f);
+    ValueArray<presentation::FamilyPresentationFacts> facts;
+    sorter.CollectPresentationFacts(facts);
+    if (sorter.GetSortedEntries().size() != 2u || facts.GetCount() != 2
+        || facts[0].family != presentation::PresentationFamily::Sprite2D
+        || facts[0].sort_layer != 1u || facts[1].sort_layer != 2u
+        || facts[0].stable_id
+            != ((uint64_t(front->GetEntityID().index) << 32u)
+                | front->GetEntityID().generation)
+        || facts[1].stable_id
+            != ((uint64_t(back->GetEntityID().index) << 32u)
+                | back->GetEntityID().generation))
+    {
+        GLogError(u8"[DefaultAssembly] 2D 公共事实顺序与现有层级/层序不一致");
+        return 11;
+    }
+
     first.Shutdown();
     second.Shutdown();
     triggered.Shutdown();
+    ordered.Shutdown();
     GLogInfo(u8"[DefaultAssembly] 默认系统装配快照通过");
     return 0;
 }

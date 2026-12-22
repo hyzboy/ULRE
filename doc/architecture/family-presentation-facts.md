@@ -66,3 +66,16 @@ code. Counts come from published draw characters and generation.
 Evidence: `TestTextRectLayout` checks family classification and empty facts;
 `TestTextTeardown` and `TestTextBufferCoverageGPU` preserve text resource
 publication, teardown and GPU coverage.
+
+## 2D and overlays (O12)
+
+`CullAndSort2DSystem::CollectPresentationFacts` exports `Sprite2D` facts in the
+existing sorted order using layer, order and tree order as the common layer/
+depth key. The Sprite2D bridge (`Sprite2DSyncSystem`), lazy Hierarchy2D group
+installation, transparent layer order and diagnostic-off behavior are
+unchanged. Gizmo overlay remains on its dedicated `RenderLayer::Gizmo` pass and
+is not merged into the 2D node table.
+
+Evidence: `TestDefaultSystemAssembly` checks lazy installation and 2D fact
+ordering against existing sorted entries; `TestPrimitiveHandleLifecycle`
+preserves Sprite bridge handle/use contracts.
