@@ -54,14 +54,6 @@ set(ULRE_ECS_CORE_SOURCES
     "src/ecs/core/system/SystemOrderPlanner.cpp"
     "src/ecs/core/system/SystemRegistry.cpp"
     "src/ecs/support/cull/BatchLayoutStaging.cpp"
-    "src/ecs/support/cull/CullAcceptanceRunner.cpp"
-    "src/ecs/support/cull/CullDiagnosticController.cpp"
-    "src/ecs/support/cull/CullDiagnosticIdentityMap.cpp"
-    "src/ecs/support/cull/CullDiagnosticMeshletLane.cpp"
-    "src/ecs/support/cull/CullDiagnosticPartition.cpp"
-    "src/ecs/support/cull/HZBDiagnosticHistoryGate.cpp"
-    "src/ecs/support/cull/HZBDiagnosticOracle.cpp"
-    "src/ecs/support/cull/HistoryVisibilityBuffer.cpp"
     "src/ecs/support/line/LineShapeGenerator.cpp"
     "src/ecs/support/storage/FrameProfiler.cpp"
     "src/ecs/systems/tick/CameraInputMapping.cpp"
@@ -90,17 +82,6 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/core/system/SystemRegistry.h"
     "inc/hgl/ecs/core/system/SystemScheduleState.h"
     "inc/hgl/ecs/support/cull/BatchLayoutStaging.h"
-    "inc/hgl/ecs/support/cull/CullAcceptanceRunner.h"
-    "inc/hgl/ecs/support/cull/CullDiagnosticComparator.h"
-    "inc/hgl/ecs/support/cull/CullDiagnosticContract.h"
-    "inc/hgl/ecs/support/cull/CullDiagnosticController.h"
-    "inc/hgl/ecs/support/cull/CullDiagnosticIdentityMap.h"
-    "inc/hgl/ecs/support/cull/CullDiagnosticMeshletLane.h"
-    "inc/hgl/ecs/support/cull/CullDiagnosticPartition.h"
-    "inc/hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h"
-    "inc/hgl/ecs/support/cull/HZBDiagnosticOracle.h"
-    "inc/hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h"
-    "inc/hgl/ecs/support/cull/HistoryVisibilityBuffer.h"
     "inc/hgl/ecs/support/line/LineShapeGenerator.h"
     "inc/hgl/ecs/support/line/LineShapeTypes.h"
     "inc/hgl/ecs/support/pipeline/RenderPassSlot.h"
@@ -118,10 +99,35 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/systems/tick/Transform2DSystem.h"
 )
 
+set(ULRE_CULL_DIAGNOSTICS_SOURCES
+    "src/ecs/support/cull/CullAcceptanceRunner.cpp"
+    "src/ecs/support/cull/CullDiagnosticComparator.cpp"
+    "src/ecs/support/cull/CullDiagnosticController.cpp"
+    "src/ecs/support/cull/CullDiagnosticIdentityMap.cpp"
+    "src/ecs/support/cull/CullDiagnosticMeshletLane.cpp"
+    "src/ecs/support/cull/CullDiagnosticPartition.cpp"
+    "src/ecs/support/cull/HZBDiagnosticHistoryGate.cpp"
+    "src/ecs/support/cull/HZBDiagnosticOracle.cpp"
+    "src/ecs/support/cull/HistoryVisibilityBuffer.cpp"
+)
+
+set(ULRE_CULL_DIAGNOSTICS_HEADERS
+    "inc/hgl/ecs/support/cull/CullAcceptanceRunner.h"
+    "inc/hgl/ecs/support/cull/CullDiagnosticComparator.h"
+    "inc/hgl/ecs/support/cull/CullDiagnosticContract.h"
+    "inc/hgl/ecs/support/cull/CullDiagnosticController.h"
+    "inc/hgl/ecs/support/cull/CullDiagnosticIdentityMap.h"
+    "inc/hgl/ecs/support/cull/CullDiagnosticMeshletLane.h"
+    "inc/hgl/ecs/support/cull/CullDiagnosticPartition.h"
+    "inc/hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h"
+    "inc/hgl/ecs/support/cull/HZBDiagnosticOracle.h"
+    "inc/hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h"
+    "inc/hgl/ecs/support/cull/HistoryVisibilityBuffer.h"
+)
+
 set(ULRE_ECS_RENDER_SOURCES
     "src/ecs/components/CameraComponent.cpp"
     "src/ecs/support/render/SystemGroupPolicy.cpp"
-    "src/ecs/support/cull/CullDiagnosticComparator.cpp"
     "src/ecs/support/cull/ModelGroupRoutingTables.cpp"
     "src/ecs/support/render/WorldEntityRenderState.cpp"
     "src/ecs/core/system/SystemGroup.cpp"
@@ -885,6 +891,8 @@ set(ULRE_MODULE_MANIFEST_LISTS
     ULRE_WORLD_CORE_HEADERS
     ULRE_WORLD_PHYSICS_SOURCES
     ULRE_WORLD_PHYSICS_HEADERS
+    ULRE_CULL_DIAGNOSTICS_SOURCES
+    ULRE_CULL_DIAGNOSTICS_HEADERS
     ULRE_ECS_CORE_SOURCES
     ULRE_ECS_CORE_HEADERS
     ULRE_ECS_RENDER_SOURCES

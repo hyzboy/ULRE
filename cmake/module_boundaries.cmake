@@ -19,7 +19,9 @@ if(TARGET ULRE.ShaderProgramBuild)
     ulre_assert_no_link(ULRE.ShaderProgramBuild "ULRE\\.(Render\\.(Vulkan|DebugBridge)|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
 endif()
 ulre_assert_no_link(ULRE.Render.Vulkan "ULRE\\.(ECS|Scene\\.|Render\\.DebugBridge|ShaderMaterialData|ShaderProgramBuild|ShaderCompiler)|${_ulre_no_assembly_upward}")
-ulre_assert_no_link(ULRE.Render.DebugBridge "ULRE\\.(ShaderMaterialData|ShaderProgramBuild|ShaderCompiler)|${_ulre_no_assembly_upward}")
+if(TARGET ULRE.Render.DebugBridge)
+    ulre_assert_no_link(ULRE.Render.DebugBridge "ULRE\\.(ShaderMaterialData|ShaderProgramBuild|ShaderCompiler)|${_ulre_no_assembly_upward}")
+endif()
 ulre_assert_no_link(ULRE.Scene.Core "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Assets|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.Asset.Data "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.Scene.Vulkan "ULRE\\.(ECS|Render\\.DebugBridge)|${_ulre_no_assembly_upward}")
@@ -27,6 +29,7 @@ ulre_assert_no_link(ULRE.Scene.Vulkan "ULRE\\.(ECS|Render\\.DebugBridge)|${_ulre
 ulre_assert_no_link(ULRE.ECS.Core "ULRE\\.(World\\.|Render\\.(Vulkan|DebugBridge)|RENDER\\.|Scene\\.)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.ECS.Render "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan|World\\.Physics)|Jolt::|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.ECS.Render.Vulkan "ULRE\\.World\\.Physics|Jolt::|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.Render.CullDiagnostics "ULRE\\.(ECS\\.|Render\\.(Vulkan|DebugBridge)|Scene\\.Vulkan)|${_ulre_no_assembly_upward}")
 # 组装层自身也不得向上链接 Runtime/Engine/Work 等聚合目标；仅允许其声明的基础模块。
 ulre_assert_no_link(ULRE.WorldAssembly "ULRE::(Runtime|Engine)|ULRE\\.(Work|Runtime|Engine|ModuleBoundaryCheck)")
 

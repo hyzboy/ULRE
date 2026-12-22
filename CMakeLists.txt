@@ -170,6 +170,7 @@ SET(ULRE_RUNTIME
             ULRE.World.Core
             ${ULRE_PHYSICS_TARGET}
             ULRE.ECS.Render
+            ULRE.Render.CullDiagnostics
             ULRE.ECS.Render.Vulkan
             ULRE.Render.Vulkan
             ${ULRE_DEBUG_BRIDGE_TARGET}

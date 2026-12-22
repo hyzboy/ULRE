@@ -128,12 +128,33 @@ ulre_module_manifest_to_abs(WORLD_CORE_SOURCES_ABS ${ULRE_WORLD_CORE_SOURCES})
 ulre_module_manifest_to_abs(WORLD_CORE_HEADERS_ABS ${ULRE_WORLD_CORE_HEADERS})
 ulre_module_manifest_to_abs(WORLD_PHYSICS_SOURCES_ABS ${ULRE_WORLD_PHYSICS_SOURCES})
 ulre_module_manifest_to_abs(WORLD_PHYSICS_HEADERS_ABS ${ULRE_WORLD_PHYSICS_HEADERS})
+ulre_module_manifest_to_abs(CULL_DIAGNOSTICS_SOURCES_ABS ${ULRE_CULL_DIAGNOSTICS_SOURCES})
+ulre_module_manifest_to_abs(CULL_DIAGNOSTICS_HEADERS_ABS ${ULRE_CULL_DIAGNOSTICS_HEADERS})
 ulre_module_manifest_to_abs(ECS_CORE_SOURCES_ABS ${ULRE_ECS_CORE_SOURCES})
 ulre_module_manifest_to_abs(ECS_CORE_HEADERS_ABS ${ULRE_ECS_CORE_HEADERS})
 ulre_module_manifest_to_abs(ECS_RENDER_SOURCES_ABS ${ULRE_ECS_RENDER_SOURCES})
 ulre_module_manifest_to_abs(ECS_RENDER_HEADERS_ABS ${ULRE_ECS_RENDER_HEADERS})
 ulre_module_manifest_to_abs(ECS_RENDER_VULKAN_SOURCES_ABS ${ULRE_ECS_RENDER_VULKAN_SOURCES})
 ulre_module_manifest_to_abs(ECS_RENDER_VULKAN_HEADERS_ABS ${ULRE_ECS_RENDER_VULKAN_HEADERS})
+
+# Observation-only cull diagnostics follow the existing DebugBridge switch.
+# Supply history/HZB layout helpers remain available to production GPU culling.
+if(NOT ULRE_ENABLE_DEBUG_BRIDGE)
+    list(REMOVE_ITEM CULL_DIAGNOSTICS_SOURCES_ABS
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/cull/CullAcceptanceRunner.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/cull/CullDiagnosticComparator.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/cull/CullDiagnosticController.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/cull/CullDiagnosticIdentityMap.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/cull/CullDiagnosticMeshletLane.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/cull/CullDiagnosticPartition.cpp")
+    list(REMOVE_ITEM CULL_DIAGNOSTICS_HEADERS_ABS
+        "${ECS_INCLUDE_PATH}/support/cull/CullAcceptanceRunner.h"
+        "${ECS_INCLUDE_PATH}/support/cull/CullDiagnosticComparator.h"
+        "${ECS_INCLUDE_PATH}/support/cull/CullDiagnosticController.h"
+        "${ECS_INCLUDE_PATH}/support/cull/CullDiagnosticIdentityMap.h"
+        "${ECS_INCLUDE_PATH}/support/cull/CullDiagnosticMeshletLane.h"
+        "${ECS_INCLUDE_PATH}/support/cull/CullDiagnosticPartition.h")
+endif()
 
 # Optional diagnostic implementations are removed only after the exhaustive
 # source-manifest check, so the inventory remains authoritative in every build.
@@ -173,6 +194,12 @@ if(ULRE_ENABLE_JOLT)
 else()
     message(STATUS "ULRE_ENABLE_JOLT=OFF: skip ULRE.World.Physics, Jolt discovery, physics examples and tests")
 endif()
+
+# Cull observation layer: versioned diagnostics/history/HZB helpers live outside ECS.Contracts.
+# Types remain in namespace hgl::ecs only for source compatibility; this target never links Vulkan or ECS.
+add_cm_library(ULRE.Render.CullDiagnostics "ULRE" ${ECS_INCLUDE_PATH}
+    ${CULL_DIAGNOSTICS_SOURCES_ABS} ${CULL_DIAGNOSTICS_HEADERS_ABS})
+target_link_libraries(ULRE.Render.CullDiagnostics PUBLIC CMCore)
 
 # Render：ECS 后端无关的渲染准备与描述数据。
 add_cm_library(ULRE.ECS.Render "ULRE" ${ECS_INCLUDE_PATH}
@@ -215,6 +242,7 @@ target_link_libraries(ULRE.ECS.Render.Vulkan
         ULRE.ECS.Render
         ULRE.ECS.Core
         ULRE.World.Core
+        ULRE.Render.CullDiagnostics
         ULRE.Scene.Vulkan
         ULRE.Asset.Runtime
         ULRE.Render.Vulkan
@@ -1136,10 +1164,12 @@ add_ecs_test(TestGPUModelTemplate tests/TestGPUModelTemplate.cpp)
 add_ecs_test(TestCullDiagnosticContract tests/TestCullDiagnosticContract.cpp)
 
 # 双层 Hi-Z 冻结运行器：单次快照、状态机、Early/Late 集合闭合与记录上限。
-add_ecs_test(TestCullDiagnosticController tests/TestCullDiagnosticController.cpp)
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    add_ecs_test(TestCullDiagnosticController tests/TestCullDiagnosticController.cpp)
 
-# 双层 Hi-Z 稳定整数候选身份映射与去重。
-add_ecs_test(TestCullDiagnosticIdentityMap tests/TestCullDiagnosticIdentityMap.cpp)
+    # 双层 Hi-Z 稳定整数候选身份映射与去重。
+    add_ecs_test(TestCullDiagnosticIdentityMap tests/TestCullDiagnosticIdentityMap.cpp)
+endif()
 
 # HZB mip CPU 对拍器：odd 尺寸、offset、普通/反转 Z 极值与非有限深度。
 add_ecs_test(TestHZBDiagnosticOracle tests/TestHZBDiagnosticOracle.cpp)
@@ -1147,11 +1177,13 @@ add_ecs_test(TestHZBDiagnosticOracle tests/TestHZBDiagnosticOracle.cpp)
 # D4 双时机 HZB 真实深度对拍：读回 GPU 整条 Mip 链，复用 oracle 逐位对拍 + 合成负例自检。
 add_ecs_test(HZBOracleCompare tests/HZBOracleCompare.cpp)
 
-# Early/Late 与剩余集合闭合、累积阶段单调性。
-add_ecs_test(TestCullDiagnosticPartition tests/TestCullDiagnosticPartition.cpp)
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    # Early/Late 与剩余集合闭合、累积阶段单调性。
+    add_ecs_test(TestCullDiagnosticPartition tests/TestCullDiagnosticPartition.cpp)
 
-# Meshlet lane、父级拒绝与 Task payload 容量。
-add_ecs_test(TestCullDiagnosticMeshletLane tests/TestCullDiagnosticMeshletLane.cpp)
+    # Meshlet lane、父级拒绝与 Task payload 容量。
+    add_ecs_test(TestCullDiagnosticMeshletLane tests/TestCullDiagnosticMeshletLane.cpp)
+endif()
 
 # C1：Cluster DAG 全量描述符上传行（纯变换：池基址重映射 + bounds_index 自证 + 区间自证）。
 add_ecs_test(TestClusterUploadRows tests/TestClusterUploadRows.cpp)
@@ -1165,11 +1197,13 @@ add_ecs_test(TestDgfCapability tests/TestDgfCapability.cpp)
 # C3a：参考 cut（CPU）——单条判据、按 ID 升序、容量全有或全无、阈值单调性。
 add_ecs_test(TestClusterReferenceCut tests/TestClusterReferenceCut.cpp)
 
-# 基准可见身份与拒绝集合对拍、故障注入证据门。
-add_ecs_test(TestCullDiagnosticComparator tests/TestCullDiagnosticComparator.cpp)
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    # 基准可见身份与拒绝集合对拍、故障注入证据门。
+    add_ecs_test(TestCullDiagnosticComparator tests/TestCullDiagnosticComparator.cpp)
 
-# D7 零误剔除门禁：两阶段联合判定的三态（UNKNOWN 绝不等于 PASS）。
-add_ecs_test(TestCullAcceptanceRunner tests/TestCullAcceptanceRunner.cpp)
+    # D7 零误剔除门禁：两阶段联合判定的三态（UNKNOWN 绝不等于 PASS）。
+    add_ecs_test(TestCullAcceptanceRunner tests/TestCullAcceptanceRunner.cpp)
+endif()
 
 # D9a history seeds require a complete, adjacent-frame candidate snapshot and exact residual partition.
 add_ecs_test(TestHistoryVisibilityBuffer tests/TestHistoryVisibilityBuffer.cpp)
@@ -1209,20 +1243,22 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestCullDiagnosticContract
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
-    add_test(
-        NAME TestCullDiagnosticController
-        COMMAND TestCullDiagnosticController
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestCullDiagnosticController
-        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
-    add_test(
-        NAME TestCullDiagnosticIdentityMap
-        COMMAND TestCullDiagnosticIdentityMap
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestCullDiagnosticIdentityMap
-        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    if(ULRE_ENABLE_DEBUG_BRIDGE)
+        add_test(
+            NAME TestCullDiagnosticController
+            COMMAND TestCullDiagnosticController
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestCullDiagnosticController
+            PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+        add_test(
+            NAME TestCullDiagnosticIdentityMap
+            COMMAND TestCullDiagnosticIdentityMap
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestCullDiagnosticIdentityMap
+            PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    endif()
     add_test(
         NAME TestHZBDiagnosticOracle
         COMMAND TestHZBDiagnosticOracle
@@ -1230,20 +1266,22 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestHZBDiagnosticOracle
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
-    add_test(
-        NAME TestCullDiagnosticPartition
-        COMMAND TestCullDiagnosticPartition
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestCullDiagnosticPartition
-        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
-    add_test(
-        NAME TestCullDiagnosticMeshletLane
-        COMMAND TestCullDiagnosticMeshletLane
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestCullDiagnosticMeshletLane
-        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    if(ULRE_ENABLE_DEBUG_BRIDGE)
+        add_test(
+            NAME TestCullDiagnosticPartition
+            COMMAND TestCullDiagnosticPartition
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestCullDiagnosticPartition
+            PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+        add_test(
+            NAME TestCullDiagnosticMeshletLane
+            COMMAND TestCullDiagnosticMeshletLane
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestCullDiagnosticMeshletLane
+            PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    endif()
     add_test(
         NAME TestClusterUploadRows
         COMMAND TestClusterUploadRows
@@ -1272,20 +1310,22 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestClusterReferenceCut
         PROPERTIES LABELS "ecs;meshlet;cluster" TIMEOUT 60)
-    add_test(
-        NAME TestCullDiagnosticComparator
-        COMMAND TestCullDiagnosticComparator
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestCullDiagnosticComparator
-        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
-    add_test(
-        NAME TestCullAcceptanceRunner
-        COMMAND TestCullAcceptanceRunner
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestCullAcceptanceRunner
-        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    if(ULRE_ENABLE_DEBUG_BRIDGE)
+        add_test(
+            NAME TestCullDiagnosticComparator
+            COMMAND TestCullDiagnosticComparator
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestCullDiagnosticComparator
+            PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+        add_test(
+            NAME TestCullAcceptanceRunner
+            COMMAND TestCullAcceptanceRunner
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestCullAcceptanceRunner
+            PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    endif()
     add_test(
         NAME TestHistoryVisibilityBuffer
         COMMAND TestHistoryVisibilityBuffer

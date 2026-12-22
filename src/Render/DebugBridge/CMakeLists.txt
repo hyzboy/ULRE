@@ -7,6 +7,7 @@ target_link_libraries(ULRE.Render.DebugBridge
     PRIVATE
         ULRE.Render.Vulkan
         ULRE.ECS.Core
+        ULRE.Render.CullDiagnostics
         ULRE.Debug
         ULRE.Render.Contracts
         CMUtil

@@ -2,8 +2,10 @@
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/ecs/support/cull/CullDiagnosticController.h>
 #include <hgl/ecs/support/cull/CullDiagnosticComparator.h>
+#endif
 #include <hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticOracle.h>
 #include <hgl/ecs/support/cull/CullComputeUse.h>
@@ -177,6 +179,7 @@ namespace hgl::ecs
 
         // 故障注入（验收台架 D1-D4）：非法名称必须 fail-fast，
         // 否则拼写错误会静默退化成"无故障"，让误剔除检测假绿。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         const AnsiString env_fault = hgl::debug::ConfigString("cull","fault","ULRE_CULL_FAULT","");
         if (!env_fault.IsEmpty())
         {
@@ -193,6 +196,7 @@ namespace hgl::ecs
                          env_fault.c_str(), cull_fault_env_mask_);
             }
         }
+#endif
 
         // Shadow cull consumes the current pass layout after RenderBatch and remains in
         // RenderFrameSync; MainEarly is recorded later by FramePassScheduler with its draw.
@@ -2679,6 +2683,7 @@ namespace hgl::ecs
 
     uint32_t GPUCullSystem::GetCullDiagnosticRecordCapacity() const
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (!cull_diagnostic_capture_id_)
             return 0u;
 
@@ -2709,6 +2714,9 @@ namespace hgl::ecs
         return request->max_records < kCullDiagnosticRecordCapacity
             ? request->max_records
             : kCullDiagnosticRecordCapacity;
+#else
+        return 0u;
+#endif
     }
 
     void GPUCullSystem::ProcessCullDiagnosticCapture(
@@ -5622,6 +5630,7 @@ namespace hgl::ecs
 
         // ── T3.1：写本帧槽的展开竞技场（CPU 侧，Q 之前完成）──
         ClearCullDiagnosticFlags();
+#if ULRE_ENABLE_DEBUG_BRIDGE
         CullDiagnosticController &diagnostic = CullDiagnosticController::GetActive();
         const uint64_t diagnostic_run_id = diagnostic.GetActiveRunId();
         if (diagnostic_run_id != 0u)
@@ -5735,6 +5744,7 @@ namespace hgl::ecs
                 }
             }
         }
+#endif
         WriteModelExpansionArena(batch_slot, 1u);
 
         if(!cmd->Begin())
