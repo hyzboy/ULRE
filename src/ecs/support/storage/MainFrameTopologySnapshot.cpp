@@ -5,7 +5,7 @@
 #include<hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/debug/DebugChannel.h>
-#include<hgl/ecs/support/pipeline/BatchOrdering.h>
+#include<hgl/render/planning/BatchOrdering.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 

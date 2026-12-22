@@ -100,7 +100,7 @@
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
-#include<hgl/ecs/support/pipeline/RenderPassSlot.h>
+#include<hgl/render/planning/RenderPassSlot.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>

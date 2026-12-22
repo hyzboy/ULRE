@@ -2,7 +2,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/ecs/support/pipeline/RenderPassSlot.h>   // 跨模块单源：pass 槽位/遍数（T4c3a）
+#include <hgl/render/planning/RenderPassSlot.h>   // 跨模块单源：pass 槽位/遍数（T4c3a）
 #include <hgl/ecs/core/system/System.h>
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/render/vulkan/Queue.h>

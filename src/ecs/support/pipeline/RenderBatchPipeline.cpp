@@ -1,6 +1,6 @@
 #include<hgl/ecs/support/pipeline/RenderBatchPipeline.h>
 #include<hgl/ecs/support/pipeline/RenderStrategyParity.h>
-#include<hgl/ecs/support/pipeline/BatchPlanning.h>
+#include<hgl/render/planning/BatchPlanning.h>
 #include<hgl/render/planning/BoundingVolumeCull.h>
 #include<hgl/ecs/support/storage/PerfTimer.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>

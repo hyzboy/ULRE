@@ -13,7 +13,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/ecs/support/pipeline/RenderPassSlot.h>
+#include <hgl/render/planning/RenderPassSlot.h>
 
 #include<hgl/render/vulkan/VK.h>
 #include <hgl/ecs/core/render/RenderItem.h>

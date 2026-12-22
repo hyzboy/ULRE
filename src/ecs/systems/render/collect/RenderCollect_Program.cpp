@@ -12,8 +12,8 @@
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
-#include<hgl/ecs/support/pipeline/MaterialSelectionFacts.h>
-#include<hgl/ecs/support/pipeline/MaterialSelectionPolicy.h>
+#include<hgl/render/planning/MaterialSelectionFacts.h>
+#include<hgl/render/planning/MaterialSelectionPolicy.h>
 #include<hgl/render/vulkan/FrameDebugger.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>

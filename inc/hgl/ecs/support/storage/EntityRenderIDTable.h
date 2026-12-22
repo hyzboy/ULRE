@@ -2,7 +2,7 @@
 
 #include<hgl/log/LogModules.h>
 #include <hgl/ecs/support/storage/EntityGPUTable.h>
-#include <hgl/ecs/support/pipeline/RenderPassSlot.h>   // 跨模块单源：pass 槽位/遍数（T4c3a）
+#include <hgl/render/planning/RenderPassSlot.h>   // 跨模块单源：pass 槽位/遍数（T4c3a）
 #include <hgl/scene/render/RenderItemDescriptor.h>
 #include <hgl/ecs/support/storage/DirtyRowSet.h>
 #include <vector>

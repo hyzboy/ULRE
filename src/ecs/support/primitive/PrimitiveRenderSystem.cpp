@@ -4,7 +4,7 @@
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>
 #include <hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
-#include<hgl/ecs/support/pipeline/BatchOrdering.h>
+#include<hgl/render/planning/BatchOrdering.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/transform/TransformDataStorage.h>

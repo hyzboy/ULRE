@@ -1,10 +1,10 @@
 #pragma once
 
 #include <hgl/ecs/core/RenderPassScopeState.h>
-#include <hgl/ecs/support/pipeline/MaterialSelectionFacts.h>
+#include <hgl/render/planning/MaterialSelectionFacts.h>
 #include <hgl/ecs/support/cull/ModelBatchOutputPlanner.h>
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
-#include <hgl/ecs/support/pipeline/RenderPassSlot.h>
+#include <hgl/render/planning/RenderPassSlot.h>
 #include <hgl/ecs/support/pipeline/RenderStrategyTable.h>
 #include <hgl/type/ValueArray.h>
 
