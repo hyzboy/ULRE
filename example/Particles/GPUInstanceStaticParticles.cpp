@@ -339,6 +339,7 @@ public:
         cfg.env_prefix = "GSP";
         cfg.selfcheck_frame = 40u;
         cfg.dump_frame = 40u;
+        cfg.expected_digest = {1600, 800, 0, 50, 0x765F9A1624C04555ull};
         SetupExampleConfig(cfg);
         if (example_perf_frames == 0u)
             example_perf_frames = 60u;
