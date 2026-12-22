@@ -10,11 +10,14 @@
  *   · 无相机早退与结果身份顺序一致；
  *   · 普通图元/模板组的材质选择事实与请求投影（值所有权、用途/覆盖输入、
  *     材质/顶点/拓扑/pass/修订/就绪与缺失失败）；
- *   · 材质回退决策与前向/深度/阴影/模板组程序变体选择、请求与原因。
+ *   · 材质回退决策与前向/深度/阴影/模板组程序变体选择、请求与原因；
+ *   · CPU 稳定排序的同键次序、混合普通/模板保序与 PrimitiveType 键传播。
  */
 
 #include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
 #include <hgl/ecs/support/pipeline/MaterialSelectionPolicy.h>
+#include <hgl/ecs/support/pipeline/BatchOrdering.h>
+#include <hgl/mtl/MaterialResolver.h>
 #include <hgl/log/Log.h>
 
 #if defined(VK_HEADER_VERSION) || defined(VULKAN_H_)
@@ -746,6 +749,8 @@ int main()
                 && requests[1].entity_id == EntityID(302u, 4u)
                 && requests[0].subject == MaterialSelectionSubject::Primitive
                 && requests[1].subject == MaterialSelectionSubject::TemplateGroup
+                && requests[1].primitive_type
+                    == ::hgl::render::PrimitiveType::Lines
                 && result.decisions.GetCount() == 1
                 && result.decisions[0].material_selection.entity_id
                     == EntityID(301u, 12u)
@@ -994,6 +999,124 @@ int main()
                 && selected.reason == MaterialSelectionReason::ProgramRejected,
                    "explicit program resolution failure must not be reported as selectable"))
             return 85;
+    }
+
+    // ── 8. C2-03-sort：CPU 稳定排序与 PrimitiveType 传播 ─────────────
+    {
+        struct OrderItem
+        {
+            uint32_t key = 0u;
+            uint32_t ordinal = 0u;
+            bool template_carrier = false;
+            ::hgl::render::PrimitiveType primitive_type =
+                ::hgl::render::PrimitiveType::Triangles;
+        };
+
+        ValueArray<OrderItem> items;
+        items.Add(OrderItem{2u, 0u, false,
+                            ::hgl::render::PrimitiveType::Triangles});
+        items.Add(OrderItem{1u, 1u, true,
+                            ::hgl::render::PrimitiveType::Lines});
+        items.Add(OrderItem{1u, 2u, false,
+                            ::hgl::render::PrimitiveType::Triangles});
+        items.Add(OrderItem{0u, 3u, true,
+                            ::hgl::render::PrimitiveType::Triangles});
+        items.Add(OrderItem{2u, 4u, false,
+                            ::hgl::render::PrimitiveType::Lines});
+        items.Add(OrderItem{1u, 5u, true,
+                            ::hgl::render::PrimitiveType::Triangles});
+
+        StableSortValueArray(items,
+            [](const OrderItem &lhs, const OrderItem &rhs)
+            {
+                return lhs.key < rhs.key;
+            });
+
+        if (!Check(items.GetCount() == 6
+                && items[0].ordinal == 3u && items[0].key == 0u
+                && items[1].ordinal == 1u && items[1].key == 1u
+                && items[2].ordinal == 2u && items[2].key == 1u
+                && items[3].ordinal == 5u && items[3].key == 1u
+                && items[4].ordinal == 0u && items[4].key == 2u
+                && items[5].ordinal == 4u && items[5].key == 2u
+                && items[0].template_carrier
+                && items[1].template_carrier
+                && items[1].primitive_type == ::hgl::render::PrimitiveType::Lines
+                && !items[2].template_carrier
+                && items[2].primitive_type
+                    == ::hgl::render::PrimitiveType::Triangles
+                && items[3].template_carrier
+                && items[3].primitive_type
+                    == ::hgl::render::PrimitiveType::Triangles
+                && !items[4].template_carrier
+                && items[4].primitive_type
+                    == ::hgl::render::PrimitiveType::Triangles
+                && !items[5].template_carrier
+                && items[5].primitive_type == ::hgl::render::PrimitiveType::Lines,
+                   "stable batch sort must preserve primary key order and equal-key relative order across mixed primitive/template entries"))
+            return 90;
+
+        ValueArray<OrderItem> empty;
+        StableSortValueArray(empty,
+            [](const OrderItem &lhs, const OrderItem &rhs)
+            {
+                return lhs.key < rhs.key;
+            });
+        ValueArray<OrderItem> single;
+        single.Add(OrderItem{9u, 7u, true,
+                             ::hgl::render::PrimitiveType::Lines});
+        StableSortValueArray(single,
+            [](const OrderItem &lhs, const OrderItem &rhs)
+            {
+                return lhs.key < rhs.key;
+            });
+        if (!Check(empty.GetCount() == 0
+                && single.GetCount() == 1
+                && single[0].ordinal == 7u
+                && single[0].primitive_type
+                    == ::hgl::render::PrimitiveType::Lines,
+                   "stable sort must keep empty and single-entry batches intact"))
+            return 91;
+
+        ::hgl::mtl::MaterialVertexInputFacts vertex_input{};
+        vertex_input.has_format = true;
+        vertex_input.attribute_count = 1u;
+        vertex_input.attributes[0].semantic =
+            ::hgl::render::VertexSemantic::Position;
+        vertex_input.attributes[0].format =
+            ::hgl::mtl::MaterialVertexFormat::R32G32B32_SFLOAT;
+        vertex_input.attributes[0].vec_size = 3u;
+        vertex_input.attributes[0].stride = 12u;
+
+        const uint64 triangles_forward =
+            ::hgl::mtl::HashMaterialProgramBuildContext(
+                ::hgl::render::PrimitiveType::Triangles,
+                vertex_input, nullptr,
+                ::hgl::mtl::ShaderProgramPurpose::ForwardColor,
+                "ambient_test", false);
+        const uint64 lines_forward =
+            ::hgl::mtl::HashMaterialProgramBuildContext(
+                ::hgl::render::PrimitiveType::Lines,
+                vertex_input, nullptr,
+                ::hgl::mtl::ShaderProgramPurpose::ForwardColor,
+                "ambient_test", false);
+        const uint64 triangles_forward_repeat =
+            ::hgl::mtl::HashMaterialProgramBuildContext(
+                ::hgl::render::PrimitiveType::Triangles,
+                vertex_input, nullptr,
+                ::hgl::mtl::ShaderProgramPurpose::ForwardColor,
+                "ambient_test", false);
+        const uint64 triangles_meshlet =
+            ::hgl::mtl::HashMaterialProgramBuildContext(
+                ::hgl::render::PrimitiveType::Triangles,
+                vertex_input, nullptr,
+                ::hgl::mtl::ShaderProgramPurpose::ForwardColor,
+                "ambient_test", true);
+        if (!Check(triangles_forward == triangles_forward_repeat
+                && triangles_forward != lines_forward
+                && triangles_forward != triangles_meshlet,
+                   "PrimitiveType and meshlet mode must remain part of program build-context identity without changing equal-input keys"))
+            return 92;
     }
 
     GLogInfo(u8"=== All PassCandidateExtraction fixture checks passed (ECS.Render-only) ===");

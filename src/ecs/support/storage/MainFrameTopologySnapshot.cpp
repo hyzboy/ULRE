@@ -5,7 +5,7 @@
 #include<hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/debug/DebugChannel.h>
-#include<algorithm>
+#include<hgl/ecs/support/pipeline/BatchOrdering.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -107,12 +107,12 @@ namespace hgl::ecs
         const int batch_count = ordered.GetCount();
 
         if (batch_count > 1)
-            std::sort(ordered.begin(),
-                      ordered.end(),
-                      [](const MaterialBatch *a, const MaterialBatch *b)
-                      {
-                          return a->key < b->key;
-                      });
+            pass_prepare::StableSortValueArray(
+                ordered,
+                [](const MaterialBatch *a, const MaterialBatch *b)
+                {
+                    return a->key < b->key;
+                });
 
         int total_items = 0;
         for (int i = 0; i < batch_count; ++i)

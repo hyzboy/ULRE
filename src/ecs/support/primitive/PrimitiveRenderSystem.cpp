@@ -4,13 +4,13 @@
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>
 #include <hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
+#include<hgl/ecs/support/pipeline/BatchOrdering.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/transform/TransformDataStorage.h>
 #include <hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include <algorithm>
 #include <vector>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -59,8 +59,8 @@ namespace hgl::ecs
             return;
 
         auto& ordered_batches = cache.ordered_batches;
-        ordered_batches.clear();
-        ordered_batches.reserve(cache.materialBatches.GetCount());
+        ordered_batches.Clear();
+        ordered_batches.Reserve(cache.materialBatches.GetCount());
 
         for (auto& pair : cache.materialBatches)
         {
@@ -68,15 +68,15 @@ namespace hgl::ecs
             if (!batch || batch->items.empty())
                 continue;
 
-            ordered_batches.push_back(batch);
+            ordered_batches.Add(batch);
         }
 
-        std::sort(ordered_batches.begin(),
-                  ordered_batches.end(),
-                  [](const MaterialBatch *a, const MaterialBatch *b)
-                  {
-                      return a->key < b->key;
-                  });
+        pass_prepare::StableSortValueArray(
+            ordered_batches,
+            [](const MaterialBatch *a, const MaterialBatch *b)
+            {
+                return a->key < b->key;
+            });
 
         for (MaterialBatch* batch : ordered_batches)
         {

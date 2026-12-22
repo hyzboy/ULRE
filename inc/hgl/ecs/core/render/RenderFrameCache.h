@@ -2,6 +2,7 @@
 
 #include <hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include <hgl/type/UnorderedMap.h>
+#include <hgl/type/ValueArray.h>
 #include <vector>
 #include <memory>
 #include <cstdint>
@@ -23,7 +24,7 @@ namespace hgl::ecs
     {
         std::vector<std::unique_ptr<RenderItem>> renderItems;
         ::hgl::UnorderedMap<ShaderProgramPipelineKey, std::unique_ptr<MaterialBatch>, ShaderProgramPipelineKeyHash> materialBatches;
-        std::vector<MaterialBatch*> ordered_batches;    ///< 帧内排序复用缓冲（零逐帧堆分配）
+        ::hgl::ValueArray<MaterialBatch*> ordered_batches;    ///< 帧内排序复用缓冲（零逐帧堆分配）
         const ::hgl::graph::CameraInfo* cameraInfo = nullptr;
         uint32_t renderableCount = 0;
 

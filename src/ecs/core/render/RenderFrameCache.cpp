@@ -57,7 +57,7 @@ namespace hgl::ecs
         ++frame_serial;
 
         renderItems.clear();
-        ordered_batches.clear();
+        ordered_batches.Clear();
         renderableCount = 0;
         cameraInfo = nullptr;
 
