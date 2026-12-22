@@ -4,13 +4,43 @@
 # Paths are repository-relative. Conditional enablement lives in target CMakeLists.
 # ============================================================================
 
+set(ULRE_WORLD_CORE_SOURCES
+    "src/ecs/core/GameplayContext.cpp"
+    "src/ecs/support/cull/VisibilityDataStorage.cpp"
+    "src/ecs/support/spatial/WorldSpatialState.cpp"
+    "src/ecs/support/transform/TransformAccessor.cpp"
+    "src/ecs/systems/tick/InputSystem.cpp"
+    "src/ecs/systems/tick/SpatialTransformSystem.cpp"
+)
+
+set(ULRE_WORLD_CORE_HEADERS
+    "inc/hgl/ecs/core/GameplayContext.h"
+    "inc/hgl/ecs/support/cull/VisibilityDataStorage.h"
+    "inc/hgl/ecs/support/spatial/ISpatialStateAware.h"
+    "inc/hgl/ecs/support/spatial/WorldSpatialState.h"
+    "inc/hgl/ecs/support/transform/TransformAccessor.h"
+    "inc/hgl/ecs/support/transform/TransformDataStorage.h"
+    "inc/hgl/ecs/support/transform/TransformID.h"
+    "inc/hgl/ecs/support/transform/TransformSlotTable.h"
+    "inc/hgl/ecs/systems/tick/InputSystem.h"
+    "inc/hgl/ecs/systems/tick/SpatialTransformSystem.h"
+)
+
+set(ULRE_WORLD_PHYSICS_SOURCES
+    "src/ecs/components/RigidBodyComponent.cpp"
+    "src/ecs/systems/tick/JoltPhysicsSystem.cpp"
+)
+
+set(ULRE_WORLD_PHYSICS_HEADERS
+    "inc/hgl/ecs/components/RigidBodyComponent.h"
+    "inc/hgl/ecs/systems/tick/JoltPhysicsSystem.h"
+)
+
 set(ULRE_ECS_CORE_SOURCES
     "src/ecs/components/Layer2DComponent.cpp"
     "src/ecs/components/ModelCollisionProxyComponent.cpp"
-    "src/ecs/components/RigidBodyComponent.cpp"
     "src/ecs/components/Transform2DComponent.cpp"
     "src/ecs/core/ECSCoreContext.cpp"
-    "src/ecs/core/GameplayContext.cpp"
     "src/ecs/core/entity/ComponentRow.cpp"
     "src/ecs/core/entity/Entity.cpp"
     "src/ecs/core/entity/EntityManager.cpp"
@@ -27,15 +57,9 @@ set(ULRE_ECS_CORE_SOURCES
     "src/ecs/support/cull/HZBDiagnosticHistoryGate.cpp"
     "src/ecs/support/cull/HZBDiagnosticOracle.cpp"
     "src/ecs/support/cull/HistoryVisibilityBuffer.cpp"
-    "src/ecs/support/cull/VisibilityDataStorage.cpp"
     "src/ecs/support/line/LineShapeGenerator.cpp"
-    "src/ecs/support/spatial/WorldSpatialState.cpp"
     "src/ecs/support/storage/FrameProfiler.cpp"
-    "src/ecs/support/transform/TransformAccessor.cpp"
     "src/ecs/systems/tick/CameraInputMapping.cpp"
-    "src/ecs/systems/tick/InputSystem.cpp"
-    "src/ecs/systems/tick/JoltPhysicsSystem.cpp"
-    "src/ecs/systems/tick/SpatialTransformSystem.cpp"
 )
 
 set(ULRE_ECS_CORE_HEADERS
@@ -44,12 +68,10 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/components/Layer2DComponent.h"
     "inc/hgl/ecs/components/LinesComponent.h"
     "inc/hgl/ecs/components/ModelCollisionProxyComponent.h"
-    "inc/hgl/ecs/components/RigidBodyComponent.h"
     "inc/hgl/ecs/components/SimpleLinesComponent.h"
     "inc/hgl/ecs/components/Sprite2DComponent.h"
     "inc/hgl/ecs/components/Transform2DComponent.h"
     "inc/hgl/ecs/core/ECSCoreContext.h"
-    "inc/hgl/ecs/core/GameplayContext.h"
     "inc/hgl/ecs/core/entity/ComponentRow.h"
     "inc/hgl/ecs/core/entity/Entity.h"
     "inc/hgl/ecs/core/entity/EntityGPU.h"
@@ -77,12 +99,9 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/support/cull/HZBDiagnosticOracle.h"
     "inc/hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h"
     "inc/hgl/ecs/support/cull/HistoryVisibilityBuffer.h"
-    "inc/hgl/ecs/support/cull/VisibilityDataStorage.h"
     "inc/hgl/ecs/support/line/LineShapeGenerator.h"
     "inc/hgl/ecs/support/line/LineShapeTypes.h"
     "inc/hgl/ecs/support/pipeline/RenderPassSlot.h"
-    "inc/hgl/ecs/support/spatial/ISpatialStateAware.h"
-    "inc/hgl/ecs/support/spatial/WorldSpatialState.h"
     "inc/hgl/ecs/support/storage/ComponentPool.h"
     "inc/hgl/ecs/support/storage/ComponentPoolRegistry.h"
     "inc/hgl/ecs/support/storage/ComponentTypeTable.h"
@@ -90,17 +109,10 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/support/storage/EntityGPUTable.h"
     "inc/hgl/ecs/support/storage/FrameProfiler.h"
     "inc/hgl/ecs/support/storage/PerfTimer.h"
-    "inc/hgl/ecs/support/transform/TransformAccessor.h"
-    "inc/hgl/ecs/support/transform/TransformDataStorage.h"
-    "inc/hgl/ecs/support/transform/TransformID.h"
-    "inc/hgl/ecs/support/transform/TransformSlotTable.h"
     "inc/hgl/ecs/systems/tick/CameraInputMapping.h"
-    "inc/hgl/ecs/systems/tick/InputSystem.h"
-    "inc/hgl/ecs/systems/tick/JoltPhysicsSystem.h"
     "inc/hgl/ecs/systems/tick/LineBoundsUpdateSystem.h"
     "inc/hgl/ecs/systems/tick/SimpleLineBoundsUpdateSystem.h"
     "inc/hgl/ecs/systems/tick/SkeletalAnimationSystem.h"
-    "inc/hgl/ecs/systems/tick/SpatialTransformSystem.h"
     "inc/hgl/ecs/systems/tick/Transform2DSystem.h"
 )
 
@@ -864,6 +876,10 @@ get_filename_component(ULRE_MODULE_MANIFEST_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}
 
 set(ULRE_MODULE_MANIFEST_LISTS
     ULRE_RENDER_PLANNING_FILES
+    ULRE_WORLD_CORE_SOURCES
+    ULRE_WORLD_CORE_HEADERS
+    ULRE_WORLD_PHYSICS_SOURCES
+    ULRE_WORLD_PHYSICS_HEADERS
     ULRE_ECS_CORE_SOURCES
     ULRE_ECS_CORE_HEADERS
     ULRE_ECS_RENDER_SOURCES

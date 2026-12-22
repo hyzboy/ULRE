@@ -147,6 +147,8 @@ SET(ULRE_RUNTIME
             ULRE.Render.Contracts
             ULRE.Work
             ULRE.ECS.Core
+            ULRE.World.Core
+            ULRE.World.Physics
             ULRE.ECS.Render
             ULRE.ECS.Render.Vulkan
             ULRE.Render.Vulkan

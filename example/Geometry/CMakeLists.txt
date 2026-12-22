@@ -23,7 +23,7 @@ ulre_example_project(DynamicMeshShowcase
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(SplineMeshShowcase
     SOURCES SplineMeshShowcase.cpp
-    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMMath CMCoreType CMHash ${HGL_MATH_LIB}
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.World.Core ULRE.World.Physics ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMMath CMCoreType CMHash ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
 ulre_example_project(SplineCurveEditor
     SOURCES SplineCurveEditor.cpp

@@ -124,6 +124,10 @@ source_group("ECS\\Tests" FILES ${ECS_TEST_FILES})
 # 完整归属先整体校验，再按功能开关裁剪启用集合。
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/module_manifests.cmake")
 ulre_module_manifest_validate()
+ulre_module_manifest_to_abs(WORLD_CORE_SOURCES_ABS ${ULRE_WORLD_CORE_SOURCES})
+ulre_module_manifest_to_abs(WORLD_CORE_HEADERS_ABS ${ULRE_WORLD_CORE_HEADERS})
+ulre_module_manifest_to_abs(WORLD_PHYSICS_SOURCES_ABS ${ULRE_WORLD_PHYSICS_SOURCES})
+ulre_module_manifest_to_abs(WORLD_PHYSICS_HEADERS_ABS ${ULRE_WORLD_PHYSICS_HEADERS})
 ulre_module_manifest_to_abs(ECS_CORE_SOURCES_ABS ${ULRE_ECS_CORE_SOURCES})
 ulre_module_manifest_to_abs(ECS_CORE_HEADERS_ABS ${ULRE_ECS_CORE_HEADERS})
 ulre_module_manifest_to_abs(ECS_RENDER_SOURCES_ABS ${ULRE_ECS_RENDER_SOURCES})
@@ -153,9 +157,18 @@ if(NOT ULRE_ENABLE_DEBUG_VIEW)
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ViewModeSystem.cpp")
 endif()
 
-# Core：零图形依赖的内核。
+# Core：零图形、零物理依赖的内核。
 add_cm_library(ULRE.ECS.Core "ULRE" ${ECS_INCLUDE_PATH}
     ${ECS_CORE_SOURCES_ABS} ${ECS_CORE_HEADERS_ABS})
+
+# World.Core：实体空间、CPU 变换、输入与 Gameplay 世界。
+add_cm_library(ULRE.World.Core "ULRE" ${ECS_INCLUDE_PATH}
+    ${WORLD_CORE_SOURCES_ABS} ${WORLD_CORE_HEADERS_ABS})
+
+# World.Physics：物理刚体与模拟适配，依赖 World.Core 但不向 Core/Render 暴露具体后端。
+find_package(Jolt CONFIG REQUIRED)
+add_cm_library(ULRE.World.Physics "ULRE" ${ECS_INCLUDE_PATH}
+    ${WORLD_PHYSICS_SOURCES_ABS} ${WORLD_PHYSICS_HEADERS_ABS})
 
 # Render：ECS 后端无关的渲染准备与描述数据。
 add_cm_library(ULRE.ECS.Render "ULRE" ${ECS_INCLUDE_PATH}
@@ -165,16 +178,23 @@ add_cm_library(ULRE.ECS.Render "ULRE" ${ECS_INCLUDE_PATH}
 add_cm_library(ULRE.ECS.Render.Vulkan "ULRE" ${ECS_INCLUDE_PATH}
     ${ECS_RENDER_VULKAN_SOURCES_ABS} ${ECS_RENDER_VULKAN_HEADERS_ABS})
 
-
-find_package(Jolt CONFIG REQUIRED)
 # CMCore 是 PUBLIC：Core 的公开头直接用 AnsiString/ValueArray，且实现用 hgl::logger。
 # 独立链接 ULRE.ECS.Core 的消费方（如 TestECSCoreBoundary）不应再自己猜这些依赖。
 # Render.Contracts 仅用于 ViewportInfo 等后端无关契约；EntityID 已不在其中。
-target_link_libraries(ULRE.ECS.Core PUBLIC Jolt::Jolt CMCore CMMath ULRE.Debug ULRE.Render.Contracts)
+target_link_libraries(ULRE.ECS.Core PUBLIC CMCore CMMath ULRE.Debug ULRE.Render.Contracts)
+target_link_libraries(ULRE.World.Core
+    PUBLIC
+        ULRE.ECS.Core
+        ULRE.Render.Contracts)
+target_link_libraries(ULRE.World.Physics
+    PUBLIC
+        ULRE.World.Core
+        Jolt::Jolt)
 # Render 的图形集成依赖显式声明：ECS 不再是「靠根目标平铺链接才编得过」的库。
 target_link_libraries(ULRE.ECS.Render
     PUBLIC
         ULRE.ECS.Core
+        ULRE.World.Core
         ULRE.Scene.Core
         ULRE.Asset.Data
         ULRE.Render.Contracts
@@ -188,6 +208,9 @@ target_link_libraries(ULRE.ECS.Render.Vulkan
     PUBLIC
         ULRE.ECS.Render
         ULRE.ECS.Core
+        ULRE.World.Core
+        # W12：SplineCollisionSystem 的物理桥仍直接使用 JoltPhysicsSystem；W13 拆分后移除。
+        ULRE.World.Physics
         ULRE.Scene.Vulkan
         ULRE.Asset.Runtime
         ULRE.Render.Vulkan
@@ -197,6 +220,8 @@ target_link_libraries(ULRE.ECS.Render.Vulkan
 # ⚠ 不要在这里下发 `=0`：那会压过台帐的 Debug 默认值，让 Debug 也丢掉校验面（2026-10-13 统一时删掉的分支）。
 if(ULRE_ECS_DEBUG_API)
     target_compile_definitions(ULRE.ECS.Core           PUBLIC ULRE_ECS_DEBUG_API=1)
+    target_compile_definitions(ULRE.World.Core         PUBLIC ULRE_ECS_DEBUG_API=1)
+    target_compile_definitions(ULRE.World.Physics      PUBLIC ULRE_ECS_DEBUG_API=1)
     target_compile_definitions(ULRE.ECS.Render         PUBLIC ULRE_ECS_DEBUG_API=1)
     target_compile_definitions(ULRE.ECS.Render.Vulkan  PUBLIC ULRE_ECS_DEBUG_API=1)
 endif()
@@ -522,11 +547,11 @@ target_link_libraries(TestECSCoreBoundary PRIVATE ULRE.ECS.Core)
 set_target_properties(TestECSCoreBoundary PROPERTIES FOLDER "ULRE/Tests/ECS")
 
 add_executable(TestHeadlessGameplayWorld tests/TestHeadlessGameplayWorld.cpp)
-target_link_libraries(TestHeadlessGameplayWorld PRIVATE ULRE.ECS.Core)
+target_link_libraries(TestHeadlessGameplayWorld PRIVATE ULRE.World.Physics)
 set_target_properties(TestHeadlessGameplayWorld PROPERTIES FOLDER "ULRE/Tests/ECS")
 
 add_executable(TestHeadlessWorldTransforms tests/TestHeadlessWorldTransforms.cpp)
-target_link_libraries(TestHeadlessWorldTransforms PRIVATE ULRE.ECS.Core)
+target_link_libraries(TestHeadlessWorldTransforms PRIVATE ULRE.World.Core)
 set_target_properties(TestHeadlessWorldTransforms PROPERTIES FOLDER "ULRE/Tests/ECS")
 
 add_test(NAME TestECSCoreBoundary COMMAND TestECSCoreBoundary

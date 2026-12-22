@@ -24,7 +24,7 @@ ulre_assert_no_link(ULRE.Scene.Core "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridg
 ulre_assert_no_link(ULRE.Asset.Data "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.Scene.Vulkan "ULRE\\.(ECS|Render\\.DebugBridge)|${_ulre_no_assembly_upward}")
 # ECS.Core may depend on the header-only backend-neutral Render.Contracts (e.g. ViewportInfo).
-ulre_assert_no_link(ULRE.ECS.Core "ULRE\\.(Render\\.(Vulkan|DebugBridge)|RENDER\\.|Scene\\.)|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.ECS.Core "ULRE\\.(World\\.|Render\\.(Vulkan|DebugBridge)|RENDER\\.|Scene\\.)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.ECS.Render "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.ECS.Render.Vulkan "${_ulre_no_assembly_upward}")
 # 组装层自身也不得向上链接 Runtime/Engine/Work 等聚合目标；仅允许其声明的基础模块。
@@ -41,8 +41,8 @@ endfunction()
 # Data planning must remain usable by offline tools without device/runtime layers.
 _ulre_assert_optional_no_link(ULRE.Asset.Data "ULRE\\.(Scene\\.(Vulkan)|ECS|Render\\.(Vulkan|DebugBridge)|ShaderCompiler|ShaderProgramBuild)|${_ulre_no_assembly_upward}")
 _ulre_assert_optional_no_link(ULRE.Asset.Runtime "ULRE\\.(Scene\\.Vulkan|ECS|Render\\.(Vulkan|DebugBridge)|ShaderCompiler|ShaderProgramBuild)|${_ulre_no_assembly_upward}")
-_ulre_assert_optional_no_link(ULRE.World.Core "ULRE\\.(Render\\.|Scene\\.|ECS\\.Render|ShaderCompiler|ShaderProgramBuild)|Jolt::|${_ulre_no_assembly_upward}")
-_ulre_assert_optional_no_link(ULRE.World.Physics "ULRE\\.(Render\\.|Scene\\.|ECS\\.Render)|${_ulre_no_assembly_upward}")
+_ulre_assert_optional_no_link(ULRE.World.Core "ULRE\\.(Render\\.(Vulkan|DebugBridge)|Scene\\.|ECS\\.Render|ShaderCompiler|ShaderProgramBuild)|Jolt::|${_ulre_no_assembly_upward}")
+_ulre_assert_optional_no_link(ULRE.World.Physics "ULRE\\.(Render\\.(Vulkan|DebugBridge)|Scene\\.|ECS\\.Render)|${_ulre_no_assembly_upward}")
 _ulre_assert_optional_no_link(ULRE.Render.Planning "ULRE\\.(ECS|Scene\\.Vulkan|Render\\.(Vulkan|DebugBridge)|ShaderCompiler|ShaderProgramBuild)|${_ulre_no_assembly_upward}")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/architecture_transitions.cmake")

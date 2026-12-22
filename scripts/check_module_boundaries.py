@@ -72,6 +72,10 @@ def mask_comments(text: str, mask_strings: bool = False) -> str:
 MANIFEST_PATH = "cmake/module_manifests.cmake"
 DECLARATION_RULES_PATH = "cmake/module_declaration_rules.json"
 MANIFEST_LISTS = (
+    "ULRE_WORLD_CORE_SOURCES",
+    "ULRE_WORLD_CORE_HEADERS",
+    "ULRE_WORLD_PHYSICS_SOURCES",
+    "ULRE_WORLD_PHYSICS_HEADERS",
     "ULRE_ECS_CORE_SOURCES",
     "ULRE_ECS_CORE_HEADERS",
     "ULRE_ECS_RENDER_SOURCES",
@@ -400,6 +404,10 @@ def main() -> int:
     scene_core = set(manifests["ULRE_SCENE_CORE_FILES"])
     scene_assets = set(manifests["ULRE_SCENE_ASSET_FILES"])
     scene_vulkan = set(manifests["ULRE_SCENE_VULKAN_FILES"])
+    world_core = (set(manifests["ULRE_WORLD_CORE_SOURCES"])
+                  | set(manifests["ULRE_WORLD_CORE_HEADERS"]))
+    world_physics = (set(manifests["ULRE_WORLD_PHYSICS_SOURCES"])
+                     | set(manifests["ULRE_WORLD_PHYSICS_HEADERS"]))
     ecs_core = set(manifests["ULRE_ECS_CORE_SOURCES"]) | set(manifests["ULRE_ECS_CORE_HEADERS"])
     ecs_render = set(manifests["ULRE_ECS_RENDER_SOURCES"]) | set(manifests["ULRE_ECS_RENDER_HEADERS"])
     ecs_render_vulkan = (set(manifests["ULRE_ECS_RENDER_VULKAN_SOURCES"])
@@ -450,8 +458,10 @@ def main() -> int:
         ("ULRE.Scene.Core", scene_core, ["hgl/render/vulkan/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Render/", "src/ecs/"], scene_assets | scene_vulkan, False),
         ("ULRE.Asset.Data", scene_assets, ["hgl/render/vulkan/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Render/", "src/ecs/"], scene_vulkan, False),
         ("ULRE.Scene.Vulkan", scene_vulkan, ["hgl/ecs/", "hgl/render/diagnostics/", "src/ecs/", "src/Render/DebugBridge/"], set(), False),
-        ("ULRE.ECS.Core", ecs_core, ["hgl/render/vulkan/", "hgl/scene/", "hgl/render/diagnostics/", "src/Render/", "src/Scene/"], set(), False),
-        ("ULRE.ECS.Render", ecs_render, ["hgl/render/vulkan/", "hgl/render/diagnostics/", "src/Render/"], scene_vulkan | ecs_render_vulkan, False),
+        ("ULRE.World.Core", world_core, ["hgl/render/vulkan/", "hgl/scene/", "hgl/render/diagnostics/", "src/Render/", "src/Scene/"], world_physics, False),
+        ("ULRE.World.Physics", world_physics, ["hgl/render/vulkan/", "hgl/scene/", "hgl/render/diagnostics/", "src/Render/", "src/Scene/"], set(), False),
+        ("ULRE.ECS.Core", ecs_core, ["hgl/render/vulkan/", "hgl/scene/", "hgl/render/diagnostics/", "src/Render/", "src/Scene/"], world_core | world_physics, False),
+        ("ULRE.ECS.Render", ecs_render, ["hgl/render/vulkan/", "hgl/render/diagnostics/", "src/Render/"], scene_vulkan | ecs_render_vulkan | world_physics, False),
         ("ULRE.ECS.Render.Vulkan", ecs_render_vulkan, ["hgl/render/diagnostics/", "src/Render/DebugBridge/"], set(), False),
     ]
 
@@ -516,6 +526,7 @@ def main() -> int:
     print("Module boundary check passed "
           f"(Contracts={len(contract_files)}, Render.Vulkan={len(render_vulkan)}, "
           f"Scene.Core={len(scene_core)}, Asset.Data={len(scene_assets)}, Scene.Vulkan={len(scene_vulkan)}, "
+          f"World.Core={len(world_core)}, World.Physics={len(world_physics)}, "
           f"ECS.Core={len(ecs_core)}, ECS.Render={len(ecs_render)}, ECS.Render.Vulkan={len(ecs_render_vulkan)}, "
           f"ShaderRuntimeContract={len(runtime_contract_files)}, ShaderCompiler={len(compiler_files)}, "
           f"ShaderMaterialData={len(material_data_files)}, ShaderProgramBuild={len(program_build_files)}).")

@@ -18,6 +18,7 @@ target_link_libraries(ULRE.Work
         ULRE.Render.Contracts
         ULRE.Render.Vulkan
         ULRE.Scene.Vulkan
+        ULRE.World.Core
         ULRE.ECS.Render.Vulkan
     PRIVATE
         ULRE.Debug

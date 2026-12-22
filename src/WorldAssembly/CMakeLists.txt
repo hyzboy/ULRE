@@ -30,6 +30,7 @@ target_include_directories(ULRE.WorldAssembly PUBLIC ${ROOT_INCLUDE_PATH})
 target_link_libraries(ULRE.WorldAssembly
     PUBLIC
         ULRE.ECS.Core
+        ULRE.World.Core
         ULRE.ECS.Render
         ULRE.ECS.Render.Vulkan
         ULRE.Render.Vulkan
