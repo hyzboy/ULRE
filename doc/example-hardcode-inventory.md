@@ -191,8 +191,8 @@ r.alpha_cutoff = STRESS_CUTOFF_STEP * (i + 1);
 
 ### 通道与难度
 
-- **通道**：`ShaderLibrary/compute/*.glsl` + `mtl::LoadShaderLibrarySourceText()`
-  （`inc/hgl/mtl/ShaderLibrarySource.h`，按 `GetShaderLibraryPath()` 解析根）
+- **通道**：`ShaderLibrary/compute/*.glsl` + `scene::assets::LoadShaderLibrarySourceText()`
+  （`inc/hgl/scene/assets/ShaderLibrarySource.h`，按资产层 ShaderLibrary 根解析）
 - **工期**：★★☆☆☆ —— compute 管线本来就有「直接给源码」这条路径，只是示例图省事写成字符串
 - **优先级**：**P2 ✅ 完成**
 

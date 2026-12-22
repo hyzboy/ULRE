@@ -28,7 +28,7 @@
 #include <hgl/ecs/support/cull/ClusterSelectionSlot.h>
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include <hgl/log/Log.h>
-#include <hgl/mtl/ShaderLibrarySource.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/type/StdString.h>
 #include <hgl/type/String.h>
 #include <hgl/type/Smart.h>

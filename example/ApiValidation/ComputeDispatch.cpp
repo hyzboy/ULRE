@@ -13,7 +13,7 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
-#include<hgl/mtl/ShaderLibrarySource.h>
+#include<hgl/scene/assets/ShaderLibrarySource.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/CommandBuffer.h>
@@ -167,7 +167,7 @@ public:
         // 直接源码创建 compute 管线（编译 GLSL → ShaderModule → ComputePipeline）。
         // 源码从 ShaderLibrary 读入，走的仍是「直接给源码」这条路径（不经 ShaderGen 生成器）。
         const AnsiString compute_glsl =
-            ::hgl::mtl::LoadShaderLibrarySourceText(COMPUTE_GLSL_RELATIVE_PATH);
+            ::hgl::scene::assets::LoadShaderLibrarySourceText(COMPUTE_GLSL_RELATIVE_PATH);
         if (compute_glsl.IsEmpty())
             return false;
 

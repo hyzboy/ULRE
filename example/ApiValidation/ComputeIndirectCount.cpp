@@ -16,7 +16,7 @@
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
-#include<hgl/mtl/ShaderLibrarySource.h>
+#include<hgl/scene/assets/ShaderLibrarySource.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
@@ -256,7 +256,7 @@ private:
             return false;
 
         const AnsiString compute_glsl =
-            ::hgl::mtl::LoadShaderLibrarySourceText(COMPUTE_COUNT_GLSL_RELATIVE_PATH);
+            ::hgl::scene::assets::LoadShaderLibrarySourceText(COMPUTE_COUNT_GLSL_RELATIVE_PATH);
         if (compute_glsl.IsEmpty())
             return false;
 
