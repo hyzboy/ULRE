@@ -83,5 +83,5 @@ namespace hgl::asset::generated
 
     // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
     inline constexpr char kSchemaFingerprint_PrimitiveVariantSpec[] = "310d721cb47b47aafb497ea488f51adf";
-    inline constexpr char kSchemaFingerprint_PrimitiveAssetSpec[] = "a4df94f145e15dfdd3fb85e06a5339f0";
+    inline constexpr char kSchemaFingerprint_PrimitiveAssetSpec[] = "5d0f67ec991766501185b4470c1f37c9";
 } // namespace hgl::asset::generated
