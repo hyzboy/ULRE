@@ -1,8 +1,5 @@
-﻿# 全部 example 共用一个建目标宏。
-#
-# 此前 14 个示例目录各自拷贝了一份 `macro(CreateProject name)`，内容近乎相同但已出现漂移
-# （`VS_DPI_AWARE` 只在部分副本里；`${VULKAN_APP_FRAMEWORK}` 全仓从未定义因而恒为空）。
-# 收归到这里之后，各示例目录的 CMakeLists 只剩「本目录要建哪些 target」这一件事。
+﻿# 全部 example 统一通过 ulre_example_project 显式声明源文件、直接依赖与能力。
+# 旧 CreateProject（默认链接 ULRE::Engine）已移除；示例不得再依赖聚合目标兜底。
 #
 # IDE 分组由相对 example/ 的路径推出：目录结构即分组结构，无需逐目录手写 FOLDER。
 set(_ulre_example_root "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -56,13 +53,6 @@ function(ulre_example_project name)
     target_link_libraries(${name} PRIVATE ${ULRE_EXAMPLE_LIBS})
     _ulre_example_finalize_target(${name})
 endfunction()
-
-# 迁移期旧入口：保留现有目标，仅在迁移完成前使用。
-macro(CreateProject name)
-    add_executable(${name} ${ARGN})
-    target_link_libraries(${name} ULRE::Engine)
-    _ulre_example_finalize_target(${name})
-endmacro()
 
 add_subdirectory(GettingStarted)
 add_subdirectory(Material)
