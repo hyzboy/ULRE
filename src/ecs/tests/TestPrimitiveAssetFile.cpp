@@ -1,11 +1,8 @@
-#include <hgl/scene/vulkan/assets/PrimitiveAssetFile.h>
-#include <hgl/scene/vulkan/assets/PrimitiveAssetSpec.h>
+#include <hgl/scene/assets/PrimitiveAssetFile.h>
+#include <hgl/scene/assets/PrimitiveAssetSpec.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <cstring>
-using namespace hgl::render;
-#include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using namespace hgl::scene;

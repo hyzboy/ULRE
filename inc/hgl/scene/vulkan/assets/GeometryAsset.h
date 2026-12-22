@@ -2,7 +2,7 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include <hgl/scene/vulkan/assets/GeometryAssetSpec.h>
+#include <hgl/scene/assets/GeometryAssetSpec.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/object/MetaObject.h>
 #include <hgl/type/String.h>

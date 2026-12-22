@@ -35,6 +35,24 @@
       "owner_task": "A02",
       "callers": ["External consumers of the former Scene.Vulkan asset planning headers"],
       "removal_condition": "Remove this forwarder in M02 after consumers use the asset header"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/scene/vulkan/assets/PrimitiveAssetSpec.h",
+      "replacement": "inc/hgl/scene/assets/PrimitiveAssetSpec.h",
+      "replacement_include": "hgl/scene/assets/PrimitiveAssetSpec.h",
+      "owner_task": "A03",
+      "callers": ["External tools and consumers of the former Vulkan primitive spec header"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use the asset header"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/scene/vulkan/assets/PrimitiveAssetFile.h",
+      "replacement": "inc/hgl/scene/assets/PrimitiveAssetFile.h",
+      "replacement_include": "hgl/scene/assets/PrimitiveAssetFile.h",
+      "owner_task": "A03",
+      "callers": ["External tools and consumers of the former Vulkan primitive parser header"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use the asset header"
     }
   ]
 }

@@ -1,5 +1,7 @@
 // Standalone asset planning consumer: links only Asset.Data, without device or ECS targets.
 #include <hgl/scene/assets/AssetLoadGraph.h>
+#include <hgl/scene/assets/GeometryAssetFile.h>
+#include <hgl/scene/assets/PrimitiveAssetFile.h>
 #include <hgl/scene/assets/ModelDependencyExtractor.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/scene/mesh/ModelPackView.h>
@@ -122,6 +124,17 @@ int main()
 {
     const bool models = BuildAndExtract();
     const bool cycles = TestCycle();
-    GLogInfo(u8"Asset planning standalone: models=%s cycles=%s", models ? "PASS" : "FAIL", cycles ? "PASS" : "FAIL");
-    return models && cycles ? 0 : 1;
+    const char geometry_toml[] = "schema = 1\nname = \"UnitSphere\"\ntype = \"builtin\"\nshape = \"sphere\"\n";
+    const char primitive_toml[] = "schema = 1\nname = \"Unit\"\ngeometry = \"unit.geo.toml\"\nrecipe = \"Test.Lit\"\n";
+    GeometryAssetSpec geometry;
+    PrimitiveAssetSpec primitive;
+    const bool specs = ParseGeometryAssetSpec(geometry_toml, sizeof(geometry_toml) - 1,
+                                              OS_TEXT("standalone.geo.toml"), geometry)
+        && geometry.schema == 1 && geometry.kind == GeometryAssetKind::Builtin
+        && ParsePrimitiveAssetSpec(primitive_toml, sizeof(primitive_toml) - 1,
+                                   OS_TEXT("standalone.primitive.toml"), primitive)
+        && primitive.schema == 1 && primitive.primitive_type == render::PrimitiveType::Triangles;
+    GLogInfo(u8"Asset planning standalone: models=%s cycles=%s specs=%s",
+             models ? "PASS" : "FAIL", cycles ? "PASS" : "FAIL", specs ? "PASS" : "FAIL");
+    return models && cycles && specs ? 0 : 1;
 }

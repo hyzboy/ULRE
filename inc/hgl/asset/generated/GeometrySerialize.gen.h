@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/scene/vulkan/assets/GeometryAssetSpec.h>
+#include <hgl/scene/assets/GeometryAssetSpec.h>
 #include <hgl/asset/generated/GeometryMeta.gen.h>
 
 namespace hgl::serialize

@@ -6,7 +6,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
-#include <hgl/scene/vulkan/assets/PrimitiveAssetSpec.h>
+#include <hgl/scene/assets/PrimitiveAssetSpec.h>
 #include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>

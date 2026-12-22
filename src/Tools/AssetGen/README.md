@@ -183,7 +183,7 @@ aliases = ["none", "normal", "normal_tangent", "normal_tangent_bitangent"]
 
 [group.Geometry]
 namespace     = "hgl::graph"                            # 结构所在命名空间
-scan          = ["inc/hgl/scene/vulkan/assets/GeometryAssetSpec.h"]  # 目录或单个头文件
+scan          = ["inc/hgl/scene/assets/GeometryAssetSpec.h"]  # 目录或单个头文件
 serialize     = "inc/hgl/asset/generated/GeometrySerialize.gen.h"  # 唯一一份字段遍历
 meta          = "inc/hgl/asset/generated/GeometryMeta.gen.h"       # 属性元数据
 

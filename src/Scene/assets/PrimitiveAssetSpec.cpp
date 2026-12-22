@@ -1,4 +1,4 @@
-#include <hgl/scene/vulkan/assets/PrimitiveAssetFile.h>
+#include <hgl/scene/assets/PrimitiveAssetFile.h>
 #include <hgl/asset/generated/PrimitiveSerialize.gen.h>
 #include <hgl/serialize/TomlCodec.h>
 #include <hgl/serialize/Value.h>

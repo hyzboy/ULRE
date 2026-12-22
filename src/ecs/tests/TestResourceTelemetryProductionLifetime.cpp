@@ -57,7 +57,7 @@
 #include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/scene/vulkan/assets/PrimitiveAssetSpec.h>
+#include <hgl/scene/assets/PrimitiveAssetSpec.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>

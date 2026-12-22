@@ -1,7 +1,7 @@
 #include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/core/ResourceRegistryTransaction.h>
-#include<hgl/scene/vulkan/assets/PrimitiveAssetFile.h>
+#include<hgl/scene/assets/PrimitiveAssetFile.h>
 #include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/asset/AssetURI.h>
 #include<hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>

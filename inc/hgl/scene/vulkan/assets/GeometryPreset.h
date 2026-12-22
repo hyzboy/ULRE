@@ -2,12 +2,13 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include <hgl/scene/vulkan/assets/GeometryAssetSpec.h>
+#include <hgl/scene/assets/GeometryAssetSpec.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 
 namespace hgl::scene
 {
+    class Geometry;
     class GeometryCreater;
 
     /**

@@ -5,6 +5,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/scene/geo/VKGeometry.h>
+#include <hgl/scene/assets/PrimitiveAssetSpec.h>
 #include <hgl/scene/vulkan/assets/GeometryAsset.h>
 #include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/core/ResourceHandle.h>
@@ -15,15 +16,6 @@
 namespace hgl::scene
 {
     class GeometryAsset;
-
-    enum class PrimitiveVariantPurpose : uint8_t
-    {
-        Surface = 0,
-        DepthOnly,
-        ShadowCaster,
-        Picking,
-        Debug
-    };
 
     struct PrimitiveVariant
     {

@@ -2,7 +2,7 @@
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/core/AssetDomainFacade.h>
-#include<hgl/scene/vulkan/assets/GeometryAssetFile.h>
+#include<hgl/scene/assets/GeometryAssetFile.h>
 #include<hgl/scene/vulkan/assets/GeometryPreset.h>
 #include<hgl/asset/AssetURI.h>
 #include<hgl/asset/LoadedFile.h>

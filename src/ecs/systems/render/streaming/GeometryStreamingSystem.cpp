@@ -12,7 +12,7 @@
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/vulkan/assets/GeometryAsset.h>
 #include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
-#include<hgl/scene/vulkan/assets/GeometryAssetFile.h>
+#include<hgl/scene/assets/GeometryAssetFile.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GpuUploadQueue.h>

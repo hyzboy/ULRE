@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/scene/SceneIncludes.h>
+#include<hgl/scene/geo/NTBType.h>
 
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/math/Vector.h>
@@ -13,20 +14,6 @@
 namespace hgl::scene
 {
     class GeometryCreater;
-
-    /**
-     * NTB（法线/切线/副法线）生成类型——几何体 CreateInfo 统一用此声明
-     * 写入格式由 GeometryBuilder 按 VertexAttribBuffer 格式自动选择（与调用方无关）
-     */
-    enum class NTBType
-    {
-        None = 0,               ///< 不生成法线/切线
-        Normal,                 ///< 只有法线
-        NormalTangent,          ///< 法线+切线（切线含 w 分量）
-        NormalTangentBitangent, ///< 法线+切线+副法线
-
-        ENUM_CLASS_RANGE(None, NormalTangentBitangent)
-    };//enum class NTBType
 
     namespace inline_geometry
     {
@@ -822,12 +809,3 @@ namespace hgl::scene
 
     }//namespace inline_geometry
 }//namespace hgl::scene
-
-// ── 枚举登记（拼写与 GUI 说明的唯一真源）─────────────────────────────────────
-
-HGL_ENUM_BEGIN(hgl::scene::NTBType)
-    HGL_ENUM_ITEM_NAME(None,                  "none",                     "不生成法线/切线")
-    HGL_ENUM_ITEM_NAME(Normal,                "normal",                   "只生成法线")
-    HGL_ENUM_ITEM_NAME(NormalTangent,         "normal_tangent",           "法线+切线（切线含 w 分量）")
-    HGL_ENUM_ITEM_NAME(NormalTangentBitangent, "normal_tangent_bitangent", "法线+切线+副法线")
-HGL_ENUM_END(hgl::scene::NTBType)

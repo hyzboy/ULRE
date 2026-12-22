@@ -3,6 +3,7 @@
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/vulkan/assets/GeometryAssetFile.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetSpec.h>
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/log/Log.h>
@@ -174,7 +175,7 @@ namespace hgl::scene
             ? creater->GetVertexFormat()
             : (format_override
                 ? *format_override
-                : GetStandardGeometryVertexFormat(spec.NormalFormat()));
+                : GetStandardGeometryVertexFormat(ToVkFormat(spec.vertex_format.normal)));
 
         // 共享顶点池接管布局时 `format_override` 不生效 ⇒ 身份也不该带格式后缀，
         // 否则同一布局会被拆成多份几何。

@@ -46,7 +46,7 @@
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/vulkan/assets/GeometryAsset.h>
-#include <hgl/scene/vulkan/assets/GeometryAssetSpec.h>
+#include <hgl/scene/assets/GeometryAssetSpec.h>
 #include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/GeometryRetirement.h>
 #include <hgl/scene/geo/VKGeometry.h>
