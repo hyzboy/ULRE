@@ -97,6 +97,9 @@ endif()
 # 需要独占配置时也可以在 src/Tools/TexConv 下直接 cmake（见该目录 CMakeLists 注释）。
 option(ULRE_ENABLE_TEXCONV "Build src/Tools/TexConv (needs ImageMagick + Compressonator)" ON)
 
+# Windows 默认使用原生 GDI 位图字体；开启后改用 FreeType（需要可用的 Freetype CMake 包，例如 vcpkg install freetype）。
+option(ULRE_WIN32_FREETYPE "Use FreeType instead of Win32 GDI for bitmap fonts on Windows" OFF)
+
 # ── Optional diagnostics ──────────────────────────────────────────────────────
 # These switches remove diagnostic implementations/instrumentation from the
 # engine build, not just their runtime entry points. Defaults preserve the

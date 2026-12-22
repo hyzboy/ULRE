@@ -28,7 +28,12 @@ set(SG_FONT_FREETYPE_SOURCES
     "${ULRE_MODULE_MANIFEST_REPO_ROOT}/src/Scene/font/FontDataSourceFreeType.cpp"
     "${ULRE_MODULE_MANIFEST_REPO_ROOT}/src/Scene/font/FontDataSourceFreeType.h")
 if(WIN32)
-    list(REMOVE_ITEM SG_VULKAN_ENABLED_FILES ${SG_FONT_FREETYPE_SOURCES})
+    if(ULRE_WIN32_FREETYPE)
+        list(REMOVE_ITEM SG_VULKAN_ENABLED_FILES ${SG_FONT_WIN_SOURCES})
+        find_package(Freetype REQUIRED)
+    else()
+        list(REMOVE_ITEM SG_VULKAN_ENABLED_FILES ${SG_FONT_FREETYPE_SOURCES})
+    endif()
 else()
     list(REMOVE_ITEM SG_VULKAN_ENABLED_FILES ${SG_FONT_WIN_SOURCES})
     find_package(PkgConfig REQUIRED)
@@ -103,7 +108,9 @@ target_link_libraries(ULRE.Scene.Vulkan
         CMMath
         ULRE.Debug)
 
-if(NOT WIN32)
+if(WIN32 AND ULRE_WIN32_FREETYPE)
+    target_link_libraries(ULRE.Scene.Vulkan PRIVATE Freetype::Freetype)
+elseif(NOT WIN32)
     target_link_libraries(ULRE.Scene.Vulkan PRIVATE ${FREETYPE_LIBRARIES})
 endif()
 

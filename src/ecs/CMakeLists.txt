@@ -858,6 +858,9 @@ add_ecs_test(TestRenderableBuilderDataRow tests/TestRenderableBuilderDataRow.cpp
 
 # 矩形(RECT)文本排版：折行 / 单词边界 / 省略号 / 高度裁剪 / 纯测量 / 组件接口。
 add_ecs_test(TestTextRectLayout tests/TestTextRectLayout.cpp)
+if(WIN32 AND ULRE_WIN32_FREETYPE)
+    add_ecs_test(TestFontSourceFreeType tests/TestFontSourceFreeType.cpp)
+endif()
 
 # 单色点阵字体源（VGA8.F16 8x16、FM-T-437.F08 8x8 等）：参数化宽高加载与度量。
 add_ecs_test(TestMonoBitmapFontSource tests/TestMonoBitmapFontSource.cpp)
@@ -3149,6 +3152,16 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextRectLayout
         PROPERTIES LABELS "ecs;resource_handle;font" TIMEOUT 120)
+
+    if(WIN32 AND ULRE_WIN32_FREETYPE)
+        add_test(
+            NAME TestFontSourceFreeType
+            COMMAND TestFontSourceFreeType
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestFontSourceFreeType
+            PROPERTIES LABELS "ecs;font;freetype" TIMEOUT 120)
+    endif()
 
     # rh4-material-textures：材质纹理只存句柄（读源码做契约校验 + 无设备行为）
     add_test(
