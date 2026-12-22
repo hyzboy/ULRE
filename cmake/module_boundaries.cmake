@@ -30,6 +30,24 @@ ulre_assert_no_link(ULRE.ECS.Render.Vulkan "${_ulre_no_assembly_upward}")
 # 组装层自身也不得向上链接 Runtime/Engine/Work 等聚合目标；仅允许其声明的基础模块。
 ulre_assert_no_link(ULRE.WorldAssembly "ULRE::(Runtime|Engine)|ULRE\\.(Work|Runtime|Engine|ModuleBoundaryCheck)")
 
+# Future domain targets are checked as soon as their target exists. Missing
+# targets are allowed so each migration package can introduce its own boundary.
+function(_ulre_assert_optional_no_link target forbidden)
+    if(TARGET ${target})
+        ulre_assert_no_link(${target} "${forbidden}")
+    endif()
+endfunction()
+
+# Data planning must remain usable by offline tools without device/runtime layers.
+_ulre_assert_optional_no_link(ULRE.Asset.Data "ULRE\\.(Scene\\.(Vulkan)|ECS|Render\\.(Vulkan|DebugBridge)|ShaderCompiler|ShaderProgramBuild)|${_ulre_no_assembly_upward}")
+_ulre_assert_optional_no_link(ULRE.Asset.Runtime "ULRE\\.(Scene\\.Vulkan|ECS|Render\\.(Vulkan|DebugBridge)|ShaderCompiler|ShaderProgramBuild)|${_ulre_no_assembly_upward}")
+_ulre_assert_optional_no_link(ULRE.World.Core "ULRE\\.(Render\\.|Scene\\.|ECS\\.Render|ShaderCompiler|ShaderProgramBuild)|Jolt::|${_ulre_no_assembly_upward}")
+_ulre_assert_optional_no_link(ULRE.World.Physics "ULRE\\.(Render\\.|Scene\\.|ECS\\.Render)|${_ulre_no_assembly_upward}")
+_ulre_assert_optional_no_link(ULRE.Render.Planning "ULRE\\.(ECS|Scene\\.Vulkan|Render\\.(Vulkan|DebugBridge)|ShaderCompiler|ShaderProgramBuild)|${_ulre_no_assembly_upward}")
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/architecture_transitions.cmake")
+ulre_check_architecture_transitions()
+
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     set(_boundary_script "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_module_boundaries.py")
