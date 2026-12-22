@@ -34,6 +34,7 @@
 #include<hgl/ecs/support/render/WorldRenderData.h>
 #include<hgl/ecs/support/render/WorldGPUResources.h>
 #include<hgl/ecs/support/render/WorldRenderRunner.h>
+#include<hgl/ecs/support/render/GeometryBindingAdapter.h>
 #include<hgl/ecs/support/render/WorldRenderPipelineRegistry.h>
 #include<hgl/ecs/support/render/WorldRenderEnvironment.h>
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
@@ -148,6 +149,9 @@ namespace hgl
 
             // 渲染执行器与调度器（渲染帧生命周期、Pass 调度、阶段驱动与帧缓存）
             WorldRenderRunner render_runner;
+
+            // 世界私有的几何注册表绑定/份额/借用适配器
+            GeometryBindingAdapter geometry_bindings;
 
             WorldRenderPipelineRegistry render_pipeline_registry;
 
@@ -307,6 +311,8 @@ namespace hgl
 
             WorldRenderRunner &Runner() { return render_runner; }
             const WorldRenderRunner &Runner() const { return render_runner; }
+            GeometryBindingAdapter &GeometryBindings() { return geometry_bindings; }
+            const GeometryBindingAdapter &GeometryBindings() const { return geometry_bindings; }
 
             // ========== GPU 设备和资源接口（Phase 1 新增） ==========
 

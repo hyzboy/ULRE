@@ -6,9 +6,8 @@
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/core/ResourceHandle.h>
-#include<hgl/core/ResourceBorrow.h>
-#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/ecs/support/render/GeometryBindingAdapter.h>
 #include<cstdint>
 #include<utility>
 #include <hgl/render/vulkan/VkFwd.h>
@@ -66,25 +65,9 @@ namespace hgl::ecs
         hgl::PrimitiveHandle primitive_handle;
         const hgl::scene::PrimitiveAsset *inline_asset = nullptr;
 
-        /**
-         * 注册表来源的**消费者份额**（c43d）：跨帧持有必须有它，否则管理侧
-         * 单条退休看不到「这个实体还在用」。
-         *
-         * 只在 `primitive_handle` 路径成立；解绑 / 换绑 / 组件卸载即归还。
-         * 注册表可用却取不到份额 ⇒ 绑定不成立（fail-closed），不得只存句柄。
-         * 无注册表上下文（工具/单测直接摆句柄）保持改造前的惰性 token 行为。
-         */
-        hgl::ResourceHolderShare<hgl::PrimitiveAssetTag> primitive_share;
-
         uint32_t primitiveVariantIndex = 0;
         hgl::scene::PrimitiveVariantPurpose primitiveVariantPurpose =
             hgl::scene::PrimitiveVariantPurpose::Surface;
-
-        /// 几何/变体变化 ⇒ 同实体 slot 上按-pass 解析出的运行期管线不再可信（A5b：管线缓存归 slot）
-        void InvalidateOwnerRuntimePipeline();
-
-        /// 资产绑定变化后的统一通知（材质授权代前进 + 主帧拓扑变更）
-        void NotifyAssetBindingChanged();
 
     public:
 
@@ -123,72 +106,13 @@ namespace hgl::ecs
         /// 当前资产的代际句柄；内联资产 / 未绑定时为无效句柄。
         hgl::PrimitiveHandle GetPrimitiveHandle() const { return primitive_handle; }
 
-        /**
-         * 图元资产的**瞬态读取视图**（rh4-pc-4d）：两种互斥来源的统一包装。
-         *
-         *  · 注册表路径：内含 `ResourceBorrow` 租约 —— 视图存活期间载荷不会被物理
-         *    回收，析构自动归还；句柄失效（Clear / 换代 / 域关闭）⇒ 空视图。
-         *  · 内联路径：转发调用方自持的资产指针，寿命仍由所有权契约保证（见
-         *    `SetPrimitiveAsset` 的指针稳定性说明）。内联资产是轻量同步来源，
-         *    不强行入表，行为与改造前一致。
-         *
-         * 只可移动、不可拷贝（租约不可复制）。`Get()` 取得的裸指针**只在视图存活
-         * 期内有效**，不得留存到视图析构之后 —— 这正是旧 `GetPrimitiveAsset()`
-         * 裸指针逃逸口的封闭方式。
-         */
-        class PrimitiveAssetView
-        {
-            hgl::ResourceBorrow<hgl::PrimitiveAssetTag, hgl::scene::PrimitiveAsset> borrow;
-            const hgl::scene::PrimitiveAsset *inline_asset = nullptr;
+        /// Compatibility name for the adapter-owned transient borrow view.
+        using PrimitiveAssetView = GeometryBindingAdapter::PrimitiveAssetView;
 
-        public:
-
-            PrimitiveAssetView() = default;
-
-            explicit PrimitiveAssetView(hgl::ResourceBorrow<hgl::PrimitiveAssetTag, hgl::scene::PrimitiveAsset> &&lease)
-                : borrow(std::move(lease)) {}
-
-            explicit PrimitiveAssetView(const hgl::scene::PrimitiveAsset *asset)
-                : inline_asset(asset) {}
-
-            PrimitiveAssetView(const PrimitiveAssetView &) = delete;
-            PrimitiveAssetView &operator=(const PrimitiveAssetView &) = delete;
-
-            PrimitiveAssetView(PrimitiveAssetView &&other) noexcept
-                : borrow(std::move(other.borrow)), inline_asset(other.inline_asset)
-            {
-                other.inline_asset = nullptr;
-            }
-
-            PrimitiveAssetView &operator=(PrimitiveAssetView &&other) noexcept
-            {
-                if (this != &other)
-                {
-                    borrow = std::move(other.borrow);
-                    inline_asset = other.inline_asset;
-                    other.inline_asset = nullptr;
-                }
-                return *this;
-            }
-
-            /// 两来源互斥：租约成功时必有载荷，否则只剩内联指针（可为 nullptr）。
-            const hgl::scene::PrimitiveAsset *Get() const
-            {
-                return borrow.Get() ? borrow.Get() : inline_asset;
-            }
-
-            explicit operator bool() const { return Get() != nullptr; }
-            const hgl::scene::PrimitiveAsset *operator->() const { return Get(); }
-        };
-
-        /**
-         * 唯一读取入口：句柄优先经注册表**作用域借用**（失效 ⇒ 空视图），否则
-         * 转发内联资产。每次都解析而不是缓存裸指针 —— 缓存等于把悬空风险重新请回来。
-         * 返回值是瞬态视图：调用方在其存活期内提取所需值，不得留存裸指针。
-         */
+        /// Delegates to this world's GeometryBindingAdapter; never caches a raw pointer.
         PrimitiveAssetView BorrowPrimitiveAsset() const;
 
-        /// 为跨帧捕获等消费者发行一份受管份额；内联资产或注册表不可用/已关闭时失败。
+        /// Delegates to the world's binding adapter for cross-frame consumers.
         bool AcquirePrimitiveAssetShare(hgl::ResourceHolderShare<hgl::PrimitiveAssetTag> &out_share) const;
 
         void ClearPrimitiveAsset() { SetPrimitiveAsset(nullptr); }

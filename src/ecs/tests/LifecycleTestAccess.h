@@ -21,6 +21,7 @@
 #include <hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/EnvironmentAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
+#include <hgl/ecs/support/render/GeometryBindingAdapter.h>
 #include <hgl/scene/vulkan/assets/ModelAsset.h>
 #include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
@@ -44,6 +45,19 @@ namespace hgl::scene
     struct PrimitiveAssetRegistryTestAccess
     {
         static void Clear(PrimitiveAssetRegistry &registry) { registry.Clear(); }
+
+        /// 测试专用：入表一条默认图元载荷，取得真实代际句柄（生产零调用）。
+        static PrimitiveHandle RegisterDefault(PrimitiveAssetRegistry &registry)
+        {
+            PrimitiveAssetRegistry::Entry *entry = new PrimitiveAssetRegistry::Entry;
+            entry->resource_id = U8_TEXT("binding_adapter_test");
+            if (!registry.RegisterEntry(entry))
+            {
+                delete entry;
+                return PrimitiveHandle();
+            }
+            return entry->handle;
+        }
     };
 
     struct EnvironmentAssetRegistryTestAccess
@@ -87,6 +101,18 @@ namespace hgl::scene
         }
     };
 }//namespace hgl::scene
+
+namespace hgl::ecs
+{
+    struct GeometryBindingAdapterTestAccess
+    {
+        static void SetRegistry(GeometryBindingAdapter &adapter,
+                                ::hgl::scene::PrimitiveAssetRegistry *registry)
+        {
+            adapter.test_registry = registry;
+        }
+    };
+}//namespace hgl::ecs
 
 namespace hgl::mtl
 {

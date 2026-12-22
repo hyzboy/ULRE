@@ -922,10 +922,11 @@ namespace
     // ── PC4D：消费端迁移的源码契约（零裸 getter 持 + 视图借用）────────────────
     void TestConsumerBorrowSourceContract()
     {
-        AnsiString reg_hdr, geo_hdr, geo_src;
+        AnsiString reg_hdr, geo_hdr, geo_src, adapter_src;
         if (!ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h"), reg_hdr)
             || !ReadSource(OS_TEXT("inc/hgl/ecs/components/GeometryData.h"), geo_hdr)
-            || !ReadSource(OS_TEXT("src/ecs/components/GeometryData.cpp"), geo_src))
+            || !ReadSource(OS_TEXT("src/ecs/components/GeometryData.cpp"), geo_src)
+            || !ReadSource(OS_TEXT("src/ecs/support/render/GeometryBindingAdapter.cpp"), adapter_src))
         {
             Check(false, "PC4D 核心源文件必须可读（从仓库根运行本测试）");
             return;
@@ -939,10 +940,10 @@ namespace
               "PC4D GeometryData 必须移除裸 getter 声明");
         Check(ContainsToken(geo_hdr, "PrimitiveAssetView BorrowPrimitiveAsset() const"),
               "PC4D GeometryData 必须暴露视图读取入口");
-        // R3-a：句柄路径改为经「既有份额凭据」的受控借用入口；普通句柄入口仍在，
-        // 但它会在受理退休后拒绝，因此生产路径必须用带凭据的那个。
-        Check(ContainsToken(geo_src, "registry->BorrowPrimitiveForShare(primitive_handle, primitive_share)"),
-              "PC4D 句柄路径必须经注册表的份额凭据借用入口");
+        // R3-a/R31：份额凭据借用已移至世界执行适配；普通句柄入口仍在，
+        // 但生产路径必须经适配器持有的既有份额凭据借用。
+        Check(ContainsToken(adapter_src, "registry->BorrowPrimitiveForShare(handle, (*entry)->share)"),
+              "PC4D 句柄路径必须经注册表的份额凭据借用入口（执行适配）");
         Check(ContainsToken(reg_hdr, "PrimitiveBorrow BorrowPrimitiveForShare("),
               "R3-a 注册表必须暴露既有份额持有者的借用入口");
         Check(ContainsToken(geo_src, "const auto view = BorrowPrimitiveAsset();"),
@@ -1165,9 +1166,11 @@ namespace
               "IC 内联回落后载荷必须可读");
 
         // 4) 统一入口的源码契约：先分类后落内联，且双路径各自保留去重短路。
-        AnsiString geo_src, geo_hdr;
+        AnsiString geo_src, geo_hdr, adapter_src, adapter_hdr;
         if (!ReadSource(OS_TEXT("src/ecs/components/GeometryData.cpp"), geo_src)
-            || !ReadSource(OS_TEXT("inc/hgl/ecs/components/GeometryData.h"), geo_hdr))
+            || !ReadSource(OS_TEXT("inc/hgl/ecs/components/GeometryData.h"), geo_hdr)
+            || !ReadSource(OS_TEXT("src/ecs/support/render/GeometryBindingAdapter.cpp"), adapter_src)
+            || !ReadSource(OS_TEXT("inc/hgl/ecs/support/render/GeometryBindingAdapter.h"), adapter_hdr))
         {
             Check(false, "IC GeometryData 源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1185,12 +1188,17 @@ namespace
         Check(ContainsToken(geo_src, "if (inline_asset == asset && !primitive_handle.IsValid())"),
               "IC 内联路径必须保留同指针去重（逐帧调用不得造假重建）");
         Check(ContainsToken(geo_src, "if (primitive_handle == handle && inline_asset == nullptr")
-           && ContainsToken(geo_src, "&& (!handle.IsValid() || primitive_share.IsValid()))"),
+           && ContainsToken(geo_src, "&& (!handle.IsValid() || bindings.HasShare(entity_id, handle)))"),
               "IC 句柄路径去重必须以「已有份额证明」为前提（失败后可重试，不得吞掉重绑）");
-        Check(ContainsToken(geo_src, "registry->AcquireShare(handle, next_share)"),
+        Check(ContainsToken(adapter_src, "registry->AcquireShare(requested, next_share)"),
               "C43D 句柄绑定必须取得消费者份额（跨帧持有不得无保护）");
-        Check(ContainsToken(geo_hdr, "ResourceHolderShare<hgl::PrimitiveAssetTag> primitive_share;"),
-              "C43D 组件必须持有图元消费者份额成员");
+        Check(ContainsToken(adapter_hdr, "hgl::ResourceHolderShare<hgl::PrimitiveAssetTag> share;"),
+              "R31 世界执行适配必须持有图元消费者份额");
+        Check(!ContainsToken(geo_hdr, "primitive_share"),
+              "R31 GeometryData 不得再持有注册表份额成员");
+        Check(ContainsToken(geo_src, "bindings.BindRegistry(entity_id, handle)")
+           && ContainsToken(geo_src, "GeometryBindings().NotifyBindingChanged(owner->GetEntityID())"),
+              "R31 绑定、份额与失效通知必须委托世界执行适配");
         Check(ContainsToken(geo_hdr, "void SetPrimitiveAssetHandle("),
               "IC 头文件必须显式暴露句柄入口（需要注册表身份时的指定路径）");
 
@@ -1436,6 +1444,119 @@ namespace
               "C43C-T1 借用归还后载荷必须交回一次（实际凭据，而非计数推断）");
     }
 
+    // ── R31：执行适配器的份额生命周期（无需设备）────────────────────────────
+    void TestGeometryBindingAdapterLifecycle()
+    {
+        using PrimitiveTag = hgl::PrimitiveAssetTag;
+        using HolderRegistry = hgl::ResourceHolderRegistry<PrimitiveTag>;
+        using AdapterAccess = hgl::ecs::GeometryBindingAdapterTestAccess;
+
+        HolderRegistry holders;
+        hgl::scene::PrimitiveAssetRegistry registry;
+        registry.SetHolders(&holders);
+
+        const PrimitiveHandle first = PrimitiveAssetRegistryTestAccess::RegisterDefault(registry);
+        const PrimitiveHandle second = PrimitiveAssetRegistryTestAccess::RegisterDefault(registry);
+        if (!Check(first.IsValid() && second.IsValid() && first != second,
+                   "R31 注册两条真实图元句柄必须成功且身份不同"))
+            return;
+
+        GeometryBindingAdapter adapter;
+        AdapterAccess::SetRegistry(adapter, &registry);
+
+        const EntityID entity_a(1);
+        const EntityID entity_b(2);
+
+        Check(adapter.BindRegistry(entity_a, first) == first
+           && adapter.HasShare(entity_a, first)
+           && adapter.GetBindingCount() == 1
+           && holders.LiveShareCount() == 1,
+              "R31 绑定注册表句柄必须建立一个份额");
+
+        hgl::scene::PrimitiveAsset inline_asset;
+        {
+            const auto inline_view = adapter.Borrow(EntityID(3), PrimitiveHandle(), &inline_asset);
+            Check(inline_view.Get() == &inline_asset
+               && holders.LiveShareCount() == 1,
+                  "R31 内联绑定不得获取注册表份额且载荷保持不变");
+        }
+
+        Check(adapter.BindRegistry(entity_a, second) == second
+           && adapter.HasShare(entity_a, second)
+           && !adapter.HasShare(entity_a, first)
+           && adapter.GetBindingCount() == 1
+           && holders.LiveShareCount() == 1,
+              "R31 切换句柄必须归还旧份额一次并只保留新份额");
+
+        {
+            const auto stale_view = adapter.Borrow(entity_a, first, nullptr);
+            Check(stale_view.Get() == nullptr,
+                  "R31 切换后的旧句柄借用必须失败");
+        }
+
+        {
+            const auto view = adapter.Borrow(entity_a, second, nullptr);
+            Check(view.Get() == registry.Resolve(second),
+                  "R31 当前份额持有者必须能取得有效借用视图");
+        }
+
+        Check(adapter.BindRegistry(entity_b, first) == first
+           && holders.LiveShareCount() == 2,
+              "R31 多实体绑定须各自持有独立份额");
+
+        Check(adapter.BindRegistry(entity_a, PrimitiveHandle()) == PrimitiveHandle()
+           && !adapter.HasBinding(entity_a)
+           && holders.LiveShareCount() == 1,
+              "R31 解绑必须归还份额并清空绑定");
+
+        adapter.ReleaseBinding(entity_b, false);
+        adapter.ReleaseBinding(entity_b, false);
+        Check(!adapter.HasBinding(entity_b)
+           && adapter.GetBindingCount() == 0
+           && holders.LiveShareCount() == 0,
+              "R31 实体销毁/组件摘除重复释放必须幂等且只归还一次");
+
+        const EntityID retired_entity(4);
+        Check(adapter.BindRegistry(retired_entity, first) == first
+           && holders.LiveShareCount() == 1,
+              "R31 退休前绑定必须持份额");
+
+        Check(registry.RequestRelease(first) == RetireAcceptStatus::Accepted,
+              "R31 持有份额时退休请求必须被受理");
+        Check(registry.PumpRetirement() == 0,
+              "R31 仍有份额时条目必须推迟回收");
+
+        Check(adapter.BindRegistry(retired_entity, first) == PrimitiveHandle()
+           && !adapter.HasBinding(retired_entity)
+           && holders.LiveShareCount() == 0,
+              "R31 已受理退休的旧句柄不得重新绑定且旧份额须归还");
+
+        Check(registry.PumpRetirement() == 1
+           && registry.Resolve(first) == nullptr,
+              "R31 份额归零后旧代条目必须被回收");
+
+        const PrimitiveHandle next_generation = PrimitiveAssetRegistryTestAccess::RegisterDefault(registry);
+        Check(next_generation.IsValid() && next_generation != first,
+              "R31 换代必须产生新的有效句柄");
+        Check(next_generation.Index() == first.Index()
+           && next_generation.Generation() != first.Generation(),
+              "R31 测试须覆盖同槽换代");
+
+        Check(adapter.BindRegistry(retired_entity, first) == PrimitiveHandle()
+           && !adapter.HasBinding(retired_entity)
+           && adapter.Borrow(retired_entity, first, nullptr).Get() == nullptr,
+              "R31 换代后旧句柄绑定与借用必须均被拒绝");
+
+        Check(adapter.BindRegistry(retired_entity, next_generation) == next_generation
+           && adapter.Borrow(retired_entity, next_generation, nullptr).Get()
+              == registry.Resolve(next_generation),
+              "R31 换代后新句柄必须可绑定和借用");
+
+        adapter.Clear();
+        Check(adapter.GetBindingCount() == 0 && holders.LiveShareCount() == 0,
+              "R31 Clear 必须归还全部适配器份额");
+    }
+
     // ── C45B：释放失败责任可跨析构移交（结构契约 + 编译期返回类型）──────────
     void TestReleaseResponsibilityContract()
     {
@@ -1517,6 +1638,7 @@ int main()
     TestRetirementQueueBasics();
     TestRetirementSourceContract();
     TestBorrowIdentityInvalidationTrap();
+    TestGeometryBindingAdapterLifecycle();
     TestReleaseResponsibilityContract();
 
     if (g_failed != 0)

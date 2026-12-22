@@ -67,6 +67,7 @@ namespace hgl
             , render_data(&render_environment, &render_runner, name, this)
             , gpu_resources(&render_environment, &entity_render_state, &render_data, name)
             , render_runner(this)
+            , geometry_bindings(this)
         {
             RegisterRenderSystemGroups(system_registry);
 
@@ -459,6 +460,7 @@ namespace hgl
 
                 system_registry.ClearRegistrations();
                 ClearComponentPools();
+                geometry_bindings.Clear();
                 system_registry.ClearElementIndex();
                 system_registry.ClearDependencies();
                 system_registry.ResetComponentDrivenGroups();
@@ -497,6 +499,7 @@ namespace hgl
             system_registry.ShutdownSystems();
 
             ClearComponentPools();
+            geometry_bindings.Clear();
             system_registry.ResetComponentDrivenGroups();
             spatial_state.Clear();
 
