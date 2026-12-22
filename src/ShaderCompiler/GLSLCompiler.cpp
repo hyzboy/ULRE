@@ -5,11 +5,11 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/type/StringList.h>
 #include<hgl/filesystem/FileSystem.h>
+#include<hgl/filesystem/Path.h>
 #include<hgl/log/Logger.h>
 #include<hgl/render/contracts/DescriptorSetTypeDef.h>
 #include<hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
 #include<hgl/mtl/contract/ShaderGenPhysicalDeviceProfileJson.h>
-#include<hgl/mtl/ShaderLibraryPath.h>
 #include <hgl/scene/assets/ShaderLibrarySource.h>
 #include<hgl/mtl/ShaderCompilerProfileAPI.h>
 #include "ShaderReflectionData.h"

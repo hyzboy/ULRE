@@ -23,9 +23,9 @@ ulre_module_manifest_to_abs(SHADERCOMPILER_FILES ${ULRE_SHADER_COMPILER_FILES})
 add_cm_library(ULRE.ShaderCompiler "ULRE" ""
     ${SHADERCOMPILER_FILES})
 
-# 桥的插件侧契约：SPVData / 设备 profile / 插件接口 ABI 全在契约层与数据面。
+# 桥的插件侧 ABI 与设备 profile 由契约层提供；ShaderLibrary 根由资产层提供。
+# 不直接链接材质数据；Scene.Assets 的公开 ShaderLibrary registry API 会传递该依赖。
 target_link_libraries(ULRE.ShaderCompiler PUBLIC ULRE.ShaderRuntimeContract
-                                                 ULRE.ShaderMaterialData
                                                  ULRE.Scene.Assets
                                                  ULRE.Debug)
 
