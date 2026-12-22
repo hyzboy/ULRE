@@ -5,6 +5,7 @@
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
+#include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
 #include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
@@ -57,23 +58,55 @@ namespace hgl::ecs
 
             void CollectPrimitiveEntities(ECSContext *world, ValueArray<Entity *> &entities)
             {
+                pass_prepare::PassCandidateExtractionInputs inputs{};
+
                 ValueArray<GeometryData *> geometry_rows;
                 world->GetComponents<GeometryData>(geometry_rows);
-                for (GeometryData *geometry : geometry_rows)
-                    if (geometry && geometry->GetOwner())
-                        entities.Add(geometry->GetOwner());
-
-                ValueArray<EntityID> carrier_ids;
-                world->ForEachAliveEntity([&carrier_ids](const Entity *alive)
+                const int geometry_count = geometry_rows.GetCount();
+                inputs.geometry_rows.Reserve(geometry_count);
+                for (int i = 0; i < geometry_count; ++i)
                 {
-                    if (alive && !alive->GetComponent<GeometryData>()
-                     && (alive->GetComponent<GPUModelRefComponent>()
-                         || alive->GetComponent<GPUInstancedModelBatchComponent>()))
-                        carrier_ids.Add(alive->GetEntityID());
+                    const GeometryData *geometry = geometry_rows[i];
+                    const Entity *owner = geometry ? geometry->GetOwner() : nullptr;
+
+                    pass_prepare::PassCandidateGeometryRow row{};
+                    row.owner_present = owner != nullptr;
+                    if (owner)
+                    {
+                        row.owner = owner->GetEntityID();
+                        const Entity *resolved = world->GetEntity(row.owner);
+                        row.resolved_generation = resolved
+                            ? resolved->GetEntityID().generation : 0u;
+                    }
+                    inputs.geometry_rows.Add(row);
+                }
+
+                world->ForEachAliveEntity([&inputs](const Entity *alive)
+                {
+                    if (!alive)
+                        return;
+
+                    pass_prepare::PassCandidateAliveEntity row{};
+                    row.id = alive->GetEntityID();
+                    row.resolved_generation = row.id.generation;
+                    row.has_geometry_component =
+                        alive->GetComponent<GeometryData>() != nullptr;
+                    row.has_gpu_model_ref =
+                        alive->GetComponent<GPUModelRefComponent>() != nullptr;
+                    row.has_gpu_instanced_batch =
+                        alive->GetComponent<GPUInstancedModelBatchComponent>() != nullptr;
+                    inputs.alive_entities.Add(row);
                 });
-                for (EntityID id : carrier_ids)
-                    if (Entity *carrier = world->GetEntity(id))
-                        entities.Add(carrier);
+
+                pass_prepare::PassCandidateExtractionResult result{};
+                pass_prepare::ExtractPassCandidates(inputs, result);
+
+                const int candidate_count = result.candidates.GetCount();
+                for (int i = 0; i < candidate_count; ++i)
+                {
+                    if (Entity *entity = world->GetEntity(result.candidates[i].entity_id))
+                        entities.Add(entity);
+                }
             }
 
             void ResolveMaterialFacts(ECSContext *world, EntityID entity_id,

@@ -25,8 +25,9 @@ namespace hgl::ecs
      *   · 失效代数：主帧拓扑修订、材质授权代、物化代际、RT 附件绑定修订、ambient
      *     provider 身份；
      *   · 实体事实：组件集合位掩码 + `StrategyFacts`、transform 有效性、mobility 匹配、
-     *     模板准备/模板可用状态、材质/纹理行号。收集判定只由 `EvaluateRenderNeed`
-     *     给出；无材质来源不是剔除条件，而是 `RenderNeed::FallbackMaterial`。
+     *     模板准备/模板可用状态、几何/材质待就绪标记、材质/纹理行号。收集判定只由
+     *     `EvaluateRenderNeed` 给出；无材质来源不是剔除条件，而是
+     *     `RenderNeed::FallbackMaterial`。
      *
      * 输出：
      *   · 按原遍历顺序记录每个候选的 `PassPrepareItem`（决定、需求位、跳过原因、
@@ -131,6 +132,8 @@ namespace hgl::ecs
             bool mobility_matches = true;
             bool template_preparation_failed = false;
             bool model_template_available = true;
+            bool pending_geometry_resource = false;
+            bool pending_material_resource = false;
             uint32_t material_id = 0u;
             uint32_t texture_id = 0u;
         };
@@ -146,6 +149,8 @@ namespace hgl::ecs
             uint32_t material_id = 0u;
             uint32_t texture_id = 0u;
             bool template_carrier = false;
+            bool pending_geometry_resource = false;
+            bool pending_material_resource = false;
         };
 
         struct PassPrepareResult
@@ -328,6 +333,8 @@ namespace hgl::ecs
             item.material_id = input.material_id;
             item.texture_id = input.texture_id;
             item.template_carrier = input.template_carrier;
+            item.pending_geometry_resource = input.pending_geometry_resource;
+            item.pending_material_resource = input.pending_material_resource;
             return item;
         }
 

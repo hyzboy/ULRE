@@ -131,6 +131,7 @@ set(ULRE_ECS_RENDER_HEADERS
     "inc/hgl/ecs/core/render/ScenePipelineMode.h"
     "inc/hgl/ecs/core/render/FixedSyncEdgeLedger.h"
     "inc/hgl/ecs/core/RenderPassScopeState.h"
+    "inc/hgl/ecs/support/pipeline/PassCandidateExtractor.h"
     "inc/hgl/ecs/support/pipeline/PassPrepareContract.h"
     "inc/hgl/ecs/support/pipeline/RenderStrategyTable.h"
     "inc/hgl/ecs/support/pipeline/RenderStrategyParity.h"

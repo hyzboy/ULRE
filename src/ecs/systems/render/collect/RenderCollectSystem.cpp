@@ -2,6 +2,7 @@
 #include<hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include "RenderCollectInternal.h"
 #include<hgl/ecs/support/pipeline/RenderStrategyParity.h>
+#include<hgl/ecs/support/pipeline/PassCandidateExtractor.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/pipeline/RenderResource.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -137,45 +138,54 @@ namespace hgl::ecs
         /// 实体 + 世界 ⇒ 收集策略（表是唯一判据）
         CollectStrategy EvaluateCollectStrategy(ECSContext *world,const Entity *owner)
         {
-            CollectStrategy out;
+            pass_prepare::PassVisibilityContext context{};
+            context.shadow_pass = world->Runner().PassScope().IsShadowPass();
+            context.has_shadow_origin = world->Runner().PassScope().HasShadowOrigin();
+            if (context.has_shadow_origin)
+                context.shadow_origin = world->Runner().PassScope().ShadowOrigin();
 
-            const bool template_carrier = IsModelTemplateCarrier(owner);
-            const bool shadow_pass = world->Runner().PassScope().IsShadowPass();
-            const bool spatial_visible = owner ? world->Spatial().IsEntityVisible(owner->GetEntityID()) : false;
-            const bool main_pass_suppressed = owner
-                ? world->Spatial().IsEntityMainPassSuppressed(owner->GetEntityID()) : false;
-
-            out.facts.entity_visible      = spatial_visible && (shadow_pass || !main_pass_suppressed);
-            out.facts.has_owner           = (owner != nullptr);
-            out.facts.renderable          = template_carrier || CanRender(owner);
-            out.facts.has_material_source = template_carrier || HasAnyMaterialSource(owner);
-            out.facts.cast_shadow         = CanCastShadow(owner);
-            out.facts.receive_shadow      = CanReceiveShadow(owner);
-            out.facts.shadow_pass         = shadow_pass;
-
-            if (out.facts.shadow_pass && owner)
+            pass_prepare::PassEntityFactSnapshot snapshot{};
+            snapshot.has_owner = owner != nullptr;
+            if (owner)
             {
-                const float max_dist = GetShadowMaxDistance(owner);
+                const EntityID entity_id = owner->GetEntityID();
+                snapshot.entity_index = entity_id.index;
+                snapshot.entity_generation = entity_id.generation;
+                snapshot.component_mask = owner->BuildComponentMask();
+                snapshot.template_carrier = IsModelTemplateCarrier(owner);
+                snapshot.spatial_visible = world->Spatial().IsEntityVisible(entity_id);
+                snapshot.main_pass_suppressed =
+                    world->Spatial().IsEntityMainPassSuppressed(entity_id);
+                snapshot.renderable = CanRender(owner);
+                snapshot.has_material_source = HasAnyMaterialSource(owner);
+                snapshot.cast_shadow = CanCastShadow(owner);
+                snapshot.receive_shadow = CanReceiveShadow(owner);
 
-                if (max_dist > 0.0f && world->Runner().PassScope().HasShadowOrigin())
+                if (context.shadow_pass)
                 {
-                    const TransformAccessor transform =
-                        world->Spatial().GetTransformByEntity(owner->GetEntityID());
-
-                    if (transform.IsValid())
+                    snapshot.shadow_max_distance = GetShadowMaxDistance(owner);
+                    if (snapshot.shadow_max_distance > 0.0f
+                     && context.has_shadow_origin)
                     {
-                        const glm::vec3 diff =
-                            transform.GetWorldPosition() - world->Runner().PassScope().ShadowOrigin();
-
-                        out.in_shadow_range = glm::dot(diff,diff) <= max_dist * max_dist;
+                        const TransformAccessor transform =
+                            world->Spatial().GetTransformByEntity(entity_id);
+                        snapshot.transform_valid = transform.IsValid();
+                        if (transform.IsValid())
+                        {
+                            snapshot.has_world_position = true;
+                            snapshot.world_position = transform.GetWorldPosition();
+                        }
                     }
                 }
             }
 
-            out.facts.in_shadow_range = out.in_shadow_range;
-            out.needs = EvaluateRenderNeed(owner ? owner->BuildComponentMask() : 0u,
-                                           out.facts.ToMask());
+            const pass_prepare::PassStrategyEvaluation evaluation =
+                pass_prepare::EvaluatePassStrategy(context, snapshot);
 
+            CollectStrategy out;
+            out.needs = evaluation.needs;
+            out.facts = evaluation.prepare_input.facts;
+            out.in_shadow_range = evaluation.in_shadow_range;
             return out;
         }
     }
