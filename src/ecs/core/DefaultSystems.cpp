@@ -4,22 +4,13 @@
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/render/vulkan/SystemGroupInstallers.h>
 #include <hgl/ecs/render/vulkan/TextGroupInstaller.h>
+#include <hgl/ecs/render/vulkan/LineGroupInstaller.h>
 #include <hgl/ecs/core/system/SystemGroup.h>
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
-#include <hgl/ecs/systems/tick/LineBoundsUpdateSystem.h>
 #include <hgl/ecs/systems/tick/Transform2DSystem.h>
 #include <hgl/ecs/support/hierarchy2d/CullAndSort2DSystem.h>
 #include <hgl/ecs/support/hierarchy2d/Sprite2DSyncSystem.h>
-#include <hgl/ecs/support/line/LineRenderPipeline.h>
-#include <hgl/ecs/support/line/LineCollectSystem.h>
-#include <hgl/ecs/support/line/LineBuildSystem.h>
-#include <hgl/ecs/support/line/LineRenderSystem.h>
-#include <hgl/ecs/systems/tick/SimpleLineBoundsUpdateSystem.h>
-#include <hgl/ecs/support/line/SimpleLineRenderPipeline.h>
-#include <hgl/ecs/support/line/SimpleLineCollectSystem.h>
-#include <hgl/ecs/support/line/SimpleLineBuildSystem.h>
-#include <hgl/ecs/support/line/SimpleLineRenderSystem.h>
 #include <hgl/ecs/support/line/DebugLineShapeManager.h>
 #include <hgl/ecs/support/line/DebugLineShapeSystems.h>
 #include <hgl/ecs/support/curve/SceneCurveManager.h>
@@ -35,8 +26,6 @@
 #include <hgl/ecs/support/particle/ParticleRenderPipeline.h>
 #include <hgl/ecs/support/particle/ParticleRenderSystem.h>
 #include <hgl/type/Smart.h>
-#include <hgl/ecs/systems/render/collect/SimpleLineStatsSystem.h>
-#include <hgl/ecs/systems/render/collect/LineStatsSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
@@ -161,47 +150,6 @@ namespace
         return true;
     }
 
-    bool InstallLineGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
-    {
-        if (!ctx)
-            return false;
-
-        // LineBoundsUpdateSystem is a tick system, stays outside the group
-        auto line_bounds_update_system = EnsureSystem<hgl::ecs::LineBoundsUpdateSystem>(ctx);
-        if (line_bounds_update_system)
-            line_bounds_update_system->SetWorld(ctx);
-
-        // Register the Line pipeline and its thin proxy systems directly
-        auto line_pipeline = std::make_unique<hgl::ecs::LineRenderPipeline>(ctx);
-        ctx->PipelineRegistry().Register("Line", line_pipeline.release());
-        ctx->RegisterSystem<hgl::ecs::LineCollectSystem>();
-        ctx->RegisterSystem<hgl::ecs::LineBuildSystem>();
-        ctx->RegisterSystem<hgl::ecs::LineRenderSystem>();
-
-#if ULRE_ECS_DEBUG_API
-        // Stats system (thin stats logger, 按需注册；开关见 RenderOptions.h §2)
-        EnsureSystem<hgl::ecs::LineStatsSystem>(ctx);
-#endif
-
-        // ── SimpleLine：标准 Vulkan 原生 1px 线（mesh shader layout(lines) 发射）──
-        // 与 Line 组共开关（组件表 group = Line，元素类型同为 "Line"）
-        auto simple_line_bounds_update_system = EnsureSystem<hgl::ecs::SimpleLineBoundsUpdateSystem>(ctx);
-        if (simple_line_bounds_update_system)
-            simple_line_bounds_update_system->SetWorld(ctx);
-
-        auto simple_line_pipeline = std::make_unique<hgl::ecs::SimpleLineRenderPipeline>(ctx);
-        ctx->PipelineRegistry().Register(hgl::ecs::SimpleLineRenderPipeline::kName, simple_line_pipeline.release());
-        ctx->RegisterSystem<hgl::ecs::SimpleLineCollectSystem>();
-        ctx->RegisterSystem<hgl::ecs::SimpleLineBuildSystem>();
-        ctx->RegisterSystem<hgl::ecs::SimpleLineRenderSystem>();
-
-#if ULRE_ECS_DEBUG_API
-        EnsureSystem<hgl::ecs::SimpleLineStatsSystem>(ctx);
-#endif
-
-        return true;
-    }
-
     bool InstallHierarchy2DGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
@@ -234,7 +182,7 @@ namespace
         // A2：组名统一取自 kSystemGroupNames（唯一一份字符串），不再就地写字面量
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Primitive), InstallPrimitiveGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Text),      hgl::ecs::InstallTextGroup);
-        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Line),      InstallLineGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Line),      hgl::ecs::InstallLineGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Hierarchy2D), InstallHierarchy2DGroup);
 
         registered = true;
