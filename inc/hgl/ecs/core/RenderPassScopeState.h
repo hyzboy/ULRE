@@ -3,19 +3,10 @@
 #include<glm/glm.hpp>
 #include<cstdint>
 #include<hgl/util/hash/FNV1a.h>
+#include<hgl/render/planning/RenderPassRoute.h>
 
 namespace hgl::ecs
 {
-    /// Explicit pass route. Attachment count alone no longer identifies a pass:
-    /// ordinary CSM is depth-only, while card layers have color owner attachments.
-    enum class RenderPassRoute : uint8_t
-    {
-        Color = 0,
-        ShadowMap = 1,
-        CardShadowLayer1 = 2,
-        CardShadowLayer2 = 3,
-        GenericShadow = 4  ///< Foreign-target compatibility (historical IsShadowPass-only)
-    };
 
     /// Outer managed-frame observation authority. Frozen once before scene
     /// prepasses and inherited by nested CSM/card/offscreen passes.

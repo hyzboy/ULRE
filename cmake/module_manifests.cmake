@@ -871,6 +871,7 @@ set(ULRE_RENDER_PLANNING_FILES
     "inc/hgl/render/planning/MaterialSelectionFacts.h"
     "inc/hgl/render/planning/MaterialSelectionPolicy.h"
     "inc/hgl/render/planning/PassPlan.h"
+    "inc/hgl/render/planning/RenderPassRoute.h"
     "inc/hgl/render/planning/RenderPassSlot.h"
     "inc/hgl/render/planning/RenderStrategyTable.h"
 )

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/core/EntityID.h>
+#include <hgl/render/planning/RenderPassRoute.h>
 #include <hgl/render/planning/RenderPassSlot.h>
 #include <hgl/mtl/CanonicalShaderContract.h>
 #include <hgl/mtl/MaterialRecipe.h>
