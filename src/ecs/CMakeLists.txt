@@ -644,6 +644,10 @@ set_target_properties(TestPassCandidateExtraction PROPERTIES FOLDER "ULRE/Tests/
 add_executable(TestPassCacheContract tests/TestPassCacheContract.cpp)
 target_link_libraries(TestPassCacheContract PRIVATE ULRE.ECS.Render)
 set_target_properties(TestPassCacheContract PROPERTIES FOLDER "ULRE/Tests/ECS")
+# R30：无设备呈现事实（几何/材质身份、变体用途、拓扑与稳定排序键）。
+add_executable(TestPresentationFacts tests/TestPresentationFacts.cpp)
+target_link_libraries(TestPresentationFacts PRIVATE ULRE.ECS.Render)
+set_target_properties(TestPresentationFacts PROPERTIES FOLDER "ULRE/Tests/ECS")
 add_ecs_test(TestGraphicsContextShutdownCallbacks tests/TestGraphicsContextShutdownCallbacks.cpp)
 
 # 方案 A / R2-D：ECSContext 关闭状态机契约（阶段状态、幂等回放、重入 Blocked、适配器语义）
@@ -3425,6 +3429,9 @@ if(BUILD_TESTING)
     add_test(
         NAME TestPassCacheContract
         COMMAND TestPassCacheContract)
+    add_test(
+        NAME TestPresentationFacts
+        COMMAND TestPresentationFacts)
     set_tests_properties(
         TestPassCacheContract
         PROPERTIES LABELS "ecs;render;prepare" TIMEOUT 60)

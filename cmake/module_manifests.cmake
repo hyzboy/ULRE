@@ -137,6 +137,7 @@ set(ULRE_ECS_RENDER_SOURCES
 
 set(ULRE_ECS_RENDER_HEADERS
     "inc/hgl/ecs/render/SystemPhases.h"
+    "inc/hgl/ecs/render/PresentationFacts.h"
     "inc/hgl/ecs/render/vulkan/TextGroupInstaller.h"
     "inc/hgl/ecs/render/vulkan/LineGroupInstaller.h"
     "inc/hgl/ecs/render/vulkan/Hierarchy2DGroupInstaller.h"
