@@ -4,6 +4,8 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include <hgl/ecs/components/InstanceBatchComponent.h>
+#include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>
@@ -108,12 +110,24 @@ int main()
                 ok=Check(pipeline!=nullptr,"instance pipeline missing") && ok;
                 if(ok)
                 {
-                    ssbo::InstanceTransformBatchConfig cfg;
-                    cfg.orientation=ssbo::InstanceOrientationMode::ScreenParallel;
-                    uint32_t batch=pipeline->CreateBatch(cfg,1,"MultiviewBatch");
-                    ssbo::InstanceTransformRow row;
-                    ok=Check(pipeline->GetBatch(batch) && pipeline->AddBatchInstance(batch,row)!=InstanceBatch::InvalidInstanceIndex,
-                             "instance batch creation failed") && ok;
+                    Entity *batch_entity=world->CreateEntity<Entity>("MultiviewBatch");
+                    ok=Check(batch_entity!=nullptr,"instance batch entity creation failed") && ok;
+                    InstanceBatchComponent *batch_component=batch_entity
+                        ? batch_entity->AddComponent<InstanceBatchComponent>() : nullptr;
+                    ok=Check(batch_component!=nullptr,"instance batch component creation failed") && ok;
+                    if(ok)
+                    {
+                        const TransformAccessor transform=world->Spatial().GetTransform(
+                            world->Spatial().CreateTransform(batch_entity->GetEntityID(),Mobility::Static));
+                        if(transform.IsValid())
+                            transform.SetLocalTRS(glm::vec3(0.0f),glm::quat(1.0f,0.0f,0.0f,0.0f),glm::vec3(1.0f));
+                        batch_component->config.orientation=ssbo::InstanceOrientationMode::ScreenParallel;
+                        batch_component->capacity=1u;
+                        batch_component->cast_shadow=false;
+                        batch_component->receive_shadow=false;
+                        ssbo::InstanceTransformRow row;
+                        batch_component->SetRows(&row,1u);
+                    }
                     if(ok)
                     {
                         TargetPassRequest a{}; a.target=rt0.get(); a.camera=cam0; a.delta_time=0.016f;

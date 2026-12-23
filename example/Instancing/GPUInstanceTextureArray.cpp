@@ -19,7 +19,9 @@
 
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/components/InstanceBatchComponent.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
@@ -49,32 +51,9 @@ class GPUInstanceTextureArrayApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *ecs_context = nullptr;
     InstanceRenderPipeline *pipeline = nullptr;
-    uint32_t batch_index = UINT32_MAX;
+    Entity *batch_entity = nullptr;
+    InstanceBatchComponent *batch_component = nullptr;
     uint32_t mode = 2u;
-
-    TextureHandle icon_handle{};
-
-    bool InitTextureArray()
-    {
-        auto *tex_manager = GetManager<TextureManager>();
-        if (!tex_manager)
-            return false;
-
-        const TextureURI uri = TextureURI::Parse(
-            OS_TEXT("texarray:pack(res):id:01a28a3c5817730193e43da378dd6a91"));
-        icon_handle = tex_manager->GetOrCreateTextureArrayAsset(uri);
-        if (!icon_handle.IsValid())
-            return false;
-
-        TextureAsset *asset = tex_manager->ResolveTextureAsset(icon_handle);
-        if (!asset)
-            return false;
-
-        // 只登记句柄；数组由 TextureStreamingSystem 自动异步装配，批次通过句柄等待整组就绪。
-        GLogInfo(u8"[GITA] 共享数组句柄已登记（异步加载在途，resident=%d）",
-                 asset->IsReady() ? 1 : 0);
-        return true;
-    }
 
     bool InitCamera()
     {
@@ -137,14 +116,28 @@ class GPUInstanceTextureArrayApp final : public ulre_example::ExampleAppBase
         else if (mode == 2u)
             config.size = ssbo::InstanceSizeMode::FixedPixelSize;
 
-        batch_index = pipeline->CreateBatch(config, kIconCount, "GPUInstanceTextureArray.Icons",
-                                           true, InstancePrimitiveType::Square);
-        if (batch_index == UINT32_MAX)
+        batch_entity = ecs_context->CreateEntity<Entity>("GPUInstanceTextureArray.Icons");
+        if (!batch_entity)
             return false;
+        const TransformAccessor transform = ecs_context->Spatial().GetTransform(
+            ecs_context->Spatial().CreateTransform(batch_entity->GetEntityID(), Mobility::Static));
+        if (transform.IsValid())
+            transform.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
 
-        if (!pipeline->SetBatchTextureArray(batch_index, icon_handle))
+        batch_component = batch_entity->AddComponent<InstanceBatchComponent>();
+        if (!batch_component)
             return false;
+        batch_component->primitive = InstanceBatchPrimitive::Square;
+        batch_component->coverage = InstanceBatchCoverage::Opaque;
+        batch_component->config = config;
+        batch_component->capacity = kIconCount;
+        batch_component->texture_asset_uri = "texarray:pack(res):id:01a28a3c5817730193e43da378dd6a91";
+        batch_component->cast_shadow = false;
+        batch_component->receive_shadow = false;
+        batch_component->enabled = true;
 
+        ValueArray<ssbo::InstanceTransformRow> rows;
+        rows.Reserve(static_cast<int>(kIconCount));
         for (uint32_t layer = 0u; layer < kIconCount; ++layer)
         {
             const uint32_t col = layer % kGridCols;
@@ -160,11 +153,11 @@ class GPUInstanceTextureArrayApp final : public ulre_example::ExampleAppBase
             instance.pixel_size[0] = 84.0f;
             instance.pixel_size[1] = 84.0f;
             instance.texture_layer = layer;
-            if (pipeline->AddBatchInstance(batch_index, instance) == InstanceBatch::InvalidInstanceIndex)
-                return false;
+            rows.Add(instance);
         }
+        batch_component->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
 
-        GLogInfo(u8"[GITA] batch ready mode=%u capacity=%u", mode, kIconCount);
+        GLogInfo(u8"[GITA] component batch ready mode=%u capacity=%u", mode, kIconCount);
         return true;
     }
 
@@ -182,7 +175,7 @@ public:
 
     bool OnInit() override
     {
-        return InitTextureArray() && InitBatch();
+        return InitBatch();
     }
 };
 

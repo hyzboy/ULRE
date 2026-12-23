@@ -2594,6 +2594,7 @@ namespace hgl::ecs
         }
 
         const bool world_size = component.config.size == scene::ssbo::InstanceSizeMode::World;
+        const bool has_texture = !component.texture_asset_uri.IsEmpty() || component.texture_handle.IsValid();
         if (component.cast_shadow && !world_size)
         {
             out_status = "shadow cast rejected: FixedPixelSize";
@@ -2601,14 +2602,14 @@ namespace hgl::ecs
             return false;
         }
         if (component.receive_shadow
-         && (component.texture_asset_uri.IsEmpty()
+         && (!has_texture
           || component.coverage == InstanceBatchCoverage::AlphaBlend))
         {
             out_status = "shadow receive rejected: requires texture and non-AlphaBlend coverage";
             out_retryable = false;
             return false;
         }
-        if (component.coverage != InstanceBatchCoverage::Opaque && component.texture_asset_uri.IsEmpty())
+        if (component.coverage != InstanceBatchCoverage::Opaque && !has_texture)
         {
             out_status = "masked coverage requires texture URI";
             out_retryable = false;
@@ -2700,6 +2701,37 @@ namespace hgl::ecs
                 return false;
             }
             desired_texture = record.resolved_texture;
+        }
+        else if (component.texture_handle.IsValid())
+        {
+            auto *gc = context_->Environment().GetGraphicsContext();
+            auto *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
+            if (!tex_mgr)
+            {
+                out_status = "texture pending: no graphics context";
+                out_retryable = true;
+                return false;
+            }
+            const scene::TextureAsset *asset = tex_mgr->ResolveTextureAsset(component.texture_handle);
+            if (!asset)
+            {
+                out_status = "texture handle unavailable";
+                out_retryable = true;
+                return false;
+            }
+            if (asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
+            {
+                out_status = "texture load failed";
+                out_retryable = false;
+                return false;
+            }
+            if (!asset->IsReady())
+            {
+                out_status = "texture pending";
+                out_retryable = true;
+                return false;
+            }
+            desired_texture = component.texture_handle;
         }
 
         scene::render::CardShadowProxyConfig proxy = component.card_shadow_proxy;

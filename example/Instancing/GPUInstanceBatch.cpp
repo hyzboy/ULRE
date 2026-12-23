@@ -12,7 +12,9 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/components/InstanceBatchComponent.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
@@ -42,7 +44,8 @@ class GPUInstanceBatchApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *ecs_context = nullptr;
     InstanceRenderPipeline *pipeline = nullptr;
-    uint32_t batch_index = UINT32_MAX;
+    Entity *batch_entity = nullptr;
+    InstanceBatchComponent *batch_component = nullptr;
     uint32_t mode = 0u;
     uint32_t primitive_env = 0u;
 
@@ -132,16 +135,29 @@ public:
             ? InstancePrimitiveType::Circle
             : (primitive_env == 2u ? InstancePrimitiveType::Cube : InstancePrimitiveType::Square);
 
-        batch_index = pipeline->CreateBatch(config, kInstanceCount, "GPUInstanceBatch.Demo",
-                                           true, primitive);
-        if (batch_index == UINT32_MAX
-         || pipeline->GetBatchPrimitive(batch_index) != primitive)
+        batch_entity = ecs_context->CreateEntity<Entity>("GPUInstanceBatch.Demo");
+        if (!batch_entity)
             return false;
+        const TransformAccessor transform = ecs_context->Spatial().GetTransform(
+            ecs_context->Spatial().CreateTransform(batch_entity->GetEntityID(), Mobility::Static));
+        if (transform.IsValid())
+            transform.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
 
-        const InstanceBatch *batch = pipeline->GetBatch(batch_index);
-        if (!batch)
+        batch_component = batch_entity->AddComponent<InstanceBatchComponent>();
+        if (!batch_component)
             return false;
+        batch_component->primitive = primitive == InstancePrimitiveType::Circle
+            ? InstanceBatchPrimitive::Circle
+            : (primitive == InstancePrimitiveType::Cube ? InstanceBatchPrimitive::Cube : InstanceBatchPrimitive::Square);
+        batch_component->coverage = InstanceBatchCoverage::Opaque;
+        batch_component->config = config;
+        batch_component->capacity = kInstanceCount;
+        batch_component->cast_shadow = false;
+        batch_component->receive_shadow = false;
+        batch_component->enabled = true;
 
+        ValueArray<ssbo::InstanceTransformRow> rows;
+        rows.Reserve(static_cast<int>(kInstanceCount));
         for (uint32_t i = 0u; i < kInstanceCount; ++i)
         {
             const uint32_t col = i % 6u;
@@ -160,8 +176,6 @@ public:
 
             if (config.orientation == ssbo::InstanceOrientationMode::VelocityAligned)
             {
-                // Velocity direction is stored in rotation[0..2]; a few zero vectors
-                // exercise the degenerate camera-facing fallback.
                 if (i % 5u != 4u)
                 {
                     const float angle = static_cast<float>(i) * 0.37f;
@@ -184,13 +198,9 @@ public:
                 instance.scale[1] = 0.45f;
                 instance.scale[2] = 0.45f;
             }
-
-            if (pipeline->AddBatchInstance(batch_index, instance) == InstanceBatch::InvalidInstanceIndex)
-            {
-                GLogError(u8"[GPUInstanceBatch] AddInstance 失败 index=%u", i);
-                return false;
-            }
+            rows.Add(instance);
         }
+        batch_component->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
 
         const char *primitive_name = primitive_env == 1u ? "circle"
                                    : (primitive_env == 2u ? "cube" : "square");

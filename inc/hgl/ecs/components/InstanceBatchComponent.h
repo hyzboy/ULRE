@@ -3,6 +3,7 @@
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/scene/render/CardShadowProxyContract.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
@@ -19,6 +20,7 @@ namespace hgl::ecs
         InstanceBatchCoverage coverage = InstanceBatchCoverage::Opaque;
         scene::ssbo::InstanceTransformBatchConfig config;
         AnsiString texture_asset_uri;
+        hgl::TextureHandle texture_handle{};
         bool enabled = true;
         bool cast_shadow = false;
         bool receive_shadow = false;
@@ -42,7 +44,16 @@ namespace hgl::ecs
             config = value;
             MarkDirty();
         }
-        void SetTexture(const AnsiString &uri) { if (texture_asset_uri != uri) { texture_asset_uri = uri; MarkDirty(); } }
+        void SetTexture(const AnsiString &uri) { if (texture_asset_uri != uri) { texture_asset_uri = uri; texture_handle = hgl::TextureHandle{}; MarkDirty(); } }
+        void SetTextureHandle(const hgl::TextureHandle &handle)
+        {
+            if (!(texture_handle == handle) || !texture_asset_uri.IsEmpty())
+            {
+                texture_asset_uri.Clear();
+                texture_handle = handle;
+                MarkDirty();
+            }
+        }
         void SetCapacity(const uint32_t value) { if (capacity != value) { capacity = value; MarkDirty(); } }
         void SetEnabled(const bool value) { if (enabled != value) { enabled = value; MarkDirty(); } }
         void SetShadow(const bool cast, const bool receive)
