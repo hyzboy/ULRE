@@ -65,6 +65,8 @@ namespace hgl
             SkeletonAnimation,  ///< 骨骼动画播放状态（CPU-only 类型号）——SkeletalAnimationSystem 推进/采样
                                 ///<  关节世界矩阵与蒙皮矩阵，见 SkeletonAnimationComponent.h
             Impostor,           ///< 独立 Impostor 资产引用（CPU-only 类型号），由 ImpostorComponentSystem 自动装配
+            SplineMesh,         ///< 实时曲线变形网格（CPU-only 类型号）；渲染由 SplineMesh 管线消费，无 GPU 行
+            InstancedSplineMesh,///< 实时曲线变形实例批次（CPU-only 类型号）；同一源图元 + 多实例分段帧，无 GPU 行
             End,
         };
 
@@ -123,6 +125,8 @@ namespace hgl
             { ComponentType::Sprite2D,            ComponentScope::World,  "ECS:Sprite2D",            0, "Sprite2DComponent" }, ///< CPU-only：2D 精灵（桥接 UnlitTexture 场景管线）；无 GPU 行
             { ComponentType::SkeletonAnimation,   ComponentScope::World,  "ECS:SkeletonAnimation",   0, "SkeletonAnimationComponent" }, ///< CPU-only：骨骼动画播放态（关节矩阵）；无 GPU 行
             { ComponentType::Impostor,            ComponentScope::World,  "ECS:Impostor",          0, "ImpostorComponent" }, ///< CPU-only：资产 URI 驱动的 Impostor 显示引用
+            { ComponentType::SplineMesh,          ComponentScope::World,  "ECS:SplineMesh",        0, "SplineMeshComponent" }, ///< CPU-only：实时曲线变形网格（无 GPU 行，渲染由 SplineMesh 管线消费）
+            { ComponentType::InstancedSplineMesh, ComponentScope::World,  "ECS:InstancedSplineMesh", 0, "InstancedSplineMeshComponent" }, ///< CPU-only：实时曲线变形实例批次（无 GPU 行）
         };
 
         namespace detail
@@ -221,6 +225,8 @@ namespace hgl
             /* Sprite2D */ 0,
             /* SkeletonAnimation */ 0,
             /* Impostor */ 0,
+            /* SplineMesh */ 0,
+            /* InstancedSplineMesh */ 0,
         };
 
         /// implies 掩码的**不动点展开**：把掩码里每个槽位的蕴含并进来，反复迭代到不变。
