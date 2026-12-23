@@ -96,3 +96,37 @@ CSM 退出时材质程序 `CascadeShadowMap.AlphaTest` / `purpose=2` 曾留下 8
 静态调用核查确认 `AssetResidencyBoard` 在生产代码中只有 `GraphicsContext::Close()` 的无条件 `Clear()`，`Subscribe/Cancel/BeginUpload/CompleteUpload/ConfirmRetirement/GetSlot` 仅被 `TestAssetResidencyBoard` 调用；`GetAssetResidencyBoard` / `GetDeviceCloseAccess().residency` 仅被 `GraphicsContextConsumer` 取成员函数地址，没有生产消费者；`GetAssetDeviceDomain` 也没有被几何/纹理/材质管理器作为驻留键使用。几何、纹理、材质分别由 `GeometryAssetRegistry`/`GeometryManager`、`TextureManager`、`MaterialRecipeRegistry`/`MaterialDataBlockRegistry` 及其份额、上传队列、凭据退休路径持权威；板在关闭前段清空但不裁决、不保留、不出证据，不能代表真实驻留终态。
 
 决策记录见 [`asset-residency-board-review.md`](asset-residency-board-review.md)：当前判定为未接线/重复状态，推荐降级或移除，不在本包接线或删除既有实现；方向确认后再另包实施。验证：`TestAssetResidencyBoard` 退出 0（板自身协议）、`TestSceneVulkanContextConsumer` 退出 0（仅编译消费者），不将二者表述为生产接线证明；本轮未运行全量 CTest。
+
+## 集成验收汇总（L09）
+
+范围：L01–L08 之后对定向边界、Debug 定向 CTest、主要示例的有界运行做复验；不是全量 CTest、不是全量构建矩阵、不是完整 GPU 套件。
+
+### 边界/依赖门禁
+
+- `python -B scripts/tests/test_module_boundaries.py`：20/20 通过。
+- `python -B scripts/check_module_boundaries.py`：通过（各模块计数契约检查成功）。
+- `python -B scripts/check_example_dependencies.py`：通过。
+- `python -B scripts/tests/test_example_dependencies.py`：10/10 通过。
+
+### Debug 定向 CTest
+
+`ctest --test-dir build -C Debug -R "^(TestAppFrameworkClose|TestExampleSelfCheckGate|TestPipelineRetireGPU|TestPipelineHandleLifecycle|TestCSMIncrementalPass|TestMultiWorldCloseGPU|TestWorldAssemblyOffscreenConsumer|TestLoadedFileManager|LoadedFileManagerTest|TestAssetResidencyBoard|TestSceneVulkanContextConsumer|TestMultiWindowOffscreenGPU)$"`：12/12 通过。其中 GPU/真实设备用例（`TestAppFrameworkClose`、`TestMultiWindowOffscreenGPU`、`TestPipelineRetireGPU`、`TestMultiWorldCloseGPU`、`TestCSMIncrementalPass` 等）在本机实际运行通过；未运行其余 CTest。
+
+### 有界示例复验（均在工作目录 `E:\ULRE`，预设帧/超时，结束后核对无残留进程）
+
+| 示例/配置 | Debug | Release | 结论与证据 |
+|---|---|---|---|
+| DWS `DWS_FRAMES=32 DWS_SELFCHECK=1` | 退出 0 | 退出 0 | 四次采样完成，`[DWS] PASS`；关闭 `status=Closed`，无未关闭设备。 |
+| GSP `GSP_FRAMES=48 GSP_SELFCHECK=1` | 退出 0 | 退出 0 | 50/50 纹理加载，`[GSPSELF] PASS` 摘要 `0x765F9A1624C04555`；关闭 `status=Closed`（Debug 另有 `borrowed_slots=0 blocked_borrows=0`）。 |
+| GSP `GSP_FRAMES=12 GSP_TEXTURE=1`（Debug 早退） | 退出 0 | 未重跑 | 未完成纹理请求全部记为关闭取消；`borrowed_slots=0`、`status=Closed`。 |
+| CSM `CSM_FRAMES=12 CSM_SELFCHECK=1` | **退出 1** | 退出 0（仅结构判据） | Debug 摘要 `0x17111E9DEB24EC73` 仍不等于期望 `0xE3F90B49348EE047`，属 L07 已记录的过期基线（与迁移前失败基线一致）；普通程序借用归零（`borrowed_slots=0 blocked_borrows=0`）、`status=Closed`。Release 只钉尺寸/distinct（实测摘要 `0xB6B35CD39439E86F`），不代表像素与旧基线相同。 |
+| CSM `CSM_FRAMES=12`（无自检 Debug） | 退出 0 | 未重跑 | `borrowed_slots=0`、`status=Closed`。 |
+| RTT `RTT_FRAMES=12 RTT_SELFCHECK=1` | 退出 0 | 退出 0 | `[RTTORT] PASS` 与 `[RTTSELF] PASS`（Debug `0xAB6388C96B69F3C6`/`0x2FE508B8C8EF5568`）；`status=Closed`。 |
+| Impostor `IMP_FRAMES=80 IMP_SELFCHECK=1` | 退出 0 | 退出 0 | frame 13 就绪（50 层、ready 50/50、batch/instance 建立且 `draw_billboard=1`），frame 15 采样；Debug `0x6434A2C2873366A6`，Release 结构通过（实测 `0xC8938910B6809A44`）；`status=Closed`。 |
+
+### 未覆盖/需区分的事项
+
+- `CSM` Debug 自检仍为已知失败（L07）：缺少独立视觉参考前不刷新基线、不宣称通过；Release 的 PASS 仅为尺寸/distinct 判据。
+- 未运行全量 CTest、未重跑干净构建四组合/完整 Release 矩阵、未重跑所有示例；未使用渲染调试桥做像素/资源账本取证。
+- L08 的实现方向（降级或移除 `AssetResidencyBoard`）尚待确认，本轮只提交决策记录，未删除或接线；`res`、`src/Tools/TexConv` 的既有状态保持未触碰。
+- 本轮调试与边界检查均在当前主机真机 GPU 上执行；未把无设备跳过项计为通过。
