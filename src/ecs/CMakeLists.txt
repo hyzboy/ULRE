@@ -619,6 +619,7 @@ add_ecs_test(TestTransformContract tests/TestTransformContract.cpp)
 # sc-xf：真实 L2W 静动槽、ring 帧槽、层级重传、换代复用与共享读登记真机验收。
 add_ecs_test(TestTransformAssignmentGPU tests/TestTransformAssignmentGPU.cpp)
 add_ecs_test(TestTransformReadBindingGPU tests/TestTransformReadBindingGPU.cpp)
+add_ecs_test(TestWaveRibbonContract tests/TestWaveRibbonContract.cpp)
 
 if(ULRE_ENABLE_DEBUG_BRIDGE)
     add_ecs_test(TestFrameDebugger tests/TestFrameDebugger.cpp)
@@ -1436,6 +1437,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestTransformReadBindingGPU
         PROPERTIES LABELS "ecs;transform;gpu" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestWaveRibbonContract
+        COMMAND TestWaveRibbonContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(TestWaveRibbonContract
+        PROPERTIES LABELS "ecs;material;contract" TIMEOUT 60)
 
     add_test(
         NAME TestImpostorViews
