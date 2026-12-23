@@ -1,4 +1,7 @@
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
+#include<hgl/ecs/support/spline/SplineMeshBakeSystem.h>
+#include<hgl/ecs/components/SplineMeshComponent.h>
+#include<hgl/ecs/components/InstancedSplineMeshComponent.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
@@ -789,6 +792,200 @@ namespace hgl::ecs
             // Retired versions are detached from record.current; record can be released safely.
             records_.DeleteAt(i);
         }
+
+        for(int i = sources_.GetCount() - 1; i >= 0; --i)
+        {
+            SourceMesh *source = sources_[i];
+            if(!source || !source->component_driven)
+                continue;
+            bool referenced = false;
+            for(int ri = 0; ri < records_.GetCount(); ++ri)
+            {
+                const Record *record = records_[ri];
+                if(record && record->source_id == source->id)
+                {
+                    referenced = true;
+                    break;
+                }
+            }
+            if(referenced)
+                continue;
+            ReleaseSourceSnapshot(*source);
+            sources_.DeleteAt(i);
+        }
+    }
+
+    void SplineMeshRenderPipeline::DeactivateComponentRecord(Record &record)
+    {
+        record.active = false;
+        record.dirty = false;
+        record.drawable = false;
+        record.pending_sections.Clear();
+        if(record.current)
+        {
+            ScheduleVersionRetirement(record.current);
+            record.current = nullptr;
+        }
+    }
+
+    void SplineMeshRenderPipeline::SyncComponents()
+    {
+        if(!context_)
+            return;
+        SplineMeshBakeSystem *bake = context_->GetSystem<SplineMeshBakeSystem>().get();
+        if(!bake)
+            return;
+
+        for(int i = 0; i < records_.GetCount(); ++i)
+        {
+            Record *record = records_[i];
+            if(!record || !record->active || !record->component_driven)
+                continue;
+            Entity *entity = context_->GetEntity(record->component_entity);
+            const SplineBakedSnapshot *snapshot = nullptr;
+            if(entity)
+            {
+                if(entity->HasComponent<SplineMeshComponent>())
+                    snapshot = bake->GetSnapshot(record->component_entity);
+                else if(entity->HasComponent<InstancedSplineMeshComponent>())
+                    snapshot = bake->GetInstancedSnapshot(record->component_entity);
+            }
+            if(snapshot && snapshot->valid && snapshot->drawable && !snapshot->sections.IsEmpty())
+                continue;
+
+            if(entity)
+            {
+                if(auto *single = entity->GetComponent<SplineMeshComponent>())
+                    single->published_revision = 0u;
+                if(auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+                    instanced->published_revision = 0u;
+            }
+            DeactivateComponentRecord(*record);
+        }
+
+        const auto attach = [this, bake](Entity *entity, const SplineBakedSnapshot &snapshot, const bool instanced)
+        {
+            if(!entity || !snapshot.valid || !snapshot.drawable || snapshot.sections.IsEmpty()
+             || snapshot.instance_count == 0u)
+                return;
+            const EntityID entity_id = entity->GetEntityID();
+
+            SourceMesh *source = nullptr;
+            for(int i = 0; i < sources_.GetCount(); ++i)
+            {
+                SourceMesh *candidate = sources_[i];
+                if(candidate && candidate->component_driven
+                 && candidate->entity_id == entity_id
+                 && candidate->instanced == instanced)
+                {
+                    source = candidate;
+                    break;
+                }
+            }
+            if(!source)
+            {
+                source = sources_.Create();
+                if(!source)
+                    return;
+                source->id = next_id_++;
+                source->entity_id = entity_id;
+                source->instanced = instanced;
+                source->orientation_bound = true;
+                source->component_driven = true;
+            }
+
+            hgl::PrimitiveHandle current_handle;
+            if(const auto *single = entity->GetComponent<SplineMeshComponent>())
+                current_handle = single->primitive_handle;
+            else if(const auto *instance = entity->GetComponent<InstancedSplineMeshComponent>())
+                current_handle = instance->primitive_handle;
+            if(!(source->source_handle == current_handle))
+            {
+                ReleaseSourceSnapshot(*source);
+                source->snapshot = PreparedPrimitiveRenderSnapshot{};
+                source->draw_groups = 0u;
+                source->source_handle = current_handle;
+            }
+
+            Record *record = nullptr;
+            for(int i = 0; i < records_.GetCount(); ++i)
+            {
+                Record *candidate = records_[i];
+                if(candidate && candidate->active && candidate->component_driven
+                 && candidate->component_entity == entity_id
+                 && candidate->instanced == instanced)
+                {
+                    record = candidate;
+                    break;
+                }
+            }
+            if(!record)
+            {
+                record = records_.Create();
+                if(!record)
+                    return;
+                record->id = next_id_++;
+                record->name = instanced ? AnsiString("InstancedSplineMesh") : AnsiString("SplineMesh");
+                record->component_entity = entity_id;
+                record->component_driven = true;
+                record->active = true;
+            }
+
+            if(record->current && !record->dirty && record->synced_serial == snapshot.serial)
+                return;
+
+            record->source_id = source->id;
+            record->instanced = instanced;
+            record->instance_count = snapshot.instance_count;
+            record->revision = snapshot.serial;
+            record->synced_serial = snapshot.serial;
+            record->pending_sections = snapshot.sections;
+            record->pending_params = snapshot.deform_params;
+            record->has_component_bounds = snapshot.has_bounds;
+            record->component_bounds_min = snapshot.bounds_min;
+            record->component_bounds_max = snapshot.bounds_max;
+            record->dirty = true;
+        };
+
+        ValueArray<SplineMeshComponent *> single_components;
+        context_->GetComponents<SplineMeshComponent>(single_components);
+        for(int i = 0; i < single_components.GetCount(); ++i)
+        {
+            SplineMeshComponent *component = single_components[i];
+            if(!component || !component->GetOwner())
+                continue;
+            const EntityID entity_id = component->GetOwnerID();
+            const SplineBakedSnapshot *snapshot = bake->GetSnapshot(entity_id);
+            if(snapshot)
+                attach(component->GetOwner(), *snapshot, false);
+        }
+
+        ValueArray<InstancedSplineMeshComponent *> instanced_components;
+        context_->GetComponents<InstancedSplineMeshComponent>(instanced_components);
+        for(int i = 0; i < instanced_components.GetCount(); ++i)
+        {
+            InstancedSplineMeshComponent *component = instanced_components[i];
+            if(!component || !component->GetOwner())
+                continue;
+            const EntityID entity_id = component->GetOwnerID();
+            const SplineBakedSnapshot *snapshot = bake->GetInstancedSnapshot(entity_id);
+            if(snapshot)
+                attach(component->GetOwner(), *snapshot, true);
+        }
+
+        ReapRetiredRecords();
+    }
+
+    uint32_t SplineMeshRenderPipeline::GetComponentRecordId(const EntityID entity) const
+    {
+        for(int i = 0; i < records_.GetCount(); ++i)
+        {
+            const Record *record = records_[i];
+            if(record && record->active && record->component_driven
+             && record->component_entity == entity)
+                return record->id;
+        }
+        return 0u;
     }
 
     bool SplineMeshRenderPipeline::CreateVersion(Record &record,
@@ -875,7 +1072,19 @@ namespace hgl::ecs
         }
 
         ::hgl::mtl::GeometryAABB aabb{};
-        if(source->snapshot.has_local_bounds)
+        if(record.component_driven && record.has_component_bounds)
+        {
+            const math::Vector3f center = (record.component_bounds_min + record.component_bounds_max) * 0.5f;
+            const math::Vector3f extent = (record.component_bounds_max - record.component_bounds_min) * 0.5f;
+            aabb.center[0] = center.x;
+            aabb.center[1] = center.y;
+            aabb.center[2] = center.z;
+            aabb.center[3] = std::sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z);
+            aabb.extents[0] = extent.x;
+            aabb.extents[1] = extent.y;
+            aabb.extents[2] = extent.z;
+        }
+        else if(source->snapshot.has_local_bounds)
         {
             const math::Vector3f center = source->snapshot.local_bounds.GetCenter();
             const math::Vector3f extent = source->snapshot.local_bounds.GetExtent();
@@ -1010,7 +1219,7 @@ namespace hgl::ecs
             return false;
 
         ValueArray<hgl::curve::SplineMeshSection> flat;
-        if(!record.instanced)
+        if(!record.instanced || record.component_driven)
         {
             flat.Resize(record.pending_sections.GetCount());
             for(int i = 0; i < record.pending_sections.GetCount(); ++i)
@@ -1043,6 +1252,17 @@ namespace hgl::ecs
             record.latest_sections.Clear();
             record.latest_section_count = 0u;
             record.latest_instance_count = 0u;
+            if(record.component_driven && context_)
+            {
+                Entity *entity = context_->GetEntity(record.component_entity);
+                if(entity)
+                {
+                    if(auto *single = entity->GetComponent<SplineMeshComponent>())
+                        single->published_revision = 0u;
+                    if(auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+                        instanced->published_revision = 0u;
+                }
+            }
             return true;
         }
 
@@ -1112,17 +1332,19 @@ namespace hgl::ecs
         if(!context_ || !PrepareFrame())
             return;
 
-        bool need_gpu = false;
+        SyncComponents();
+
+        bool any_dirty = false;
         for(int i = 0; i < records_.GetCount(); ++i)
         {
             Record *r = records_[i];
             if(r && r->active && r->dirty)
             {
-                need_gpu = true;
+                any_dirty = true;
                 break;
             }
         }
-        if(!need_gpu)
+        if(!any_dirty)
             return;
 
         if(!initialized_ && !Initialize())
@@ -1147,7 +1369,19 @@ namespace hgl::ecs
                 forward_pass = target->GetRenderPass();
             if(r && r->active && r->dirty && source
                && EnsureSourceSnapshot(*source, forward_pass))
-                SyncRecord(*r);
+            {
+                if(SyncRecord(*r) && r->component_driven && context_)
+                {
+                    Entity *entity = context_->GetEntity(r->component_entity);
+                    if(entity)
+                    {
+                        if(auto *single = entity->GetComponent<SplineMeshComponent>())
+                            single->published_revision = r->published_revision;
+                        if(auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+                            instanced->published_revision = r->published_revision;
+                    }
+                }
+            }
         }
 
         if(range_pool_.IsReady())
@@ -1197,6 +1431,9 @@ namespace hgl::ecs
         {
             Record *record = records_[i];
             if(!record || !record->active || !record->current || !record->drawable)
+                continue;
+            if(record->component_driven
+             && !context_->Spatial().IsEntityVisible(record->component_entity))
                 continue;
 
             Version *version = record->current;

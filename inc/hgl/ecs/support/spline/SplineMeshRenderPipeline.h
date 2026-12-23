@@ -128,6 +128,9 @@ namespace hgl::ecs
         bool GetSourceDesc(uint32_t source_id, SplineMeshSourceDesc &out) const;
         bool GetSourceBounds(uint32_t source_id, math::Vector3f &out_min, math::Vector3f &out_max) const;
 
+        /// 正式组件路径：返回由 EntityID 驱动的活动记录 ID（0 = 无）。
+        uint32_t GetComponentRecordId(EntityID entity) const;
+
     private:
         struct SourceMesh
         {
@@ -138,6 +141,8 @@ namespace hgl::ecs
             uint32_t draw_groups = 0u;
             bool instanced = false;
             bool orientation_bound = false;
+            bool component_driven = false;
+            hgl::PrimitiveHandle source_handle;
             SourceMesh() {}
             ~SourceMesh() {}
         };
@@ -191,6 +196,13 @@ namespace hgl::ecs
             hgl::curve::SplineDeformParams latest_params{};
             uint32_t latest_section_count = 0u;
             uint32_t latest_instance_count = 0u;
+
+            bool component_driven = false;
+            EntityID component_entity{};
+            uint64_t synced_serial = 0u;
+            bool has_component_bounds = false;
+            math::Vector3f component_bounds_min{0.0f, 0.0f, 0.0f};
+            math::Vector3f component_bounds_max{0.0f, 0.0f, 0.0f};
         };
 
         ECSContext *context_ = nullptr;
@@ -240,6 +252,8 @@ namespace hgl::ecs
         void ScheduleVersionRetirement(Version *version);
         void PumpRetiredVersions();
         void ReapRetiredRecords();
+        void SyncComponents();
+        void DeactivateComponentRecord(Record &record);
         bool SyncRecord(Record &record);
         bool UseIsRetired(const ::hgl::render::vulkan::ResourceIdentity &identity) const;
         bool RangeUseIsRetired(const ::hgl::render::vulkan::BufferRangeHandle &range) const;

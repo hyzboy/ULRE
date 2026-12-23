@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/spline/SplineCollisionSystem.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/curve/CurvePath.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
