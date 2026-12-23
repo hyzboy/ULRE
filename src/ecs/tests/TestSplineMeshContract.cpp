@@ -49,12 +49,20 @@ namespace
     {
         AnsiString pipeline_cpp, pipeline_h, collision_cpp, collision_h, systems_cpp,
             defaults, vertex_cfg, resolver, glsl_helper, glsl_mesh, glsl_inst, inline_h,
-            instanced_component_h, component_h, curve_h, curve_cpp, collect_h, collect_cpp;
+            instanced_component_h, component_h, curve_h, curve_cpp, collect_h, collect_cpp,
+            snapshot_cpp, bake_system_h, bake_system_cpp, group_policy_h, group_installer_cpp,
+            support_component_h;
         if (!ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshRenderPipeline.cpp"), pipeline_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshRenderPipeline.h"), pipeline_h)
          || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineCollisionSystem.cpp"), collision_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineCollisionSystem.h"), collision_h)
          || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshRenderSystem.cpp"), systems_cpp)
+         || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineBakedSnapshot.cpp"), snapshot_cpp)
+         || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshBakeSystem.h"), bake_system_h)
+         || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshBakeSystem.cpp"), bake_system_cpp)
+         || !ReadSource(OS_TEXT("inc/hgl/ecs/render/SystemGroupPolicy.h"), group_policy_h)
+         || !ReadSource(OS_TEXT("src/ecs/render/vulkan/SplineMeshGroupInstaller.cpp"), group_installer_cpp)
+         || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshComponent.h"), support_component_h)
          || !ReadSource(OS_TEXT("src/ecs/core/DefaultSystems.cpp"), defaults)
          || !ReadSource(OS_TEXT("inc/hgl/mtl/VertexShaderNodeConfig.h"), vertex_cfg)
          || !ReadSource(OS_TEXT("inc/hgl/mtl/VertexNodeConfigResolver.h"), resolver)
@@ -164,6 +172,71 @@ namespace
            && Contains(curve_cpp, "ValidateCurve") && Contains(curve_cpp, "Cross(start.tangent, up)")
            && Contains(curve_cpp, "section.start_width = a.width"),
               "SMC-11 CMMath builds 2D ribbon sections with lateral/up frame and width propagation");
+
+        Check(Contains(component_h, "hgl::PrimitiveHandle primitive_handle")
+           && Contains(component_h, "requested_revision")
+           && Contains(component_h, "cpu_revision")
+           && Contains(component_h, "published_revision")
+           && Contains(component_h, "collision_revision")
+           && Contains(component_h, "enabled")
+           && Contains(component_h, "enable_collision")
+           && Contains(component_h, "OnDetach")
+           && Contains(component_h, "SplineForwardAxis forward_axis")
+           && !Contains(component_h, "source_id")
+           && !Contains(component_h, "mesh_id")
+           && !Contains(component_h, "baked_path")
+           && !Contains(support_component_h, "SplineMeshRenderPipeline")
+           && !Contains(support_component_h, "InlineGeometry"),
+              "SMC-12 formal SplineMeshComponent carries authoring data only and no backend state");
+        Check(Contains(instanced_component_h, "ManagedArray<SplineInstanceItem>")
+           && Contains(instanced_component_h, "AddInstance")
+           && Contains(instanced_component_h, "requested_revision")
+           && !Contains(instanced_component_h, "source_id")
+           && !Contains(instanced_component_h, "mesh_id"),
+              "SMC-12 formal InstancedSplineMeshComponent carries per-instance curves only");
+
+        Check(Contains(snapshot_cpp, "BakeSplineSnapshot")
+           && Contains(snapshot_cpp, "BuildSplineMeshSections")
+           && Contains(snapshot_cpp, "BuildSplineRibbon2DSections")
+           && Contains(snapshot_cpp, "ValidateTransform")
+           && Contains(snapshot_cpp, "UnsupportedTransform")
+           && Contains(snapshot_cpp, "local_sections")
+           && Contains(snapshot_cpp, "source_bounds_min")
+           && !Contains(snapshot_cpp, "SplineMeshRenderPipeline")
+           && !Contains(snapshot_cpp, "Vk")
+           && !Contains(snapshot_cpp, "Jolt"),
+              "SMC-13 CPU snapshot baker is Vulkan/physics independent and validates rigid transforms");
+        Check(Contains(bake_system_h, "SplineMeshBakeSystem")
+           && Contains(bake_system_cpp, "ExecutionPhase::TickTransform")
+           && Contains(bake_system_cpp, "requested_revision")
+           && Contains(bake_system_cpp, "retry_resources")
+           && Contains(bake_system_cpp, "GetSnapshot"),
+              "SMC-13 bake system drives component revisions and retries pending resources");
+        Check(Contains(group_policy_h, "SplineMesh,")
+           && Contains(group_policy_h, "{ ComponentType::SplineMesh,           SystemGroupID::SplineMesh },")
+           && Contains(group_policy_h, "{ ComponentType::InstancedSplineMesh,  SystemGroupID::SplineMesh },")
+           && Contains(group_installer_cpp, "InstallSplineMeshGroup")
+           && Contains(group_installer_cpp, "SplineMeshBakeSystem")
+           && Contains(defaults, "InstallSplineMeshGroup")
+           && Contains(defaults, "SystemGroupID::SplineMesh"),
+              "SMC-14 SplineMesh system group is policy-declared and lazily installed");
+
+        Check(Contains(pipeline_cpp, "SyncComponents")
+           && Contains(pipeline_cpp, "GetComponentRecordId")
+           && Contains(pipeline_cpp, "component_driven")
+           && Contains(pipeline_cpp, "component_bounds_min")
+           && Contains(pipeline_cpp, "IsEntityVisible")
+           && Contains(pipeline_cpp, "SyncRecord")
+           && Contains(pipeline_h, "component_entity"),
+              "SMC-15 render pipeline consumes component snapshots, deformed bounds and visibility");
+        Check(Contains(collision_h, "SyncComponents")
+           && Contains(collision_cpp, "SyncComponents")
+           && Contains(collision_cpp, "local_sections")
+           && Contains(collision_cpp, "SplineMeshBakeSystem")
+           && Contains(collision_cpp, "component_revisions_")
+           && Contains(collision_cpp, "ClearComponentProxy")
+           && ContainsInOrder(collision_cpp, "SplineCollisionSystem::SyncComponents", "local_sections"),
+              "SMC-15 collision consumes baked CPU snapshots and has independent lifecycle");
     }
 }
 
