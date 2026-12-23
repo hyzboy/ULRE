@@ -758,6 +758,7 @@ add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.c
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestSplineCurveCacheKey tests/TestSplineCurveCacheKey.cpp)
 add_ecs_test(TestDynamicMeshComponent tests/TestDynamicMeshComponent.cpp)
+add_ecs_test(TestWorldDomainQuery tests/TestWorldDomainQuery.cpp)
 add_ecs_test(TestDynamicMeshContract tests/TestDynamicMeshContract.cpp)
 add_ecs_test(TestDynamicMeshGPU tests/TestDynamicMeshGPU.cpp)
 add_ulre_unit_test(TestSplineMeshBake tests/TestSplineMeshBake.cpp
@@ -1800,6 +1801,14 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(${_color_test} PROPERTIES LABELS "ecs;color;fast" TIMEOUT 60)
     endforeach()
+
+    add_test(
+        NAME TestWorldDomainQuery
+        COMMAND TestWorldDomainQuery
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestWorldDomainQuery
+        PROPERTIES LABELS "ecs;render;query;contract;fast" TIMEOUT 60)
 
     add_test(
         NAME TestDynamicMeshContract

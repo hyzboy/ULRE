@@ -136,6 +136,7 @@ set(ULRE_ECS_RENDER_SOURCES
 )
 
 set(ULRE_ECS_RENDER_HEADERS
+    "inc/hgl/ecs/render/WorldDomainQuery.h"
     "inc/hgl/ecs/render/WorldRenderSyncView.h"
     "inc/hgl/ecs/render/FamilyPresentationFacts.h"
     "inc/hgl/ecs/render/SystemPhases.h"
@@ -185,6 +186,7 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
     "src/ecs/render/vulkan/ContextRender.cpp"
     "src/ecs/render/vulkan/ContextPhaseExecution.cpp"
     "src/ecs/render/vulkan/ContextSystems.cpp"
+    "src/ecs/render/vulkan/ContextDomainQuery.cpp"
     "src/ecs/render/vulkan/SystemExtension.cpp"
     "src/ecs/render/vulkan/SystemGroupInstallers.cpp"
     "src/ecs/render/vulkan/TextGroupInstaller.cpp"

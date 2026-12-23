@@ -32,6 +32,7 @@
 #include<hgl/ecs/support/cull/VisibilityDataStorage.h>
 #include<hgl/ecs/support/spatial/WorldSpatialState.h>
 #include <hgl/ecs/render/WorldRenderSyncView.h>
+#include <hgl/ecs/render/WorldDomainQuery.h>
 #include<hgl/ecs/support/render/WorldRenderData.h>
 #include<hgl/ecs/support/render/WorldGPUResources.h>
 #include<hgl/ecs/support/render/WorldRenderRunner.h>
@@ -446,6 +447,19 @@ namespace hgl
 
             WorldGPUResources&       GPUResources()       { return gpu_resources; }
             const WorldGPUResources& GPUResources() const { return gpu_resources; }
+
+            // ── Read-only domain queries (value results; no pipeline/batch pointers) ──
+            /// Capability/assembly snapshot for a component-driven render domain.
+            DomainCapabilities QueryDomainCapabilities(ComponentType component_type) const;
+
+            /// Identity-stable mount observation (current mount when expected_identity is invalid).
+            DomainMountStatus QueryDomainMount(const DomainMountQuery &query) const;
+
+            /// Convenience overload observing the entity's current mount.
+            DomainMountStatus QueryDomainMount(EntityID entity, ComponentType component_type) const;
+
+            /// Installed/activity/component/system state for a component-driven render system group.
+            RenderGroupStatus QueryRenderGroup(SystemGroupID group) const;
 
         public:
 
