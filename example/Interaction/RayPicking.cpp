@@ -37,6 +37,8 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/components/SimpleLinesComponent.h>
+#include<hgl/color/Color.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
@@ -81,15 +83,6 @@ namespace
     }
 }
 
-static float position_data[2][3]=
-{
-    {100,100,100},
-    {0,0,0}
-};
-
-static uint8 lumiance_data[2]={255,255};
-
-
 class RayPickingApp:public WorkObject
 {
 private:
@@ -104,12 +97,7 @@ private:
     ::hgl::mtl::MaterialRecipe plane_recipe{};
     PrimitiveAsset             plane_asset{};
     scene::GlobalSSBOBinding plane_material_data_accessor{};
-    scene::GlobalSSBOBinding line_material_data_accessor{};
-
-    Geometry *          geom_line           =nullptr;
-    ::hgl::mtl::MaterialRecipe line_recipe{};
-    PrimitiveAsset             line_asset{};
-    VertexAttribBuffer *               prim_line_vab       =nullptr;
+    SimpleLinesComponent *ray_lines = nullptr;
 
     math::Ray           ray;
 
@@ -125,11 +113,9 @@ private:
     bool InitMaterialAndPipeline()
     {
         const ::hgl::mtl::MaterialRecipe *plane_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/RayPicking.PlaneGrid");
-        const ::hgl::mtl::MaterialRecipe *line_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/RayPicking.Line");
-        if (!plane_loaded || !line_loaded)
+        if (!plane_loaded)
             return false;
         plane_recipe = *plane_loaded;
-        line_recipe = *line_loaded;
         return(true);
     }
 
@@ -147,30 +133,6 @@ private:
             plane_asset = PrimitiveAsset(geom_plane_grid, &plane_recipe, PrimitiveType::Lines);
         }
 
-        // === 创建射线线段几何体 ===
-        {
-            auto* device = GetDevice();
-            auto* buffer_manager = GetManager<BufferManager>();
-            auto* geometry_registry = GetGeometryAssetRegistry();
-            if (!device || !buffer_manager || !geometry_registry)
-                return false;
-
-            GeometryCreater pc(device,
-                               CreateVertexLuminance3DGeometryVertexFormat(),
-                               buffer_manager);
-            pc.Init("RayLine", 2);
-            if (!pc.WriteVertexAttribBuffer(VAN::Position, VF_V3F, position_data) ||
-                !pc.WriteVertexAttribBuffer(VAN::Luminance, VF_V1UN8, lumiance_data))
-                return false;
-
-            geom_line = pc.Create();
-            if (!geom_line)
-                return false;
-            geom_line = geometry_registry->AdoptRuntimeGeometry(geom_line, U8String(u8"runtime:RayPicking.Line"), "[RayPicking]");
-            if (!geom_line) return false;
-            line_asset = PrimitiveAsset(geom_line, &line_recipe, PrimitiveType::Lines);
-        }
-
         return(true);
     }
 
@@ -182,11 +144,7 @@ private:
             return false;
 
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, 0, plane_material_data_accessor)
-         || !GetMaterialDataBinding(MATERIAL_DATA_URI, 1, line_material_data_accessor))
-            return false;
-
-        if (!(plane_material_data_accessor).IsValid()
-         || !(line_material_data_accessor).IsValid())
+         || !plane_material_data_accessor.IsValid())
             return false;
 
         // === 步骤2: 创建平面网格实体 ===
@@ -212,22 +170,20 @@ private:
         // === 步骤3: 创建射线线段实体 ===
         {
             ray_line_entity = ecs_world->CreateEntity<Entity>("RayLine");
-            prim_line_vab = geom_line ? geom_line->GetVertexAttribBuffer(VAN::Position) : nullptr;
+            if (!ray_line_entity)
+                return false;
+            ray_lines = ray_line_entity->AddComponent<SimpleLinesComponent>();
+            if (!ray_lines)
+                return false;
+            ray_lines->AddLine(math::Vector3f(100.0f, 100.0f, 100.0f),
+                               math::Vector3f(0.0f),
+                               static_cast<uint8_t>(hgl::COLOR::Yellow));
+            ray_lines->RecalculateLocalBounds();
 
-            // 添加变换（Transform）
-            auto transform = ecs_world->Spatial().GetTransform(ecs_world->Spatial().CreateTransform(ray_line_entity->GetEntityID(), Mobility::Static));//线段虽然会动，但我们改的是VertexAttribBuffer不是Transform
-            transform.SetLocalPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+            auto transform = ecs_world->Spatial().GetTransform(ecs_world->Spatial().CreateTransform(ray_line_entity->GetEntityID(), Mobility::Static));
+            transform.SetLocalPosition(glm::vec3(0.0f));
             transform.SetLocalRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-            transform.SetLocalScale(glm::vec3(1.0f, 1.0f, 1.0f));
-
-            // 建几何资产组件 GeometryData
-            auto primitive_comp = ray_line_entity->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(ray_line_entity);
-            hgl::ecs::MaterialData *material_data_comp = ray_line_entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(ray_line_entity);
-            primitive_comp->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(primitive_comp->GetOwnerID())->SetPrimitiveAsset(&line_asset);
-            hgl::ecs::MaterialData::MaterialDataAuthoringResource line_struct{};
-            line_struct = line_material_data_accessor;
-            material_data_comp->SetDataResource(line_struct);
-            // [A5a] 可见性真值已收敛到实体级（默认即可见）：原组件级 SetVisible(true) 等义调用已删
+            transform.SetLocalScale(glm::vec3(1.0f));
         }
 
         return true;
@@ -269,7 +225,7 @@ public:
     {
         // 只清空观察指针：几何由 GeometryAssetRegistry 持有，线几何由 GeometryManager 持有。
         geom_plane_grid = nullptr;
-        geom_line = nullptr;
+        ray_lines = nullptr;
     }
 
     bool Init() override
@@ -314,21 +270,11 @@ public:
         // 设置射线查询的屏幕坐标点
         ray.SetFromViewportPoint(mouse_position,ci,vi->GetViewport());
 
-        // 更新VertexAttribBuffer上射线的起点和方向（画出完整的射线线段）
-        // 注意: sizeof(Vector3f)==16 (GLM_FORCE_DEFAULT_ALIGNED_GENTYPES 对齐填充)，
-        //       但 VertexAttribBuffer stride==12 (VK_FORMAT_R32G32B32_SFLOAT)，
-        //       所以不能直接用 Vector3f[] 数组传给 Write，必须用紧凑 float 数组。
-        if(prim_line_vab)
+        if (ray_lines && ray_lines->GetLineCount() == 1)
         {
-            const math::Vector3f endpoint = ray.origin + ray.direction * 100.0f;
-            float ray_pts[2][3];
-            ray_pts[0][0] = ray.origin.x;
-            ray_pts[0][1] = ray.origin.y;
-            ray_pts[0][2] = ray.origin.z;
-            ray_pts[1][0] = 0;
-            ray_pts[1][1] = 0;
-            ray_pts[1][2] = 0;
-            prim_line_vab->Write(ray_pts, 2);  // 更新两个顶点
+            ray_lines->lines[0].from = ray.origin;
+            ray_lines->lines[0].to = math::Vector3f(0.0f);
+            ray_lines->RecalculateLocalBounds();
         }
     }
 };//class RayPickingApp:public WorkObject
