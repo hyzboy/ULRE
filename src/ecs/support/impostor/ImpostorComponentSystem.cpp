@@ -1,6 +1,7 @@
 #include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/ecs/support/impostor/ImpostorComponentSystem.h>
 #include<hgl/ecs/components/ImpostorComponent.h>
+#include<hgl/ecs/components/ModelRefComponent.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
@@ -8,15 +9,23 @@
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
+#include<hgl/scene/impostor/ImpostorDemand.h>
+#include<hgl/scene/impostor/ImpostorDemandCoordinator.h>
+#include<hgl/scene/impostor/ImpostorSourceInput.h>
+#include<hgl/scene/impostor/ImpostorViews.h>
 #include<hgl/type/ValueArray.h>
 #include<cmath>
 
 namespace hgl::ecs
 {
-    ImpostorComponentSystem::ImpostorComponentSystem() = default;
+    ImpostorComponentSystem::ImpostorComponentSystem()
+        : producer_domain_(scene::impostor::AllocateImpostorDemandProducerDomain())
+    {
+    }
 
     ImpostorComponentSystem::ImpostorComponentSystem(ECSContext *world, scene::GraphicsContext *graphics,
                                                       InstanceRenderPipeline *pipeline)
+        : producer_domain_(scene::impostor::AllocateImpostorDemandProducerDomain())
     {
         Initialize(world, graphics, pipeline);
     }
@@ -62,22 +71,164 @@ namespace hgl::ecs
         }
     }
 
-    ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::FindAssetGroup(const AnsiString &uri) const
+    bool ImpostorComponentSystem::ResolveSourceKey(const ImpostorComponent &component,
+                                                   SourceKey &out,
+                                                   scene::impostor::ImpostorStatusReason &out_reason) const
+    {
+        out = SourceKey{};
+        out_reason = scene::impostor::ImpostorStatusReason::None;
+        if (component.source_kind == ImpostorSourceKind::Baked)
+        {
+            out.kind = ImpostorSourceKind::Baked;
+            out.uri = component.asset_uri;
+            if (out.uri.IsEmpty())
+            {
+                out_reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
+                return false;
+            }
+            return true;
+        }
+
+        out.kind = ImpostorSourceKind::Generated;
+        scene::impostor::ImpostorGenerateSpec spec = component.generate_spec;
+        AnsiString model_uri = component.model_uri;
+        if (model_uri.IsEmpty())
+            model_uri = spec.model_uri;
+        if (model_uri.IsEmpty() && component.generate_model_entity.IsValid() && world_)
+        {
+            const Entity *entity = world_->GetEntity(component.generate_model_entity);
+            if (entity)
+                if (const ModelRefComponent *model_ref = entity->GetComponent<ModelRefComponent>())
+                    model_uri = model_ref->uri;
+        }
+        if (model_uri.IsEmpty())
+        {
+            out_reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
+            return false;
+        }
+        if (!scene::impostor::ValidateImpostorGenerateSpecInput(spec))
+        {
+            out_reason = scene::impostor::ImpostorStatusReason::InvalidSpec;
+            return false;
+        }
+        scene::impostor::ImpostorViewLayout layout;
+        if (!scene::impostor::BuildImpostorViewLayout(spec.views, layout)
+         || layout.views.GetCount() <= 0)
+        {
+            out_reason = scene::impostor::ImpostorStatusReason::InvalidSpec;
+            return false;
+        }
+        if (spec.model_uri.IsEmpty())
+            spec.model_uri = model_uri;
+        spec.strategy = scene::impostor::ImpostorGenerationStrategy::OnDemand;
+
+        out.generate = scene::impostor::ImpostorJobRequest();
+        out.generate.spec = spec;
+        out.generate.model_uri = model_uri;
+        out.generate.views_per_step = component.generate_views_per_step > 0u
+            ? component.generate_views_per_step : 1u;
+        out.generate.max_bytes = 128ull * 1024ull * 1024ull;
+        out.layer_count = static_cast<uint32_t>(layout.views.GetCount());
+        out.generate_index_key = scene::impostor::ImpostorJobManager::ComputeRequestSourceIndexKey(out.generate);
+        return true;
+    }
+
+    ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::FindAssetGroup(const SourceKey &source) const
     {
         for (int i = 0; i < groups_.GetCount(); ++i)
-            if (groups_[i] && groups_[i]->uri == uri)
+            if (groups_[i] && groups_[i]->key.Matches(source))
                 return groups_[i];
         return nullptr;
     }
 
-    ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::EnsureAssetGroup(const AnsiString &uri)
+    ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::EnsureAssetGroup(const SourceKey &source)
     {
-        if (AssetGroup *existing = FindAssetGroup(uri))
+        if (AssetGroup *existing = FindAssetGroup(source))
             return existing;
         AssetGroup *group = groups_.Create();
         if (group)
-            group->uri = uri;
+            group->key = source;
         return group;
+    }
+
+    bool ImpostorComponentSystem::EnsureGeneratedSubscription(AssetGroup &group)
+    {
+        if (group.key.kind != ImpostorSourceKind::Generated)
+            return true;
+        if (group.demand_ticket != 0u)
+            return true;
+        if (group.demand_failed)
+            return false;
+        if (!graphics_ || producer_domain_ == 0u)
+            return false;
+        scene::impostor::ImpostorDemandCoordinator *coord = graphics_->PeekImpostorDemandCoordinator();
+        if (!coord)
+            coord = graphics_->GetImpostorDemandCoordinator();
+        if (!coord)
+            return false;
+        const uint64_t ticket = scene::impostor::AllocateImpostorDemandSubscriptionTicket();
+        if (ticket == 0u)
+            return false;
+        scene::impostor::ImpostorSharedSourceRequest request;
+        request.kind = scene::impostor::ImpostorSharedSourceKind::AutoGenerate;
+        request.generate = group.key.generate;
+        scene::impostor::ImpostorSharedSourceReason why =
+            scene::impostor::ImpostorSharedSourceReason::None;
+        const uint64_t shared = coord->Subscribe(producer_domain_, ticket, request,
+                                                 group.key.layer_count, &why);
+        if (shared == 0u)
+        {
+            if (why == scene::impostor::ImpostorSharedSourceReason::InvalidGenerateRequest)
+            {
+                group.demand_failed = true;
+                group.demand_failure_reason = scene::impostor::ImpostorStatusReason::InvalidSpec;
+            }
+            return false;
+        }
+        group.demand_ticket = ticket;
+        group.demand_shared_id = shared;
+        return true;
+    }
+
+    void ImpostorComponentSystem::ReleaseGeneratedSubscription(AssetGroup &group)
+    {
+        if (group.demand_ticket != 0u && graphics_ && producer_domain_ != 0u)
+        {
+            if (scene::impostor::ImpostorDemandCoordinator *coord =
+                    graphics_->PeekImpostorDemandCoordinator())
+                coord->Unsubscribe(producer_domain_, group.demand_ticket);
+        }
+        group.demand_ticket = 0u;
+        group.demand_shared_id = 0u;
+    }
+
+    scene::impostor::ImpostorAssetLoadState ImpostorComponentSystem::GetAssetState(
+        const AssetGroup &group, scene::impostor::ImpostorStatusReason &out_reason) const
+    {
+        if (group.key.kind == ImpostorSourceKind::Baked)
+        {
+            if (!group.loader)
+            {
+                out_reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
+                return scene::impostor::ImpostorAssetLoadState::Idle;
+            }
+            out_reason = group.loader->GetReason();
+            return group.loader->GetState();
+        }
+        if (group.demand_failed && (!group.snapshot || !group.snapshot->IsValid()))
+        {
+            out_reason = group.demand_failure_reason != scene::impostor::ImpostorStatusReason::None
+                ? group.demand_failure_reason
+                : scene::impostor::ImpostorStatusReason::ResourceNotReady;
+            return scene::impostor::ImpostorAssetLoadState::Failed;
+        }
+        if (group.snapshot && group.snapshot->IsValid())
+        {
+            out_reason = scene::impostor::ImpostorStatusReason::None;
+            return scene::impostor::ImpostorAssetLoadState::Ready;
+        }
+        out_reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
+        return scene::impostor::ImpostorAssetLoadState::Loading;
     }
 
     ImpostorComponentSystem::BatchGroup *ImpostorComponentSystem::FindBatchGroup(
@@ -209,8 +360,66 @@ namespace hgl::ecs
                 if (bindings_[bi] && bindings_[bi]->asset == group)
                     referenced = true;
             if (!referenced)
+            {
+                ReleaseGeneratedSubscription(*group);
                 groups_.DeleteAt(gi);
+            }
         }
+    }
+
+    void ImpostorComponentSystem::UpdateGeneratedDemand(AssetGroup &group)
+    {
+        if (group.key.kind != ImpostorSourceKind::Generated
+         || group.demand_ticket == 0u || group.key.layer_count == 0u || !graphics_)
+            return;
+        scene::impostor::ImpostorDemandCoordinator *coord = graphics_->PeekImpostorDemandCoordinator();
+        if (!coord)
+            return;
+
+        uint32_t words[scene::impostor::kImpostorDemandWordCount] = {};
+        bool any_missing = false;
+        const bool has_snapshot = group.snapshot && group.snapshot->IsValid();
+        if (!has_snapshot)
+        {
+            // 尚无任何可发布快照：请求布局内视角，预算由协调器/作业管理器限制。
+            for (uint32_t layer = 0u; layer < group.key.layer_count; ++layer)
+            {
+                if (layer >= scene::impostor::kImpostorDemandMaxLayers)
+                    break;
+                words[layer >> 5u] |= 1u << (layer & 31u);
+            }
+            any_missing = true;
+        }
+        else
+        {
+            // 仅从当前可见且活跃的实例收集缺失层位图；隐藏/禁用不产生需求。
+            for (int i = 0; i < bindings_.GetCount(); ++i)
+            {
+                Binding &b = *bindings_[i];
+                if (b.asset != &group || !b.active || !b.batch_group
+                 || b.batch_group->asset != &group)
+                    continue;
+                ImpostorBillboardBatch *batch = b.batch_group->batch;
+                if (!batch || !batch->IsValid() || b.instance == UINT32_MAX
+                 || b.instance >= b.batch_group->capacity)
+                    continue;
+                const auto *state = batch->GetViewInstanceState(0u, b.instance);
+                if (!state || !state->fallback_to_model
+                 || state->reason != scene::impostor::ImpostorStatusReason::ResourceNotReady)
+                    continue;
+                const uint32_t layer = state->quad.selection.layer;
+                if (layer >= group.key.layer_count
+                 || layer >= scene::impostor::kImpostorDemandMaxLayers)
+                    continue;
+                words[layer >> 5u] |= 1u << (layer & 31u);
+                any_missing = true;
+            }
+        }
+        if (any_missing)
+            coord->SetSubscriptionDemand(producer_domain_, group.demand_ticket,
+                                         words, group.key.layer_count);
+        else
+            coord->ClearSubscriptionDemand(producer_domain_, group.demand_ticket);
     }
 
     bool ImpostorComponentSystem::BindSlot(Binding &binding, AssetGroup *asset, BatchGroup &group)
@@ -272,23 +481,50 @@ namespace hgl::ecs
                     continue;
                 binding->identity = identity;
             }
-            if (binding->uri != component->asset_uri)
+            SourceKey source;
+            scene::impostor::ImpostorStatusReason source_reason =
+                scene::impostor::ImpostorStatusReason::None;
+            const bool source_ok = ResolveSourceKey(*component, source, source_reason);
+            if (source_ok
+             && (!binding->source_valid || !binding->source.Matches(source)))
             {
                 ReleaseBindingSlot(*binding);
                 binding->asset = nullptr;
-                binding->uri = component->asset_uri;
-                component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
-                component->reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
-                component->visible = false;
+                binding->source = source;
+                binding->source_valid = true;
+                component->ResetRuntime();
             }
-            const bool can_run = component->enabled && !component->asset_uri.IsEmpty()
-                              && graphics_ && pipeline_;
+            if (!source_ok)
+            {
+                if (binding->source_valid || binding->asset || binding->batch_group || binding->active)
+                {
+                    ReleaseBindingSlot(*binding);
+                    binding->asset = nullptr;
+                    binding->source_valid = false;
+                }
+                component->visible = false;
+                const bool baked_unset = component->source_kind == ImpostorSourceKind::Baked
+                    && component->asset_uri.IsEmpty();
+                if (!component->enabled || baked_unset)
+                {
+                    component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
+                    component->reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
+                }
+                else
+                {
+                    component->load_state = scene::impostor::ImpostorAssetLoadState::Failed;
+                    component->reason = source_reason;
+                }
+                continue;
+            }
+
+            const bool can_run = component->enabled && graphics_ && pipeline_;
             if (!can_run)
             {
                 if (binding->active)
                     DisableBinding(*binding);
                 component->visible = false;
-                if (!component->enabled || component->asset_uri.IsEmpty())
+                if (!component->enabled)
                 {
                     component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
                     component->reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
@@ -296,7 +532,7 @@ namespace hgl::ecs
                 continue;
             }
 
-            // 宿主或祖先隐藏只过滤呈现，不销毁资产绑定与加载状态。
+            // 宿主或祖先隐藏只过滤呈现与可见需求，不销毁已建立的订阅。
             const EntityID entity = identity.entity;
             if (!world_->Spatial().IsEntityVisible(entity))
             {
@@ -306,7 +542,7 @@ namespace hgl::ecs
                 continue;
             }
 
-            AssetGroup *asset = EnsureAssetGroup(component->asset_uri);
+            AssetGroup *asset = EnsureAssetGroup(source);
             if (!asset)
             {
                 component->visible = false;
@@ -318,12 +554,17 @@ namespace hgl::ecs
                 ReleaseBindingSlot(*binding);
                 binding->asset = asset;
             }
-            if (!asset->loader)
+            if (asset->key.kind == ImpostorSourceKind::Baked)
             {
-                asset->loader = SharedPtr<scene::impostor::ImpostorAssetLoader>(
-                    new scene::impostor::ImpostorAssetLoader(graphics_));
-                asset->loader->Start(asset->uri);
+                if (!asset->loader)
+                {
+                    asset->loader = SharedPtr<scene::impostor::ImpostorAssetLoader>(
+                        new scene::impostor::ImpostorAssetLoader(graphics_));
+                    asset->loader->Start(asset->key.uri);
+                }
             }
+            else
+                EnsureGeneratedSubscription(*asset);
 
             const SharedPtr<scene::impostor::ImpostorSnapshot> snapshot = asset->snapshot;
             if (snapshot && snapshot->IsValid())
@@ -374,18 +615,53 @@ namespace hgl::ecs
         if (!world_ || !graphics_ || !pipeline_)
             return 0u;
 
-        // Advance one loader per shared asset; snapshot publication is shared by every
-        // batch group derived from the same asset.
+        // Advance one loader per shared baked asset or poll the coordinator's
+        // published snapshot per shared generated source.
+        scene::impostor::ImpostorDemandCoordinator *coord =
+            graphics_->PeekImpostorDemandCoordinator();
         for (int gi = 0; gi < groups_.GetCount(); ++gi)
         {
             AssetGroup *group = groups_[gi];
-            if (!group || !group->loader)
+            if (!group)
                 continue;
-            const auto state = group->loader->Update();
-            if (state == scene::impostor::ImpostorAssetLoadState::Ready)
+            if (group->key.kind == ImpostorSourceKind::Baked)
             {
-                const auto snap = group->loader->GetSnapshot();
+                if (!group->loader)
+                    continue;
+                const auto state = group->loader->Update();
+                if (state == scene::impostor::ImpostorAssetLoadState::Ready)
+                {
+                    const auto snap = group->loader->GetSnapshot();
+                    group->snapshot = (snap && snap->IsValid()) ? snap : nullptr;
+                }
+                else
+                    group->snapshot = nullptr;
+                continue;
+            }
+
+            if (group->demand_shared_id != 0u && coord)
+            {
+                const SharedPtr<scene::impostor::ImpostorSnapshot> snap =
+                    coord->GetSourceRegistry().AcquireSnapshot(group->demand_shared_id);
                 group->snapshot = (snap && snap->IsValid()) ? snap : nullptr;
+                if (!group->snapshot && group->demand_ticket != 0u)
+                {
+                    const uint64_t job_id = coord->FindSubscriptionJob(producer_domain_,
+                                                                       group->demand_ticket);
+                    scene::impostor::ImpostorJobInfo info;
+                    if (job_id != 0u && coord->GetJobManager().GetJob(job_id, info)
+                     && (info.status == scene::impostor::ImpostorStatus::Failed
+                      || info.status == scene::impostor::ImpostorStatus::Cancelled))
+                    {
+                        group->demand_failed = true;
+                        group->demand_failure_reason =
+                            info.reason != scene::impostor::ImpostorStatusReason::None
+                                ? info.reason
+                                : (info.status == scene::impostor::ImpostorStatus::Cancelled
+                                    ? scene::impostor::ImpostorStatusReason::Cancelled
+                                    : scene::impostor::ImpostorStatusReason::ResourceNotReady);
+                    }
+                }
             }
             else
                 group->snapshot = nullptr;
@@ -407,16 +683,25 @@ namespace hgl::ecs
                 continue;
             }
             AssetGroup *asset = b.asset;
-            if (!asset || !asset->loader)
+            if (!asset)
             {
                 component->visible = false;
-                if (!component->enabled)
-                    component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
+                component->ready_view_count = 0u;
+                component->total_view_count = 0u;
                 continue;
             }
-            const auto state = asset->loader->GetState();
+            scene::impostor::ImpostorStatusReason state_reason =
+                scene::impostor::ImpostorStatusReason::ResourceNotReady;
+            const auto state = GetAssetState(*asset, state_reason);
             component->load_state = state;
-            component->reason = asset->loader->GetReason();
+            component->reason = state_reason;
+            component->ready_view_count = (asset->snapshot && asset->snapshot->IsValid())
+                ? asset->snapshot->GetReadyViewCount() : 0u;
+            if (asset->key.kind == ImpostorSourceKind::Generated)
+                component->total_view_count = asset->key.layer_count;
+            else
+                component->total_view_count = (asset->snapshot && asset->snapshot->IsValid())
+                    ? static_cast<uint32_t>(asset->snapshot->layout.views.GetCount()) : 0u;
             if (!world_->Spatial().IsEntityVisible(entity))
             {
                 component->visible = false;
@@ -447,12 +732,14 @@ namespace hgl::ecs
         for (int gi = 0; gi < batch_groups_.GetCount(); ++gi)
         {
             BatchGroup *group = batch_groups_[gi];
-            if (!group || !group->asset || !group->asset->loader
+            if (!group || !group->asset
              || !group->snapshot || !group->snapshot->IsValid()
              || group->asset->snapshot.get() != group->snapshot.get()
              || !group->batch || !group->batch->IsValid())
                 continue;
-            if (group->asset->loader->GetState() == scene::impostor::ImpostorAssetLoadState::Ready)
+            scene::impostor::ImpostorStatusReason reason =
+                scene::impostor::ImpostorStatusReason::ResourceNotReady;
+            if (GetAssetState(*group->asset, reason) == scene::impostor::ImpostorAssetLoadState::Ready)
                 group->batch->UpdateForCamera(camera);
         }
 
@@ -469,8 +756,14 @@ namespace hgl::ecs
             }
             AssetGroup *asset = b.asset;
             BatchGroup *group = b.batch_group;
-            if (!asset || !asset->loader || !group || !group->batch || !group->batch->IsValid()
-             || group->asset->loader->GetState() != scene::impostor::ImpostorAssetLoadState::Ready
+            if (!asset || !group || !group->batch || !group->batch->IsValid())
+            {
+                component->visible = false;
+                continue;
+            }
+            scene::impostor::ImpostorStatusReason reason =
+                scene::impostor::ImpostorStatusReason::ResourceNotReady;
+            if (GetAssetState(*asset, reason) != scene::impostor::ImpostorAssetLoadState::Ready
              || !group->snapshot || !group->snapshot->IsValid()
              || !b.active || b.instance == UINT32_MAX || b.instance >= group->capacity)
             {
@@ -484,6 +777,11 @@ namespace hgl::ecs
             else
                 component->reason = st ? st->reason : group->batch->GetLastReason();
         }
+
+        // 汇总 Generated 共享源的缺失视角需求；隐藏/禁用实例不产生需求。
+        for (int gi = 0; gi < groups_.GetCount(); ++gi)
+            if (groups_[gi])
+                UpdateGeneratedDemand(*groups_[gi]);
         return updated;
     }
 
@@ -499,6 +797,9 @@ namespace hgl::ecs
         }
         bindings_.ClearAndDeallocate();
         batch_groups_.ClearAndDeallocate();
+        for (int i = 0; i < groups_.GetCount(); ++i)
+            if (groups_[i])
+                ReleaseGeneratedSubscription(*groups_[i]);
         groups_.ClearAndDeallocate();
     }
 

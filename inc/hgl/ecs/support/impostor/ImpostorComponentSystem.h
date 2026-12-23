@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
+#include<hgl/ecs/components/ImpostorComponent.h>
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/support/pipeline/RenderPipelineSystem.h>
 #include<hgl/ecs/render/vulkan/SystemExtension.h>
@@ -44,12 +45,36 @@ namespace hgl::ecs
         uint32_t GetSharedAssetGroupCount() const { return static_cast<uint32_t>(groups_.GetCount()); }
 
     private:
-        /// 受管源键：同 URI 共享 loader 与已发布快照。
+        /// 规范来源键：Baked 为资产 URI；Generated 为完整生成请求来源身份。
+        struct SourceKey
+        {
+            ImpostorSourceKind kind = ImpostorSourceKind::Baked;
+            AnsiString uri;
+            scene::impostor::ImpostorJobRequest generate;
+            uint64_t generate_index_key = 0u;
+            uint32_t layer_count = 0u;
+
+            bool Matches(const SourceKey &other) const
+            {
+                if (kind != other.kind)
+                    return false;
+                if (kind == ImpostorSourceKind::Baked)
+                    return uri == other.uri;
+                return generate_index_key == other.generate_index_key
+                    && scene::impostor::ImpostorJobManager::IsSameSourceRequest(generate, other.generate);
+            }
+        };
+        /// 受管源键：同源共享 loader 或协调器订阅、预算与已发布快照。
         struct AssetGroup
         {
-            AnsiString uri;
+            SourceKey key;
             SharedPtr<scene::impostor::ImpostorAssetLoader> loader;
             SharedPtr<scene::impostor::ImpostorSnapshot> snapshot;
+            uint64_t demand_ticket = 0u;
+            uint64_t demand_shared_id = 0u;
+            bool demand_failed = false;
+            scene::impostor::ImpostorStatusReason demand_failure_reason =
+                scene::impostor::ImpostorStatusReason::None;
         };
         /// 批级键：资产快照版本 + 材质 + missing 策略与已校验角度；outside_policy 保持逐实例。
         struct BatchGroup
@@ -68,7 +93,8 @@ namespace hgl::ecs
         {
             /// 组件行挂载身份：同实体同类型替换、卸载或销毁后立即失效，不跨帧保存行指针。
             ComponentRow::Identity identity;
-            AnsiString uri;
+            SourceKey source;
+            bool source_valid = false;
             AssetGroup *asset = nullptr;
             BatchGroup *batch_group = nullptr;
             uint32_t instance = UINT32_MAX;
@@ -76,8 +102,10 @@ namespace hgl::ecs
         };
 
         ImpostorComponent *ResolveComponent(const ComponentRow::Identity &identity) const;
-        AssetGroup *FindAssetGroup(const AnsiString &uri) const;
-        AssetGroup *EnsureAssetGroup(const AnsiString &uri);
+        bool ResolveSourceKey(const ImpostorComponent &component, SourceKey &out,
+                              scene::impostor::ImpostorStatusReason &out_reason) const;
+        AssetGroup *FindAssetGroup(const SourceKey &source) const;
+        AssetGroup *EnsureAssetGroup(const SourceKey &source);
         BatchGroup *FindBatchGroup(const AssetGroup *asset,
                                    const SharedPtr<scene::impostor::ImpostorSnapshot> &snapshot,
                                    scene::impostor::ImpostorMissingViewPolicy policy,
@@ -91,10 +119,16 @@ namespace hgl::ecs
         bool BindSlot(Binding &binding, AssetGroup *asset, BatchGroup &group);
         void ReleaseBindingSlot(Binding &binding);
         void DisableBinding(Binding &binding);
+        bool EnsureGeneratedSubscription(AssetGroup &group);
+        void ReleaseGeneratedSubscription(AssetGroup &group);
+        void UpdateGeneratedDemand(AssetGroup &group);
+        scene::impostor::ImpostorAssetLoadState GetAssetState(
+            const AssetGroup &group, scene::impostor::ImpostorStatusReason &out_reason) const;
 
         ECSContext *world_ = nullptr;
         scene::GraphicsContext *graphics_ = nullptr;
         InstanceRenderPipeline *pipeline_ = nullptr;
+        uint64_t producer_domain_ = 0u;
         ManagedArray<AssetGroup> groups_;
         ManagedArray<BatchGroup> batch_groups_;
         ManagedArray<Binding> bindings_;
