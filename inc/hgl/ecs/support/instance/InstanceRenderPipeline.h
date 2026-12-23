@@ -73,7 +73,6 @@ namespace hgl::ecs
 
     class InstanceRenderPipeline final : public RenderPipelineBase
     {
-        friend class ImpostorBillboardBatch;
         friend class InstanceBatchInternalAccess;
     public:
 
@@ -444,28 +443,6 @@ namespace hgl::ecs
                                       hgl::ResourceHolderShare<TextureAssetTag> &out_share);
         void InvalidateBatchDerivedState(BatchRecord &record);
 
-
-
-    public:
-
-        friend struct InstanceRenderPipelineTestAccess;
-        friend class EntityCardShadowProxySync;
-
-        explicit InstanceRenderPipeline(ECSContext *context);
-        ~InstanceRenderPipeline() override;
-
-        const AnsiString &GetName() const override;
-        ECSContext *GetWorld() const override;
-
-        bool PrepareFrame() override;
-        void RunCollect() override {}
-        void RunCull() override {}
-        void RunSort() override {}
-        void RunBuild() override;
-        void RunSync() override {}
-        void Render(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
-        void Shutdown() override;
-
         // Internal batch storage API. Public callers use InstanceBatchComponent;
         // internal systems authorize through InstanceBatchInternalAccess.
         uint32_t CreateBatch(const scene::ssbo::InstanceTransformBatchConfig &config,
@@ -579,6 +556,25 @@ namespace hgl::ecs
         bool SetBatchCardShadowProxy(uint32_t index, const scene::render::CardShadowProxyConfig &config);
         bool GetBatchCardShadowProxy(uint32_t index, scene::render::CardShadowProxyConfig &out) const;
 
+
+    public:
+
+        friend class EntityCardShadowProxySync;
+
+        explicit InstanceRenderPipeline(ECSContext *context);
+        ~InstanceRenderPipeline() override;
+
+        const AnsiString &GetName() const override;
+        ECSContext *GetWorld() const override;
+
+        bool PrepareFrame() override;
+        void RunCollect() override {}
+        void RunCull() override {}
+        void RunSort() override {}
+        void RunBuild() override;
+        void RunSync() override {}
+        void Render(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        void Shutdown() override;
 
         bool RecordGpuIndirectBeforeRendering(::hgl::render::vulkan::RenderCmdBuffer *cmd);
         bool RenderChecked(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
