@@ -2,6 +2,7 @@
 
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/scene/render/CardShadowProxyContract.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
@@ -21,12 +22,16 @@ namespace hgl::ecs
         bool enabled = true;
         bool cast_shadow = false;
         bool receive_shadow = true;
+        scene::render::CardShadowProxyConfig card_shadow_proxy;
 
         ValueArray<scene::ssbo::InstanceTransformRow> rows;
         uint32_t capacity = 0u;
         uint32_t requested_revision = 0u;
         uint32_t published_revision = 0u;
         uint32_t published_count = 0u;
+        uint32_t published_capacity = 0u;
+        bool ready = false;
+        bool submitted = false;
         AnsiString status_reason;
 
         void MarkDirty() { ++requested_revision; }
@@ -48,6 +53,11 @@ namespace hgl::ecs
                 receive_shadow = receive;
                 MarkDirty();
             }
+        }
+        void SetCardShadowProxy(const scene::render::CardShadowProxyConfig &value)
+        {
+            card_shadow_proxy = value;
+            MarkDirty();
         }
         void SetRows(const scene::ssbo::InstanceTransformRow *source, const uint32_t count)
         {

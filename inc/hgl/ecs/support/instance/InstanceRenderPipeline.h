@@ -24,6 +24,8 @@ namespace hgl::ecs
 {
     class ECSContext;
     class GPUCullSystem;
+    class ImpostorBillboardBatch;
+    class InstanceBatchInternalAccess;
     struct InstanceBatchComponent;
 
     /// Built-in 2D instance primitive shapes sharing the same transform/data path.
@@ -71,6 +73,8 @@ namespace hgl::ecs
 
     class InstanceRenderPipeline final : public RenderPipelineBase
     {
+        friend class ImpostorBillboardBatch;
+        friend class InstanceBatchInternalAccess;
     public:
 
         static const AnsiString kName;
@@ -166,10 +170,11 @@ namespace hgl::ecs
         {
             uint32_t index = UINT32_MAX;
             uint32_t generation = 0u;
-            bool IsValid() const { return index != UINT32_MAX && generation != 0u; }
+            const ECSContext *world = nullptr;
+            bool IsValid() const { return index != UINT32_MAX && generation != 0u && world != nullptr; }
             bool operator==(const BatchHandle &other) const
             {
-                return index == other.index && generation == other.generation;
+                return index == other.index && generation == other.generation && world == other.world;
             }
         };
 
@@ -213,6 +218,9 @@ namespace hgl::ecs
             scene::InstanceBatch batch;
             bool active = true;
             uint32_t slot_generation = 1u;
+            const ECSContext *owner_world = nullptr;
+            ComponentRow::Identity source_identity{};
+            uint8_t producer_kind = 0u;
             AnsiString name;
             uint32_t draw_param_row_id[kPassKindCount] = {}; // color / shadow / card layer 1 / card layer 2
             uint32_t frame_slot = 0u;
@@ -383,19 +391,28 @@ namespace hgl::ecs
         {
             ComponentRow::Identity identity;
             uint32_t batch_index = UINT32_MAX;
-            uint32_t requested_revision = 0u;
-            uint32_t row_count = 0u;
-            uint32_t capacity = 0u;
-            uint8_t primitive = 0u;
-            uint32_t orientation = 0u;
-            uint32_t size = 0u;
-            uint32_t mobility = 0u;
-            uint32_t coverage = 0u;
+            uint32_t published_revision = 0u;
+            uint32_t published_count = 0u;
+            uint32_t published_capacity = 0u;
+            uint64_t published_host_transform_version = 0ull;
+            AnsiString resolved_texture_uri;
+            hgl::TextureHandle resolved_texture{};
+            uint32_t permanent_failed_revision = 0u;
+            uint64_t host_transform_version = 0ull;
+            bool host_transform_valid = false;
+            bool permanent_failed = false;
+            bool presented = false;
+            AnsiString last_status;
         };
-        ValueArray<ComponentBatchRecord> component_batches_;
+        ManagedArray<ComponentBatchRecord> component_batches_;
+        ValueArray<scene::ssbo::InstanceTransformRow> component_rows_scratch_;
         void SyncComponents();
         bool ApplyComponentBatch(const InstanceBatchComponent &component,
-                                 ComponentBatchRecord &record);
+                                 ComponentBatchRecord &record,
+                                 AnsiString &out_status,
+                                 bool &out_retryable);
+        void RevokeComponentBatch(ComponentBatchRecord &record);
+        void DestroyComponentBatch(ComponentBatchRecord &record);
         ManagedArray<BatchHierarchyState> hierarchy_states_;
         ManagedArray<BatchAlphaSortState> alpha_sort_states_;
         ManagedArray<BatchShadowState> shadow_states_;

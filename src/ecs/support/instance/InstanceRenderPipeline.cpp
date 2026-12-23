@@ -13,6 +13,7 @@
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
@@ -1077,6 +1078,9 @@ namespace hgl::ecs
         record->primitive = primitive;
         record->enabled = enabled;
         record->active = true;
+        record->owner_world = context_;
+        record->source_identity = ComponentRow::Identity{};
+        record->producer_kind = 0u;
         record->gpu_indirect_binding = GpuIndirectSourceBinding{};
         for (uint32_t k = 0u; k < kPassKindCount; ++k)
             record->gpu_command_slot[k] = UINT32_MAX;
@@ -1106,14 +1110,17 @@ namespace hgl::ecs
         BatchHandle handle;
         handle.index = index;
         handle.generation = batches_[index]->slot_generation;
+        handle.world = context_;
         return handle;
     }
 
     bool InstanceRenderPipeline::IsBatchHandleValid(const BatchHandle &handle) const
     {
         return handle.IsValid()
+            && handle.world == context_
             && handle.index < static_cast<uint32_t>(batches_.GetCount())
             && batches_[handle.index]->active
+            && batches_[handle.index]->owner_world == handle.world
             && batches_[handle.index]->slot_generation == handle.generation;
     }
 
@@ -1244,6 +1251,9 @@ namespace hgl::ecs
         record.coverage_mode = InstanceCoverageMode::Opaque;
         record.batch.Reset();
         record.active = false;
+        record.owner_world = nullptr;
+        record.source_identity = ComponentRow::Identity{};
+        record.producer_kind = 0u;
         ++record.slot_generation;
         free_batch_slots_.Add(index);
         ++shadow_caster_revision_;
@@ -2352,19 +2362,518 @@ namespace hgl::ecs
         }
     }
 
+    namespace
+    {
+        struct ComponentHostTransform
+        {
+            glm::vec3 scale{ 1.0f, 1.0f, 1.0f };
+            glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+            bool non_uniform = false;
+        };
+
+        bool DecomposeComponentHostTransform(const glm::mat4 &world,
+                                             ComponentHostTransform &out,
+                                             const char *&reason)
+        {
+            for (int c = 0; c < 4; ++c)
+                for (int r = 0; r < 4; ++r)
+                    if (!std::isfinite(world[c][r]))
+                    {
+                        reason = "invalid host transform: non-finite";
+                        return false;
+                    }
+
+            const glm::mat3 basis(world);
+            const float sx = glm::length(basis[0]);
+            const float sy = glm::length(basis[1]);
+            const float sz = glm::length(basis[2]);
+            if (!(sx > 1e-6f) || !(sy > 1e-6f) || !(sz > 1e-6f)
+             || !std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz))
+            {
+                reason = "invalid host transform: degenerate scale";
+                return false;
+            }
+
+            const glm::mat3 axes(basis[0] / sx, basis[1] / sy, basis[2] / sz);
+            if (glm::determinant(axes) < 0.0f)
+            {
+                reason = "invalid host transform: mirroring cannot be represented";
+                return false;
+            }
+            const float d01 = glm::abs(glm::dot(axes[0], axes[1]));
+            const float d02 = glm::abs(glm::dot(axes[0], axes[2]));
+            const float d12 = glm::abs(glm::dot(axes[1], axes[2]));
+            if (d01 > 1e-3f || d02 > 1e-3f || d12 > 1e-3f)
+            {
+                reason = "invalid host transform: shear cannot be represented";
+                return false;
+            }
+
+            out.rotation = glm::normalize(glm::quat_cast(axes));
+            out.scale = glm::vec3(sx, sy, sz);
+            const float max_scale = sx > sy ? (sx > sz ? sx : sz) : (sy > sz ? sy : sz);
+            const float min_scale = sx < sy ? (sx < sz ? sx : sz) : (sy < sz ? sy : sz);
+            out.non_uniform = (max_scale - min_scale) > 1e-4f * max_scale;
+            return true;
+        }
+
+        bool ValidateComponentRow(const scene::ssbo::InstanceTransformRow &row,
+                                  const scene::ssbo::InstanceTransformBatchConfig &config,
+                                  const char *&reason)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                if (!std::isfinite(row.position[i]) || !std::isfinite(row.scale[i]))
+                {
+                    reason = "invalid row: non-finite position/scale";
+                    return false;
+                }
+            }
+            for (int i = 0; i < 4; ++i)
+                if (!std::isfinite(row.rotation[i]))
+                {
+                    reason = "invalid row: non-finite rotation";
+                    return false;
+                }
+            if (!std::isfinite(row.pixel_size[0]) || !std::isfinite(row.pixel_size[1]))
+            {
+                reason = "invalid row: non-finite pixel size";
+                return false;
+            }
+            if (row.flags != 0u)
+            {
+                reason = "invalid row: reserved flags must be zero";
+                return false;
+            }
+            for (int i = 0; i < 3; ++i)
+                if (glm::abs(row.scale[i]) <= 1e-6f)
+                {
+                    reason = "invalid row: degenerate scale";
+                    return false;
+                }
+
+            if (config.orientation == scene::ssbo::InstanceOrientationMode::World)
+            {
+                const float len2 = row.rotation[0] * row.rotation[0]
+                    + row.rotation[1] * row.rotation[1]
+                    + row.rotation[2] * row.rotation[2]
+                    + row.rotation[3] * row.rotation[3];
+                if (!(len2 > 1e-12f) || !std::isfinite(len2))
+                {
+                    reason = "invalid row: degenerate rotation";
+                    return false;
+                }
+            }
+            if (config.size == scene::ssbo::InstanceSizeMode::FixedPixelSize
+             && !scene::ssbo::IsValidInstancePixelSize(row))
+            {
+                reason = "invalid row: fixed pixel size must be positive";
+                return false;
+            }
+            return true;
+        }
+
+        bool TransformComponentRow(const scene::ssbo::InstanceTransformRow &row,
+                                   const scene::ssbo::InstanceTransformBatchConfig &config,
+                                   const glm::mat4 &host_world,
+                                   const ComponentHostTransform &host,
+                                   scene::ssbo::InstanceTransformRow &out,
+                                   const char *&reason)
+        {
+            out = row;
+            const glm::vec4 world_pos = host_world * glm::vec4(row.position[0], row.position[1], row.position[2], 1.0f);
+            if (!std::isfinite(world_pos.x) || !std::isfinite(world_pos.y) || !std::isfinite(world_pos.z))
+            {
+                reason = "invalid host transform: non-finite row position";
+                return false;
+            }
+            out.position[0] = world_pos.x;
+            out.position[1] = world_pos.y;
+            out.position[2] = world_pos.z;
+
+            if (config.orientation == scene::ssbo::InstanceOrientationMode::World)
+            {
+                const glm::quat row_q = glm::normalize(glm::quat(row.rotation[3], row.rotation[0], row.rotation[1], row.rotation[2]));
+                if (config.size == scene::ssbo::InstanceSizeMode::World && host.non_uniform)
+                {
+                    const glm::vec3 axis = glm::axis(row_q);
+                    const float angle = glm::angle(row_q);
+                    if (std::isfinite(angle) && glm::abs(angle) > 1e-5f
+                     && (glm::abs(axis.x) > 1e-3f || glm::abs(axis.y) > 1e-3f || glm::abs(axis.z) > 1e-3f))
+                    {
+                        reason = "invalid host transform: non-uniform scale with rotated instance yields shear";
+                        return false;
+                    }
+                }
+                const glm::quat world_q = glm::normalize(host.rotation * row_q);
+                out.rotation[0] = world_q.x;
+                out.rotation[1] = world_q.y;
+                out.rotation[2] = world_q.z;
+                out.rotation[3] = world_q.w;
+            }
+            else if (config.orientation == scene::ssbo::InstanceOrientationMode::VelocityAligned)
+            {
+                const glm::vec3 v = glm::rotate(host.rotation, glm::vec3(row.rotation[0], row.rotation[1], row.rotation[2]));
+                const float v2 = glm::dot(v, v);
+                if (v2 > 1e-12f)
+                {
+                    const glm::vec3 n = v * glm::inversesqrt(v2);
+                    out.rotation[0] = n.x;
+                    out.rotation[1] = n.y;
+                    out.rotation[2] = n.z;
+                    out.rotation[3] = 0.0f;
+                }
+            }
+
+            if (config.size == scene::ssbo::InstanceSizeMode::World)
+            {
+                for (int i = 0; i < 3; ++i)
+                    out.scale[i] = row.scale[i] * host.scale[i];
+            }
+            return true;
+        }
+    }
+
+    void InstanceRenderPipeline::DestroyComponentBatch(ComponentBatchRecord &record)
+    {
+        if (record.batch_index != UINT32_MAX)
+        {
+            if (GetBatch(record.batch_index))
+            {
+                if (!DestroyBatch(record.batch_index))
+                    SetBatchEnabled(record.batch_index, false);
+            }
+            record.batch_index = UINT32_MAX;
+        }
+        record.published_revision = 0u;
+        record.published_count = 0u;
+        record.published_capacity = 0u;
+        record.presented = false;
+        record.host_transform_valid = false;
+        record.resolved_texture_uri = AnsiString();
+        record.resolved_texture = hgl::TextureHandle{};
+    }
+
+    void InstanceRenderPipeline::RevokeComponentBatch(ComponentBatchRecord &record)
+    {
+        DestroyComponentBatch(record);
+        record.permanent_failed = false;
+        record.permanent_failed_revision = 0u;
+        record.last_status = AnsiString();
+    }
+
+    bool InstanceRenderPipeline::ApplyComponentBatch(const InstanceBatchComponent &component,
+                                                      ComponentBatchRecord &record,
+                                                      AnsiString &out_status,
+                                                      bool &out_retryable)
+    {
+        out_retryable = true;
+        const uint32_t count = static_cast<uint32_t>(component.rows.GetCount());
+        const uint32_t needed = component.capacity > count ? component.capacity : count;
+
+        if (static_cast<uint32_t>(component.primitive) > static_cast<uint32_t>(InstanceBatchPrimitive::Cube))
+        {
+            out_status = "invalid primitive";
+            out_retryable = false;
+            return false;
+        }
+        const scene::ssbo::InstanceTransformModeStatus mode_status =
+            scene::ssbo::ValidateInstanceTransformBatch(component.config);
+        if (mode_status != scene::ssbo::InstanceTransformModeStatus::Ok)
+        {
+            out_status = AnsiString("invalid transform config: ")
+                + scene::ssbo::GetInstanceTransformModeStatusName(mode_status);
+            out_retryable = false;
+            return false;
+        }
+        if (count == 0u || component.capacity == 0u || count > 0x7fffffffu)
+        {
+            out_status = "invalid capacity";
+            out_retryable = false;
+            return false;
+        }
+
+        const bool world_size = component.config.size == scene::ssbo::InstanceSizeMode::World;
+        if (component.cast_shadow && !world_size)
+        {
+            out_status = "shadow cast rejected: FixedPixelSize";
+            out_retryable = false;
+            return false;
+        }
+        if (component.receive_shadow
+         && (component.texture_asset_uri.IsEmpty()
+          || component.coverage == InstanceBatchCoverage::AlphaBlend))
+        {
+            out_status = "shadow receive rejected: requires texture and non-AlphaBlend coverage";
+            out_retryable = false;
+            return false;
+        }
+        if (component.coverage != InstanceBatchCoverage::Opaque && component.texture_asset_uri.IsEmpty())
+        {
+            out_status = "masked coverage requires texture URI";
+            out_retryable = false;
+            return false;
+        }
+        if (component.coverage == InstanceBatchCoverage::AlphaBlend
+         && (component.cast_shadow || component.receive_shadow
+          || component.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+          || component.card_shadow_proxy.selection == scene::render::CardShadowSelection::Body))
+        {
+            out_status = "AlphaBlend cannot cast/receive or use card shadow";
+            out_retryable = false;
+            return false;
+        }
+        if (component.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+         && !world_size)
+        {
+            out_status = "card shadow rejected: FixedPixelSize";
+            out_retryable = false;
+            return false;
+        }
+
+        const char *reason = nullptr;
+        for (uint32_t i = 0u; i < count; ++i)
+            if (!ValidateComponentRow(component.rows[static_cast<int>(i)], component.config, reason))
+            {
+                out_status = AnsiString("invalid row ") + AnsiString::numberOf(i) + ": " + reason;
+                out_retryable = false;
+                return false;
+            }
+
+        // Resolve texture URI through the existing TextureManager/TextureStreamingSystem
+        // path; never hand-assemble arrays in business code.
+        hgl::TextureHandle desired_texture{};
+        if (!component.texture_asset_uri.IsEmpty())
+        {
+            auto *gc = context_->Environment().GetGraphicsContext();
+            auto *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
+            if (!tex_mgr)
+            {
+                out_status = "texture pending: no graphics context";
+                out_retryable = true;
+                return false;
+            }
+            if (record.resolved_texture_uri != component.texture_asset_uri)
+            {
+                record.resolved_texture_uri = component.texture_asset_uri;
+                record.resolved_texture = hgl::TextureHandle{};
+            }
+            if (!record.resolved_texture.IsValid())
+            {
+                const OSString os_uri = ToOSString(component.texture_asset_uri.c_str());
+                const scene::TextureURI parsed = scene::TextureURI::Parse(os_uri);
+                if (!parsed.IsValid())
+                {
+                    out_status = "invalid texture URI";
+                    out_retryable = false;
+                    return false;
+                }
+                const hgl::TextureHandle handle = parsed.IsTextureArray()
+                    ? tex_mgr->GetOrCreateTextureArrayAsset(parsed)
+                    : tex_mgr->CreateTextureAsset(os_uri, true);
+                if (!handle.IsValid())
+                {
+                    out_status = "texture registration failed";
+                    out_retryable = false;
+                    return false;
+                }
+                record.resolved_texture = handle;
+            }
+            const scene::TextureAsset *asset = tex_mgr->ResolveTextureAsset(record.resolved_texture);
+            if (!asset)
+            {
+                record.resolved_texture = hgl::TextureHandle{};
+                out_status = "texture pending: handle unavailable";
+                out_retryable = true;
+                return false;
+            }
+            if (asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
+            {
+                out_status = "texture load failed";
+                out_retryable = false;
+                return false;
+            }
+            if (!asset->IsReady())
+            {
+                out_status = "texture pending";
+                out_retryable = true;
+                return false;
+            }
+            desired_texture = record.resolved_texture;
+        }
+
+        scene::render::CardShadowProxyConfig proxy = component.card_shadow_proxy;
+        if (proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+         && !proxy.texture.IsValid() && desired_texture.IsValid())
+            proxy.texture = desired_texture;
+        const auto proxy_validation = scene::render::ValidateCardShadowProxyConfig(proxy);
+        if (proxy_validation != scene::render::CardShadowProxyValidation::Ok)
+        {
+            out_status = "invalid card shadow proxy";
+            out_retryable = false;
+            return false;
+        }
+
+        // Host world transform is applied exactly once.
+        glm::mat4 host_world(1.0f);
+        ComponentHostTransform host;
+        uint64_t host_version = 0ull;
+        const TransformAccessor tf = context_->Spatial().GetTransformByEntity(record.identity.entity);
+        if (tf.IsValid())
+        {
+            host_world = tf.GetWorldMatrix();
+            host_version = tf.GetVersion();
+        }
+        if (!DecomposeComponentHostTransform(host_world, host, reason))
+        {
+            out_status = reason;
+            out_retryable = true;
+            return false;
+        }
+        record.host_transform_version = host_version;
+        record.host_transform_valid = true;
+
+        component_rows_scratch_.Clear();
+        if (!component_rows_scratch_.Resize(static_cast<int>(count)))
+        {
+            out_status = "row staging unavailable";
+            out_retryable = true;
+            return false;
+        }
+        for (uint32_t i = 0u; i < count; ++i)
+        {
+            if (!TransformComponentRow(component.rows[static_cast<int>(i)], component.config,
+                                       host_world, host,
+                                       component_rows_scratch_[static_cast<int>(i)], reason))
+            {
+                out_status = reason;
+                out_retryable = true;
+                return false;
+            }
+        }
+
+        // Candidate publication: keep the previous complete version intact until
+        // the candidate is fully built and configured.
+        InstancePrimitiveType primitive = InstancePrimitiveType::Square;
+        if (component.primitive == InstanceBatchPrimitive::Circle) primitive = InstancePrimitiveType::Circle;
+        else if (component.primitive == InstanceBatchPrimitive::Cube) primitive = InstancePrimitiveType::Cube;
+
+        const uint32_t candidate = CreateBatch(component.config, needed, "ECS.InstanceBatch", false, primitive);
+        if (candidate == UINT32_MAX)
+        {
+            out_status = "gpu batch unavailable";
+            out_retryable = true;
+            return false;
+        }
+        batches_[candidate]->owner_world = context_;
+        batches_[candidate]->source_identity = record.identity;
+        batches_[candidate]->producer_kind = 1u;
+
+        auto abandon_candidate = [&]() {
+            if (GetBatch(candidate))
+                DestroyBatch(candidate);
+        };
+
+        for (uint32_t i = 0u; i < count; ++i)
+        {
+            if (AddBatchInstance(candidate, component_rows_scratch_[static_cast<int>(i)])
+                == scene::InstanceBatch::InvalidInstanceIndex)
+            {
+                abandon_candidate();
+                out_status = "candidate row upload failed";
+                out_retryable = true;
+                return false;
+            }
+        }
+
+        if (desired_texture.IsValid()
+         && !SetBatchTextureArray(candidate, desired_texture))
+        {
+            abandon_candidate();
+            out_status = "candidate texture bind failed";
+            out_retryable = true;
+            return false;
+        }
+
+        InstanceCoverageMode coverage = InstanceCoverageMode::Opaque;
+        if (component.coverage == InstanceBatchCoverage::AlphaTest) coverage = InstanceCoverageMode::AlphaTest;
+        else if (component.coverage == InstanceBatchCoverage::Dither) coverage = InstanceCoverageMode::Dither;
+        else if (component.coverage == InstanceBatchCoverage::AlphaBlend) coverage = InstanceCoverageMode::AlphaBlend;
+        if (!SetBatchCoverage(candidate, coverage))
+        {
+            abandon_candidate();
+            out_status = "candidate coverage rejected";
+            out_retryable = false;
+            return false;
+        }
+
+        // FixedPixelSize never casts; World is the only qualified size.
+        const bool cast = component.cast_shadow
+            && world_size
+            && SupportsReferenceViewShadowCasting(component.config)
+            && component.coverage != InstanceBatchCoverage::AlphaBlend
+            && proxy.selection != scene::render::CardShadowSelection::Disabled
+            && proxy.selection != scene::render::CardShadowSelection::SunFacingCard;
+        if (cast && !SetBatchCastShadow(candidate, true))
+        {
+            abandon_candidate();
+            out_status = "candidate shadow cast rejected";
+            out_retryable = false;
+            return false;
+        }
+        if (component.receive_shadow && !SetBatchShadowReceive(candidate, true))
+        {
+            abandon_candidate();
+            out_status = "candidate shadow receive rejected";
+            out_retryable = false;
+            return false;
+        }
+        if ((proxy.selection != scene::render::CardShadowSelection::Inherit
+          || proxy.exclude_self || proxy.texture.IsValid())
+         && !SetBatchCardShadowProxy(candidate, proxy))
+        {
+            abandon_candidate();
+            out_status = "candidate card shadow proxy rejected";
+            out_retryable = false;
+            return false;
+        }
+        SetBatchEnabled(candidate, true);
+
+        if (record.batch_index != UINT32_MAX && GetBatch(record.batch_index))
+        {
+            if (!DestroyBatch(record.batch_index))
+                SetBatchEnabled(record.batch_index, false);
+        }
+        record.batch_index = candidate;
+        record.published_revision = component.requested_revision;
+        record.published_count = count;
+        record.published_capacity = needed;
+        record.presented = true;
+        record.permanent_failed = false;
+        record.permanent_failed_revision = 0u;
+        out_status = "ok";
+        out_retryable = true;
+        return true;
+    }
+
     void InstanceRenderPipeline::SyncComponents()
     {
         if (!context_)
             return;
+
         for (int i = component_batches_.GetCount() - 1; i >= 0; --i)
         {
-            ComponentBatchRecord &record = component_batches_[i];
-            if (context_->IsComponentIdentityCurrent<InstanceBatchComponent>(record.identity)
-                && GetBatch(record.batch_index))
+            ComponentBatchRecord *record = component_batches_[i];
+            if (!record)
                 continue;
-            if (GetBatch(record.batch_index))
-                DestroyBatch(record.batch_index);
-            component_batches_.Delete(i);
+            if (!context_->IsComponentIdentityCurrent<InstanceBatchComponent>(record->identity))
+            {
+                DestroyComponentBatch(*record);
+                component_batches_.DeleteAt(i);
+                continue;
+            }
+            if (record->batch_index != UINT32_MAX && !GetBatch(record->batch_index))
+                DestroyComponentBatch(*record);
         }
 
         ValueArray<InstanceBatchComponent *> components;
@@ -2380,106 +2889,107 @@ namespace hgl::ecs
 
             ComponentBatchRecord *record = nullptr;
             for (int i = 0; i < component_batches_.GetCount(); ++i)
-                if (component_batches_[i].identity == identity)
-                { record = &component_batches_[i]; break; }
+                if (component_batches_[i] && component_batches_[i]->identity == identity)
+                { record = component_batches_[i]; break; }
             if (!record)
             {
-                const int index = component_batches_.GetCount();
-                if (!component_batches_.Resize(index + 1))
+                record = component_batches_.Create();
+                if (!record)
                     continue;
-                record = &component_batches_[index];
                 *record = ComponentBatchRecord{};
                 record->identity = identity;
                 record->batch_index = UINT32_MAX;
             }
 
+            component->published_revision = record->published_revision;
+            component->published_count = record->published_count;
+            component->published_capacity = record->published_capacity;
+            component->ready = false;
+            component->submitted = false;
+            component->status_reason = AnsiString();
+
             if (!component->enabled)
             {
-                if (GetBatch(record->batch_index))
-                    SetBatchEnabled(record->batch_index, false);
+                RevokeComponentBatch(*record);
                 component->status_reason = "disabled";
                 continue;
             }
             if (component->rows.GetCount() == 0 || component->capacity == 0u
-                || component->rows.GetCount() > static_cast<int>(UINT32_MAX))
+             || component->rows.GetCount() > static_cast<int>(UINT32_MAX))
             {
-                if (GetBatch(record->batch_index))
-                    DestroyBatch(record->batch_index);
-                record->batch_index = UINT32_MAX;
-                record->capacity = 0u;
-                component->published_count = 0u;
+                RevokeComponentBatch(*record);
                 component->status_reason = component->rows.GetCount() == 0 ? "empty" : "invalid capacity";
                 continue;
             }
-            if (!ApplyComponentBatch(*component, *record))
-                component->status_reason = "gpu batch unavailable";
-            record->requested_revision = component->requested_revision;
-        }
-    }
 
-    bool InstanceRenderPipeline::ApplyComponentBatch(const InstanceBatchComponent &component,
-                                                      ComponentBatchRecord &record)
-    {
-        const uint32_t count = static_cast<uint32_t>(component.rows.GetCount());
-        const uint32_t needed = component.capacity > count ? component.capacity : count;
-        const bool recreate = !GetBatch(record.batch_index)
-            || record.capacity < count
-            || record.primitive != static_cast<uint8_t>(component.primitive)
-            || record.orientation != static_cast<uint32_t>(component.config.orientation)
-            || record.size != static_cast<uint32_t>(component.config.size)
-            || record.mobility != static_cast<uint32_t>(component.config.mobility)
-            || record.coverage != static_cast<uint32_t>(component.coverage);
-        if (recreate && !context_->Spatial().IsEntityVisible(record.identity.entity))
-            return false;
-        if (recreate)
-        {
-            if (GetBatch(record.batch_index))
-                DestroyBatch(record.batch_index);
-            InstancePrimitiveType primitive = InstancePrimitiveType::Square;
-            if (component.primitive == InstanceBatchPrimitive::Circle) primitive = InstancePrimitiveType::Circle;
-            else if (component.primitive == InstanceBatchPrimitive::Cube) primitive = InstancePrimitiveType::Cube;
-            const uint32_t index = CreateBatch(component.config, needed, "ECS.InstanceBatch",
-                                               component.enabled, primitive);
-            if (index == UINT32_MAX)
-                return false;
-            record.batch_index = index;
-            record.capacity = needed;
-            record.primitive = static_cast<uint8_t>(component.primitive);
-            record.orientation = static_cast<uint32_t>(component.config.orientation);
-            record.size = static_cast<uint32_t>(component.config.size);
-            record.mobility = static_cast<uint32_t>(component.config.mobility);
-            record.coverage = static_cast<uint32_t>(component.coverage);
-            record.row_count = 0u;
-            for (uint32_t i = 0; i < count; ++i)
-                if (AddBatchInstance(index, component.rows[i]) == scene::InstanceBatch::InvalidInstanceIndex)
-                    return false;
-            record.row_count = count;
+            const bool visible = context_->Spatial().IsEntityVisible(identity.entity);
+            if (!visible)
+            {
+                if (record->batch_index != UINT32_MAX && GetBatch(record->batch_index))
+                    SetBatchEnabled(record->batch_index, false);
+                record->presented = false;
+                component->ready = record->batch_index != UINT32_MAX && GetBatch(record->batch_index) != nullptr;
+                component->status_reason = "hidden";
+                continue;
+            }
+
+            if (record->permanent_failed && record->permanent_failed_revision != component->requested_revision)
+                record->permanent_failed = false;
+
+            const TransformAccessor tf = context_->Spatial().GetTransformByEntity(identity.entity);
+            const uint64_t host_version = tf.IsValid() ? tf.GetVersion() : 0ull;
+            if (record->host_transform_version != host_version && record->permanent_failed)
+                record->permanent_failed = false;
+
+            if (record->permanent_failed
+             && record->permanent_failed_revision == component->requested_revision)
+            {
+                if (record->batch_index != UINT32_MAX && GetBatch(record->batch_index))
+                {
+                    SetBatchEnabled(record->batch_index, true);
+                    record->presented = true;
+                    component->ready = true;
+                    component->submitted = true;
+                }
+                component->status_reason = record->last_status;
+                continue;
+            }
+
+            AnsiString status;
+            bool retryable = true;
+            const bool published = ApplyComponentBatch(*component, *record, status, retryable);
+            record->last_status = status;
+            if (published)
+            {
+                component->ready = true;
+                component->submitted = true;
+                component->status_reason = status;
+            }
+            else if (!retryable)
+            {
+                record->permanent_failed = true;
+                record->permanent_failed_revision = component->requested_revision;
+                if (record->batch_index != UINT32_MAX && GetBatch(record->batch_index))
+                {
+                    SetBatchEnabled(record->batch_index, true);
+                    record->presented = true;
+                    component->ready = true;
+                    component->submitted = true;
+                }
+                component->status_reason = status;
+            }
+            else
+            {
+                if (record->batch_index != UINT32_MAX && GetBatch(record->batch_index))
+                {
+                    SetBatchEnabled(record->batch_index, true);
+                    record->presented = true;
+                    component->ready = true;
+                    component->submitted = true;
+                }
+                component->status_reason = status;
+            }
         }
-        else if (record.requested_revision != component.requested_revision
-              || record.row_count != count)
-        {
-            for (uint32_t i = 0; i < count; ++i)
-                if (!SetBatchInstance(record.batch_index, i, component.rows[i]))
-                    return false;
-            record.row_count = count;
-        }
-        InstanceCoverageMode coverage = InstanceCoverageMode::Opaque;
-        if (component.coverage == InstanceBatchCoverage::AlphaTest) coverage = InstanceCoverageMode::AlphaTest;
-        else if (component.coverage == InstanceBatchCoverage::Dither) coverage = InstanceCoverageMode::Dither;
-        else if (component.coverage == InstanceBatchCoverage::AlphaBlend) coverage = InstanceCoverageMode::AlphaBlend;
-        if (!SetBatchCoverage(record.batch_index, coverage))
-            return false;
-        const bool cast = component.cast_shadow
-            && component.config.size != scene::ssbo::InstanceSizeMode::FixedPixelSize;
-        if (!SetBatchCastShadow(record.batch_index, cast)
-            || !SetBatchShadowReceive(record.batch_index, component.receive_shadow))
-            return false;
-        SetBatchEnabled(record.batch_index, context_->Spatial().IsEntityVisible(record.identity.entity));
-        const_cast<InstanceBatchComponent &>(component).published_revision = component.requested_revision;
-        const_cast<InstanceBatchComponent &>(component).published_count = count;
-        const_cast<InstanceBatchComponent &>(component).status_reason = component.texture_asset_uri.IsEmpty()
-            ? "ok" : "texture resolution pending";
-        return true;
     }
 
     void InstanceRenderPipeline::RunBuild()
