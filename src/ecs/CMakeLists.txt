@@ -756,6 +756,8 @@ add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.c
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestDynamicMeshContract tests/TestDynamicMeshContract.cpp)
 add_ecs_test(TestDynamicMeshGPU tests/TestDynamicMeshGPU.cpp)
+add_ulre_unit_test(TestSplineMeshBake tests/TestSplineMeshBake.cpp
+                   EXTRA_SOURCES support/spline/SplineBakedSnapshot.cpp LIBS CMMath)
 add_ecs_test(TestSplineMeshContract tests/TestSplineMeshContract.cpp)
 add_ecs_test(TestSplineMeshGPU tests/TestSplineMeshGPU.cpp)
 add_ecs_test(TestParticleRenderGPU tests/TestParticleRenderGPU.cpp)
@@ -1810,6 +1812,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestDynamicMeshGPU
         PROPERTIES LABELS "ecs;render;dynamic_mesh;gpu;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestSplineMeshBake
+        COMMAND TestSplineMeshBake
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSplineMeshBake
+        PROPERTIES LABELS "ecs;render;spline_mesh;bake;fast" TIMEOUT 60)
 
     add_test(
         NAME TestSplineMeshContract

@@ -2,6 +2,7 @@
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include <hgl/ecs/support/spline/SplineMeshRenderSystem.h>
+#include <hgl/ecs/support/spline/SplineMeshBakeSystem.h>
 #include <hgl/type/Smart.h>
 
 namespace
@@ -33,6 +34,9 @@ namespace hgl::ecs
             ctx->PipelineRegistry().Register(SplineMeshRenderPipeline::kName, pipeline.Finish());
         }
 
+        auto bake = EnsureSplineSystem<SplineMeshBakeSystem>(ctx);
+        if (bake)
+            bake->SetWorld(ctx);
         EnsureSplineSystem<SplineMeshBuildSystem>(ctx);
         EnsureSplineSystem<SplineMeshRenderSystem>(ctx);
         return true;

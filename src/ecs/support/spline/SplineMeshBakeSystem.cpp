@@ -1,0 +1,278 @@
+#include <hgl/ecs/support/spline/SplineMeshBakeSystem.h>
+#include <hgl/ecs/systems/tick/TransformSystem.h>
+#include <hgl/ecs/components/SplineMeshComponent.h>
+#include <hgl/ecs/components/InstancedSplineMeshComponent.h>
+#include <hgl/ecs/render/SystemPhases.h>
+#include <hgl/ecs/render/vulkan/Context.h>
+#include <hgl/ecs/support/transform/TransformAccessor.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include <hgl/ecs/core/entity/Entity.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/LogModules.h>
+
+namespace hgl::ecs
+{
+    SplineMeshBakeSystem::SplineMeshBakeSystem(const AnsiString &name)
+        : System(name)
+    {
+        SetExecutionPhase(ExecutionPhase::TickTransform);
+        AddDependency<TransformSystem>();
+    }
+
+    bool SplineMeshBakeSystem::ResolveSourceBounds(const hgl::PrimitiveHandle &handle,
+                                                   hgl::math::Vector3f &out_min,
+                                                   hgl::math::Vector3f &out_max) const
+    {
+        if (!world_ || !handle.IsValid())
+            return false;
+
+        scene::GraphicsContext *graphics = world_->Environment().GetGraphicsContext();
+        scene::PrimitiveAssetRegistry *registry = graphics ? graphics->GetPrimitiveAssetRegistry() : nullptr;
+        if (!registry)
+            return false;
+
+        scene::PrimitiveAssetRegistry::PrimitiveBorrow borrow = registry->BorrowPrimitive(handle);
+        const scene::PrimitiveAsset *asset = borrow.Get();
+        if (!asset || !asset->GetGeometry())
+            return false;
+
+        const math::AABB &aabb = asset->GetGeometry()->GetBoundingVolumes().aabb;
+        out_min = aabb.GetMin();
+        out_max = aabb.GetMax();
+        return true;
+    }
+
+    SplineMeshBakeSystem::State *SplineMeshBakeSystem::EnsureState(
+        UnorderedMap<EntityID, SharedPtr<State>> &states, const EntityID entity)
+    {
+        SharedPtr<State> *existing = states.GetValuePointer(entity);
+        if (existing && *existing)
+            return *existing;
+
+        SharedPtr<State> state(new State());
+        if (!state)
+            return nullptr;
+        State *raw = state;
+        states[entity] = state;
+        return raw;
+    }
+
+    void SplineMeshBakeSystem::UpdateSingle(Entity *entity, SplineMeshComponent *component)
+    {
+        if (!world_ || !entity || !component)
+            return;
+
+        const EntityID entity_id = entity->GetEntityID();
+        State *state = EnsureState(single_states_, entity_id);
+        if (!state)
+            return;
+
+        if (!component->enabled)
+        {
+            component->status_reason = SplineMeshStatusReason::Disabled;
+            component->cpu_revision = component->requested_revision;
+            state->snapshot = nullptr;
+            state->attempted = true;
+            state->last_attempt_revision = component->requested_revision;
+            state->retry_resources = false;
+            return;
+        }
+
+        const TransformAccessor transform = world_->Spatial().GetTransformByEntity(entity_id);
+        const glm::mat4 world_matrix = transform.IsValid() ? transform.GetWorldMatrix() : glm::mat4(1.0f);
+        const uint64_t transform_version = transform.IsValid() ? transform.GetVersion() : 0u;
+
+        const bool revision_changed = !state->attempted
+            || state->last_attempt_revision != component->requested_revision;
+        const bool transform_changed = state->seen_transform_version != transform_version;
+        if (!revision_changed && !transform_changed && !state->retry_resources)
+            return;
+
+        state->attempted = true;
+        state->last_attempt_revision = component->requested_revision;
+        state->seen_transform_version = transform_version;
+        state->retry_resources = false;
+
+        hgl::math::Vector3f source_min{};
+        hgl::math::Vector3f source_max{};
+        if (!ResolveSourceBounds(component->primitive_handle, source_min, source_max))
+        {
+            component->status_reason = SplineMeshStatusReason::WaitingResources;
+            state->retry_resources = true;
+            return;
+        }
+
+        SharedPtr<SplineBakedSnapshot> trial(new SplineBakedSnapshot());
+        SplineBakedSnapshot *trial_ptr = trial;
+        if (!trial_ptr)
+            return;
+        const SplineMeshStatusReason reason = BakeSplineSnapshot(*component, world_matrix,
+                                                                 source_min, source_max,
+                                                                 next_serial_, *trial_ptr);
+        ++bake_count_;
+        if (reason == SplineMeshStatusReason::None)
+        {
+            ++next_serial_;
+            state->snapshot = trial;
+            component->cpu_revision = component->requested_revision;
+            component->status_reason = SplineMeshStatusReason::None;
+            state->retry_resources = false;
+            return;
+        }
+
+        component->status_reason = reason;
+        if (reason == SplineMeshStatusReason::EmptyCurve || reason == SplineMeshStatusReason::Disabled)
+        {
+            state->snapshot = nullptr;
+            component->cpu_revision = component->requested_revision;
+            state->retry_resources = false;
+        }
+    }
+
+    void SplineMeshBakeSystem::UpdateInstanced(Entity *entity, InstancedSplineMeshComponent *component)
+    {
+        if (!world_ || !entity || !component)
+            return;
+
+        const EntityID entity_id = entity->GetEntityID();
+        State *state = EnsureState(instanced_states_, entity_id);
+        if (!state)
+            return;
+
+        if (!component->enabled)
+        {
+            component->status_reason = SplineMeshStatusReason::Disabled;
+            component->cpu_revision = component->requested_revision;
+            state->snapshot = nullptr;
+            state->attempted = true;
+            state->last_attempt_revision = component->requested_revision;
+            state->retry_resources = false;
+            return;
+        }
+
+        const TransformAccessor transform = world_->Spatial().GetTransformByEntity(entity_id);
+        const glm::mat4 world_matrix = transform.IsValid() ? transform.GetWorldMatrix() : glm::mat4(1.0f);
+        const uint64_t transform_version = transform.IsValid() ? transform.GetVersion() : 0u;
+
+        const bool revision_changed = !state->attempted
+            || state->last_attempt_revision != component->requested_revision;
+        const bool transform_changed = state->seen_transform_version != transform_version;
+        if (!revision_changed && !transform_changed && !state->retry_resources)
+            return;
+
+        state->attempted = true;
+        state->last_attempt_revision = component->requested_revision;
+        state->seen_transform_version = transform_version;
+        state->retry_resources = false;
+
+        hgl::math::Vector3f source_min{};
+        hgl::math::Vector3f source_max{};
+        if (!ResolveSourceBounds(component->primitive_handle, source_min, source_max))
+        {
+            component->status_reason = SplineMeshStatusReason::WaitingResources;
+            state->retry_resources = true;
+            return;
+        }
+
+        SharedPtr<SplineBakedSnapshot> trial(new SplineBakedSnapshot());
+        SplineBakedSnapshot *trial_ptr = trial;
+        if (!trial_ptr)
+            return;
+        const SplineMeshStatusReason reason = BakeSplineSnapshot(*component, world_matrix,
+                                                                 source_min, source_max,
+                                                                 next_serial_, *trial_ptr);
+        ++bake_count_;
+        if (reason == SplineMeshStatusReason::None)
+        {
+            ++next_serial_;
+            state->snapshot = trial;
+            component->cpu_revision = component->requested_revision;
+            component->status_reason = SplineMeshStatusReason::None;
+            state->retry_resources = false;
+            return;
+        }
+
+        component->status_reason = reason;
+        if (reason == SplineMeshStatusReason::EmptyCurve || reason == SplineMeshStatusReason::Disabled)
+        {
+            state->snapshot = nullptr;
+            component->cpu_revision = component->requested_revision;
+            state->retry_resources = false;
+        }
+    }
+
+    void SplineMeshBakeSystem::Update(float /*deltaTime*/)
+    {
+        if (!world_)
+            return;
+
+        ValueArray<SplineMeshComponent *> single_components;
+        world_->GetComponents<SplineMeshComponent>(single_components);
+        for (int i = 0; i < single_components.GetCount(); ++i)
+        {
+            SplineMeshComponent *component = single_components[i];
+            if (!component || !component->GetOwner())
+                continue;
+            if (!world_->GetEntity(component->GetOwnerID()))
+                continue;
+            UpdateSingle(component->GetOwner(), component);
+        }
+
+        ValueArray<InstancedSplineMeshComponent *> instanced_components;
+        world_->GetComponents<InstancedSplineMeshComponent>(instanced_components);
+        for (int i = 0; i < instanced_components.GetCount(); ++i)
+        {
+            InstancedSplineMeshComponent *component = instanced_components[i];
+            if (!component || !component->GetOwner())
+                continue;
+            if (!world_->GetEntity(component->GetOwnerID()))
+                continue;
+            UpdateInstanced(component->GetOwner(), component);
+        }
+
+        ReapRemoved();
+    }
+
+    void SplineMeshBakeSystem::ReapRemoved()
+    {
+        ValueArray<EntityID> dead_single;
+        for (const auto &pair : single_states_)
+        {
+            Entity *entity = world_ ? world_->GetEntity(pair.first) : nullptr;
+            if (!entity || !entity->HasComponent<SplineMeshComponent>())
+                dead_single.Add(pair.first);
+        }
+        for (int i = 0; i < dead_single.GetCount(); ++i)
+            single_states_.DeleteByKey(dead_single[i]);
+
+        ValueArray<EntityID> dead_instanced;
+        for (const auto &pair : instanced_states_)
+        {
+            Entity *entity = world_ ? world_->GetEntity(pair.first) : nullptr;
+            if (!entity || !entity->HasComponent<InstancedSplineMeshComponent>())
+                dead_instanced.Add(pair.first);
+        }
+        for (int i = 0; i < dead_instanced.GetCount(); ++i)
+            instanced_states_.DeleteByKey(dead_instanced[i]);
+    }
+
+    const SplineBakedSnapshot *SplineMeshBakeSystem::GetSnapshot(const EntityID entity) const
+    {
+        const SharedPtr<State> *state = single_states_.GetValuePointer(entity);
+        if (!state || !*state)
+            return nullptr;
+        const SplineBakedSnapshot *snapshot = (*state)->snapshot;
+        return snapshot;
+    }
+
+    const SplineBakedSnapshot *SplineMeshBakeSystem::GetInstancedSnapshot(const EntityID entity) const
+    {
+        const SharedPtr<State> *state = instanced_states_.GetValuePointer(entity);
+        if (!state || !*state)
+            return nullptr;
+        const SplineBakedSnapshot *snapshot = (*state)->snapshot;
+        return snapshot;
+    }
+}
