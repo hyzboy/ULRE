@@ -29,7 +29,17 @@ namespace hgl::scene::particle
     static_assert(sizeof(ParticleSimulationControl) == 32u,
                   "ParticleSimulationControl GPU ABI must be 32 bytes");
 
-    /// GPU compute push constant（64B）。CPU 与三个 compute shader 使用同一布局。
+    /// 发射器出生参数；默认值与原硬编码分布完全一致，非默认值通过 push constant 传入 GPU。
+    struct ParticleSpawnParams
+    {
+        float position[3] = { 0.0f, 0.0f, 0.0f };
+        float position_spread = 1.0f;
+        float velocity[3] = { 0.0f, 0.0f, 0.0f };
+        float velocity_spread = 1.0f;
+        uint32_t seed = 0u;
+    };
+
+    /// GPU compute push constant（104B）。CPU 与三个 compute shader 使用同一前缀布局。
     struct alignas(8) ParticleSimulationPush
     {
         uint64_t state_a_addr = 0u;
@@ -43,57 +53,93 @@ namespace hgl::scene::particle
         uint32_t module_count = 0u;
         uint32_t groups_x = 1u;
         float dt = 0.0f;
+        float spawn_position[3] = { 0.0f, 0.0f, 0.0f };
+        float spawn_spread = 1.0f;
+        float spawn_velocity[3] = { 0.0f, 0.0f, 0.0f };
+        float spawn_velocity_spread = 1.0f;
+        uint32_t spawn_seed = 0u;
+        uint32_t _pad = 0u;
     };
-    static_assert(sizeof(ParticleSimulationPush) == 64u,
-                  "ParticleSimulationPush GPU ABI must be 64 bytes");
+    static_assert(sizeof(ParticleSimulationPush) == 104u,
+                  "ParticleSimulationPush GPU ABI must be 104 bytes");
+    static_assert(offsetof(ParticleSimulationPush, spawn_position) == 64u);
+    static_assert(offsetof(ParticleSimulationPush, spawn_seed) == 96u);
 
     /// 确定性随机数（整数哈希）；CPU 与 GLSL 使用同一公式，不依赖平台三角函数。
-    inline uint32_t ParticleSpawnHash(const uint32_t id, const uint32_t salt) noexcept
+    inline uint32_t ParticleSpawnHash(const uint32_t id, const uint32_t salt,
+                                      const uint32_t seed = 0u) noexcept
     {
-        uint32_t h = id * 747796405u + 2891336453u + salt * 374761393u;
+        uint32_t h = id * 747796405u + 2891336453u + salt * 374761393u
+                   + seed * 2654435761u;
         h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
         h = (h >> 22u) ^ h;
         return h;
     }
 
-    inline float ParticleSpawnRand(const uint32_t id, const uint32_t salt) noexcept
+    inline float ParticleSpawnRand(const uint32_t id, const uint32_t salt,
+                                   const uint32_t seed = 0u) noexcept
     {
-        return static_cast<float>(ParticleSpawnHash(id, salt) & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+        return static_cast<float>(ParticleSpawnHash(id, salt, seed) & 0x00FFFFFFu)
+             * (1.0f / 16777216.0f);
+    }
+
+    inline bool ValidateParticleSpawnParams(const ParticleSpawnParams &params) noexcept
+    {
+        if (!(params.position_spread >= 0.0f) || !(params.velocity_spread >= 0.0f))
+            return false;
+        for (uint32_t i = 0u; i < 3u; ++i)
+        {
+            if (params.position[i] != params.position[i]
+             || params.position[i] > 3.402823466e+38f || params.position[i] < -3.402823466e+38f)
+                return false;
+            if (params.velocity[i] != params.velocity[i]
+             || params.velocity[i] > 3.402823466e+38f || params.velocity[i] < -3.402823466e+38f)
+                return false;
+        }
+        return true;
     }
 
     /// 出生默认值。stable_id 由 spawn_step_id/capacity/spawn_index 唯一决定；
     /// 同一 spawn 步的每个粒子随机数与位置不依赖 GPU 线程调度顺序。
     inline ParticleState MakeDefaultSpawnParticle(const uint32_t spawn_step_id,
                                                    const uint32_t spawn_index,
-                                                   const uint32_t capacity) noexcept
+                                                   const uint32_t capacity,
+                                                   const ParticleSpawnParams &params = ParticleSpawnParams{}) noexcept
     {
         ParticleState s;
         const uint32_t id = spawn_step_id * capacity + spawn_index + 1u;
+        const uint32_t seed = params.seed;
         s.stable_id = id;
-        s.seed = ParticleSpawnRand(id, 9u);
+        s.seed = ParticleSpawnRand(id, 9u, seed);
 
-        s.position[0] = (ParticleSpawnRand(id, 0u) - 0.5f) * 4.0f;
-        s.position[1] = (ParticleSpawnRand(id, 1u) - 0.5f) * 4.0f;
-        s.position[2] = 1.0f + ParticleSpawnRand(id, 2u) * 2.0f;
+        s.position[0] = (ParticleSpawnRand(id, 0u, seed) - 0.5f) * 4.0f * params.position_spread
+                      + params.position[0];
+        s.position[1] = (ParticleSpawnRand(id, 1u, seed) - 0.5f) * 4.0f * params.position_spread
+                      + params.position[1];
+        s.position[2] = 1.0f + ParticleSpawnRand(id, 2u, seed) * 2.0f * params.position_spread
+                      + params.position[2];
 
-        s.velocity[0] = (ParticleSpawnRand(id, 3u) - 0.5f) * 1.5f;
-        s.velocity[1] = (ParticleSpawnRand(id, 4u) - 0.5f) * 1.5f;
-        s.velocity[2] = 0.25f + ParticleSpawnRand(id, 5u) * 1.5f;
+        s.velocity[0] = (ParticleSpawnRand(id, 3u, seed) - 0.5f) * 1.5f * params.velocity_spread
+                      + params.velocity[0];
+        s.velocity[1] = (ParticleSpawnRand(id, 4u, seed) - 0.5f) * 1.5f * params.velocity_spread
+                      + params.velocity[1];
+        s.velocity[2] = 0.25f + ParticleSpawnRand(id, 5u, seed) * 1.5f * params.velocity_spread
+                      + params.velocity[2];
 
         s.age = 0.0f;
-        s.lifetime = 2.0f + ParticleSpawnRand(id, 6u) * 3.0f;
-        s.pixel_size[0] = 16.0f + ParticleSpawnRand(id, 7u) * 24.0f;
-        s.pixel_size[1] = 16.0f + ParticleSpawnRand(id, 8u) * 24.0f;
+        s.lifetime = 2.0f + ParticleSpawnRand(id, 6u, seed) * 3.0f;
+        s.pixel_size[0] = 16.0f + ParticleSpawnRand(id, 7u, seed) * 24.0f;
+        s.pixel_size[1] = 16.0f + ParticleSpawnRand(id, 8u, seed) * 24.0f;
         s.texture_layer = id % 4u;
-        s.color[0] = 0.35f + ParticleSpawnRand(id, 10u) * 0.65f;
-        s.color[1] = 0.35f + ParticleSpawnRand(id, 11u) * 0.65f;
-        s.color[2] = 0.35f + ParticleSpawnRand(id, 12u) * 0.65f;
+        s.color[0] = 0.35f + ParticleSpawnRand(id, 10u, seed) * 0.65f;
+        s.color[1] = 0.35f + ParticleSpawnRand(id, 11u, seed) * 0.65f;
+        s.color[2] = 0.35f + ParticleSpawnRand(id, 12u, seed) * 0.65f;
         s.color[3] = 1.0f;
         s.rotation[0] = 0.0f; s.rotation[1] = 0.0f;
         s.rotation[2] = 0.0f; s.rotation[3] = 1.0f;
-        s.angular_velocity[0] = (ParticleSpawnRand(id, 13u) - 0.5f) * 0.5f;
-        s.angular_velocity[1] = (ParticleSpawnRand(id, 14u) - 0.5f) * 0.5f;
-        s.angular_velocity[2] = (ParticleSpawnRand(id, 15u) - 0.5f) * 2.0f;
+        s.angular_velocity[0] = (ParticleSpawnRand(id, 13u, seed) - 0.5f) * 0.5f;
+        s.angular_velocity[1] = (ParticleSpawnRand(id, 14u, seed) - 0.5f) * 0.5f;
+        s.angular_velocity[2] = (ParticleSpawnRand(id, 15u, seed) - 0.5f) * 2.0f;
         s.state_flags = static_cast<uint32_t>(ParticleStateFlag::Alive)
                       | static_cast<uint32_t>(ParticleStateFlag::JustSpawned);
         return s;
@@ -201,7 +247,8 @@ namespace hgl::scene::particle
 
         /// 记录并提交一步 GPU 计算，等待本步 fence；不自动读回状态。
         bool Step(const float dt, const uint32_t spawn_count, const uint32_t spawn_step_id,
-                  const ParticleModulePlan &plan);
+                  const ParticleModulePlan &plan,
+                  const ParticleSpawnParams &spawn_params = ParticleSpawnParams{});
 
         /// 读取最近一步的控制统计与当前活跃粒子（前 active_count 行，按 Compact 顺序）。
         bool Readback(ValueArray<ParticleState> &out_states,

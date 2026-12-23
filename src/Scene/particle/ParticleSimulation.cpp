@@ -90,12 +90,14 @@ namespace hgl::scene::particle
             return false;
         }
 
+        constexpr uint32_t kLegacyPushSize =
+            static_cast<uint32_t>(offsetof(ParticleSimulationPush, spawn_position));
         spawn_pipeline_ = shader_manager_->CreateComputePipeline(
             "ParticleSimulation.Spawn", spawn_src, sizeof(ParticleSimulationPush));
         update_pipeline_ = shader_manager_->CreateComputePipeline(
-            "ParticleSimulation.Update", update_src, sizeof(ParticleSimulationPush));
+            "ParticleSimulation.Update", update_src, kLegacyPushSize);
         compact_pipeline_ = shader_manager_->CreateComputePipeline(
-            "ParticleSimulation.Compact", compact_src, sizeof(ParticleSimulationPush));
+            "ParticleSimulation.Compact", compact_src, kLegacyPushSize);
         if (!spawn_pipeline_ || !update_pipeline_ || !compact_pipeline_)
         {
             MLogErrorF(SceneParticle,"[GPUParticleSimulation] 创建粒子 compute pipeline 失败");
@@ -108,10 +110,16 @@ namespace hgl::scene::particle
     }
 
     bool GPUParticleSimulation::Step(const float dt, const uint32_t spawn_count,
-                                     const uint32_t spawn_step_id, const ParticleModulePlan &plan)
+                                     const uint32_t spawn_step_id, const ParticleModulePlan &plan,
+                                     const ParticleSpawnParams &spawn_params)
     {
         if (!initialized_ || !IsValidStep(dt))
             return false;
+        if (!ValidateParticleSpawnParams(spawn_params))
+        {
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 出生参数无效");
+            return false;
+        }
         if (plan.GetCount() > module_capacity_)
         {
             MLogErrorF(SceneParticle,"[GPUParticleSimulation] 模块数 {} 超过容量 {}", plan.GetCount(), module_capacity_);
@@ -144,6 +152,15 @@ namespace hgl::scene::particle
         pc.module_count = plan.GetCount();
         pc.groups_x = groups_x_;
         pc.dt = dt;
+        pc.spawn_position[0] = spawn_params.position[0];
+        pc.spawn_position[1] = spawn_params.position[1];
+        pc.spawn_position[2] = spawn_params.position[2];
+        pc.spawn_spread = spawn_params.position_spread;
+        pc.spawn_velocity[0] = spawn_params.velocity[0];
+        pc.spawn_velocity[1] = spawn_params.velocity[1];
+        pc.spawn_velocity[2] = spawn_params.velocity[2];
+        pc.spawn_velocity_spread = spawn_params.velocity_spread;
+        pc.spawn_seed = spawn_params.seed;
         if (pc.state_a_addr == 0u || pc.state_b_addr == 0u || pc.control_addr == 0u
          || pc.indirect_addr == 0u || pc.module_addr == 0u)
         {
@@ -188,7 +205,8 @@ namespace hgl::scene::particle
             auto *p = update_pipeline_;
             compute_cmd_->BindPipeline(p);
             graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
-            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc, sizeof(pc));
+            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc,
+                static_cast<uint32_t>(offsetof(ParticleSimulationPush, spawn_position)));
             compute_cmd_->Dispatch((capacity_ + 63u) / 64u, 1u, 1u);
             compute_cmd_->BufferMemoryBarrier2(state_b_vk,
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -202,7 +220,8 @@ namespace hgl::scene::particle
             auto *p = compact_pipeline_;
             compute_cmd_->BindPipeline(p);
             graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
-            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc, sizeof(pc));
+            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc,
+                static_cast<uint32_t>(offsetof(ParticleSimulationPush, spawn_position)));
             compute_cmd_->Dispatch(1u, 1u, 1u);
 
             // Compact 结果除诊断读回外，也直接供后续 mesh shader / 间接绘制消费。

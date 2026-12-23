@@ -2,6 +2,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<cmath>
+#include<limits>
 
 using namespace hgl;
 using namespace hgl::scene::particle;
@@ -221,6 +222,65 @@ static void TestInfluencerModules()
     CHECK(curve_sim.GetControl().invalid_count == 0u);
 }
 
+static void TestSpawnParamsPushContract()
+{
+    CHECK(sizeof(ParticleSimulationPush) == 104u);
+    CHECK(offsetof(ParticleSimulationPush, spawn_position) == 64u);
+    CHECK(offsetof(ParticleSimulationPush, spawn_spread) == 76u);
+    CHECK(offsetof(ParticleSimulationPush, spawn_velocity) == 80u);
+    CHECK(offsetof(ParticleSimulationPush, spawn_velocity_spread) == 92u);
+    CHECK(offsetof(ParticleSimulationPush, spawn_seed) == 96u);
+
+    const ParticleSpawnParams defaults;
+    CHECK(ValidateParticleSpawnParams(defaults));
+    const ParticleState legacy = MakeDefaultSpawnParticle(3u, 2u, 16u);
+    const ParticleState with_defaults = MakeDefaultSpawnParticle(3u, 2u, 16u, defaults);
+    for (int k = 0; k < 3; ++k)
+    {
+        CHECK(legacy.position[k] == with_defaults.position[k]);
+        CHECK(legacy.velocity[k] == with_defaults.velocity[k]);
+    }
+    CHECK(legacy.stable_id == with_defaults.stable_id);
+    CHECK(legacy.seed == with_defaults.seed);
+    CHECK(legacy.lifetime == with_defaults.lifetime);
+
+    ParticleSpawnParams custom;
+    custom.position[0] = 10.0f;
+    custom.position[1] = -4.0f;
+    custom.position[2] = 6.0f;
+    custom.position_spread = 0.0f;
+    custom.velocity[0] = 1.0f;
+    custom.velocity[1] = 2.0f;
+    custom.velocity[2] = 3.0f;
+    custom.velocity_spread = 0.0f;
+    custom.seed = 7u;
+    CHECK(ValidateParticleSpawnParams(custom));
+    const ParticleState placed = MakeDefaultSpawnParticle(0u, 0u, 4u, custom);
+    CHECK(Near(placed.position[0], 10.0f) && Near(placed.position[1], -4.0f)
+          && Near(placed.position[2], 7.0f));
+    CHECK(Near(placed.velocity[0], 1.0f) && Near(placed.velocity[1], 2.0f)
+          && Near(placed.velocity[2], 3.25f));
+    CHECK(placed.stable_id == 1u);
+    const ParticleState seeded_other = MakeDefaultSpawnParticle(0u, 0u, 4u);
+    CHECK(placed.seed != seeded_other.seed);
+
+    ParticleSpawnParams bad = custom;
+    bad.position_spread = -1.0f;
+    CHECK(!ValidateParticleSpawnParams(bad));
+    bad = custom;
+    bad.velocity[0] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!ValidateParticleSpawnParams(bad));
+
+    // CPU reference still uses default spawn layout, so default GPU/CPU parity is preserved.
+    ParticleSimulationCPU sim;
+    CHECK(sim.Initialize(4u));
+    ParticleModulePlan plan = MakePlan(0.0f);
+    CHECK(sim.Step(0.1f, 1u, 0u, plan));
+    const ParticleState expected = MakeDefaultSpawnParticle(0u, 0u, 4u);
+    CHECK(Near(sim.GetStates()[0].position[0], expected.position[0] + expected.velocity[0] * 0.1f));
+    CHECK(Near(sim.GetStates()[0].position[2], expected.position[2] + expected.velocity[2] * 0.1f));
+}
+
 int main()
 {
     logger::InitLogger(OS_TEXT("TestParticleSimulation"));
@@ -228,6 +288,7 @@ int main()
     TestGravityAndRotationIntegration();
     TestCapacityOverflowAndDeathRecycle();
     TestInfluencerModules();
+    TestSpawnParamsPushContract();
     if (g_fail > 0)
     {
         GLogError(u8"=== TestParticleSimulation: %d 项判据失败 ===", g_fail);
