@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
+#include<hgl/ecs/support/impostor/ImpostorLod.h>
 #include<hgl/ecs/components/ImpostorComponent.h>
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/support/pipeline/RenderPipelineSystem.h>
@@ -37,6 +38,11 @@ namespace hgl::ecs
         uint32_t Refresh();
         /// 推进加载并更新所有可见组件；camera 是当前绘制相机。
         uint32_t Update(const scene::impostor::ImpostorBillboardCamera &camera);
+        /// 带投影/视口参数的更新：用于按屏幕占比执行关联模型 LOD。
+        uint32_t Update(const scene::impostor::ImpostorBillboardCamera &camera,
+                        const glm::mat4 &view_projection,
+                        uint32_t viewport_width,
+                        uint32_t viewport_height);
         /// 释放全部绑定；组件保留为 Idle，可之后再次 Refresh。
         void Clear();
         uint32_t GetBindingCount() const;
@@ -99,6 +105,7 @@ namespace hgl::ecs
             BatchGroup *batch_group = nullptr;
             uint32_t instance = UINT32_MAX;
             bool active = false;
+            uint32_t lod_binding = UINT32_MAX;
         };
 
         ImpostorComponent *ResolveComponent(const ComponentRow::Identity &identity) const;
@@ -119,6 +126,12 @@ namespace hgl::ecs
         bool BindSlot(Binding &binding, AssetGroup *asset, BatchGroup &group);
         void ReleaseBindingSlot(Binding &binding);
         void DisableBinding(Binding &binding);
+        void RemoveLodBinding(Binding &binding);
+        bool SyncLodBinding(Binding &binding, const ImpostorComponent &component, AssetGroup *asset);
+        uint32_t UpdateInternal(const scene::impostor::ImpostorBillboardCamera &camera,
+                                const glm::mat4 *view_projection,
+                                uint32_t viewport_width,
+                                uint32_t viewport_height);
         bool EnsureGeneratedSubscription(AssetGroup &group);
         void ReleaseGeneratedSubscription(AssetGroup &group);
         void UpdateGeneratedDemand(AssetGroup &group);
@@ -132,6 +145,7 @@ namespace hgl::ecs
         ManagedArray<AssetGroup> groups_;
         ManagedArray<BatchGroup> batch_groups_;
         ManagedArray<Binding> bindings_;
+        AutoDelete<ImpostorLodSystem> lod_system_;
     };
 
     /// 注册在 InstanceBuildSystem 之前的 RenderBatch 系统：每帧自动以当前渲染

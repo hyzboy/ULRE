@@ -415,6 +415,40 @@ namespace hgl::ecs
         return static_cast<uint32_t>(entries_.GetCount() - 1);
     }
 
+    bool ImpostorLodSystem::RetargetBinding(const uint32_t binding_index,
+                                            ImpostorBillboardBatch *batch,
+                                            const uint32_t instance_index,
+                                            const EntityID model_entity,
+                                            const ImpostorLodConfig &config)
+    {
+        if (binding_index >= static_cast<uint32_t>(entries_.GetCount())
+         || !world_ || !batch || !batch->IsValid()
+         || instance_index >= batch->GetInstanceCount()
+         || !model_entity.IsValid() || !world_->GetEntity(model_entity)
+         || !config.IsValid())
+            return false;
+        Entry &e = entries_[static_cast<int>(binding_index)];
+        const bool target_changed = e.batch != batch || e.instance_index != instance_index;
+        const bool model_changed = e.model_entity != model_entity;
+        if (model_changed && e.model_entity.IsValid() && world_->GetEntity(e.model_entity))
+        {
+            (void)SetModelCrossfadeAlpha(world_, e.model_entity, 1.0f);
+            world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, false);
+        }
+        e.batch = batch;
+        e.instance_index = instance_index;
+        e.model_entity = model_entity;
+        e.config = config;
+        if (target_changed)
+        {
+            if (batch->IsInstanceEnabled(instance_index))
+                batch->SetInstanceEnabled(instance_index, false);
+            (void)batch->SetInstanceCrossfadeAlpha(instance_index, 1.0f);
+            e.instance_enabled = false;
+        }
+        return true;
+    }
+
     bool ImpostorLodSystem::RemoveBinding(const uint32_t binding_index)
     {
         if (binding_index >= static_cast<uint32_t>(entries_.GetCount()))

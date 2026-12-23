@@ -42,9 +42,12 @@ namespace hgl::ecs
             return;
         if (!bindings_.IsEmpty() || !groups_.IsEmpty())
             Clear();
+        else if (lod_system_)
+            lod_system_->Clear();
         world_ = world;
         graphics_ = graphics;
         pipeline_ = pipeline;
+        lod_system_ = world ? new ImpostorLodSystem(world) : nullptr;
     }
 
     ImpostorComponent *ImpostorComponentSystem::ResolveComponent(const ComponentRow::Identity &identity) const
@@ -278,6 +281,56 @@ namespace hgl::ecs
         binding.active = false;
     }
 
+    void ImpostorComponentSystem::RemoveLodBinding(Binding &binding)
+    {
+        if (lod_system_ && binding.lod_binding != UINT32_MAX)
+            lod_system_->RemoveBinding(binding.lod_binding);
+        binding.lod_binding = UINT32_MAX;
+    }
+
+    bool ImpostorComponentSystem::SyncLodBinding(Binding &binding,
+                                                 const ImpostorComponent &component,
+                                                 AssetGroup *asset)
+    {
+        if (!lod_system_ || !world_ || !component.lod_enabled)
+        {
+            RemoveLodBinding(binding);
+            return false;
+        }
+        const EntityID model_entity = component.lod_model_entity.IsValid()
+            ? component.lod_model_entity : binding.identity.entity;
+        ImpostorLodConfig config;
+        config.enter_screen_ratio = component.lod_enter_screen_ratio;
+        config.exit_screen_ratio = component.lod_exit_screen_ratio;
+        config.enable_dither_crossfade = component.lod_enable_dither_crossfade;
+        if (!config.IsValid() || !model_entity.IsValid() || !world_->GetEntity(model_entity)
+         || !asset || !asset->snapshot || !asset->snapshot->IsValid()
+         || !binding.active || !binding.batch_group || !binding.batch_group->batch
+         || !binding.batch_group->batch->IsValid()
+         || binding.instance == UINT32_MAX || binding.instance >= binding.batch_group->capacity)
+        {
+            RemoveLodBinding(binding);
+            return false;
+        }
+        ImpostorBillboardBatch *batch = binding.batch_group->batch;
+        if (binding.lod_binding != UINT32_MAX)
+        {
+            if (!lod_system_->RetargetBinding(binding.lod_binding, batch, binding.instance,
+                                              model_entity, config))
+            {
+                RemoveLodBinding(binding);
+                return false;
+            }
+            return true;
+        }
+        const uint32_t index = lod_system_->AddBinding(batch, binding.instance,
+                                                       model_entity, config);
+        if (index == UINT32_MAX)
+            return false;
+        binding.lod_binding = index;
+        return true;
+    }
+
     void ImpostorComponentSystem::ReleaseBindingSlot(Binding &binding)
     {
         if (binding.batch_group && binding.instance != UINT32_MAX)
@@ -457,6 +510,7 @@ namespace hgl::ecs
             Binding *b = bindings_[i];
             if (!ResolveComponent(b->identity))
             {
+                RemoveLodBinding(*b);
                 ReleaseBindingSlot(*b);
                 bindings_.DeleteAt(i);
             }
@@ -488,6 +542,7 @@ namespace hgl::ecs
             if (source_ok
              && (!binding->source_valid || !binding->source.Matches(source)))
             {
+                RemoveLodBinding(*binding);
                 ReleaseBindingSlot(*binding);
                 binding->asset = nullptr;
                 binding->source = source;
@@ -496,6 +551,7 @@ namespace hgl::ecs
             }
             if (!source_ok)
             {
+                RemoveLodBinding(*binding);
                 if (binding->source_valid || binding->asset || binding->batch_group || binding->active)
                 {
                     ReleaseBindingSlot(*binding);
@@ -521,6 +577,7 @@ namespace hgl::ecs
             const bool can_run = component->enabled && graphics_ && pipeline_;
             if (!can_run)
             {
+                RemoveLodBinding(*binding);
                 if (binding->active)
                     DisableBinding(*binding);
                 component->visible = false;
@@ -536,6 +593,7 @@ namespace hgl::ecs
             const EntityID entity = identity.entity;
             if (!world_->Spatial().IsEntityVisible(entity))
             {
+                RemoveLodBinding(*binding);
                 if (binding->active)
                     DisableBinding(*binding);
                 component->visible = false;
@@ -600,16 +658,44 @@ namespace hgl::ecs
             else
             {
                 // 快照未就绪或已失效：释放批内槽位但保留资产订阅。
+                RemoveLodBinding(*binding);
                 if (binding->batch_group)
                     ReleaseBindingSlot(*binding);
                 binding->active = true;
             }
+            if (binding->active && binding->batch_group && binding->batch_group->batch
+             && binding->batch_group->batch->IsValid())
+            {
+                const bool lod_active = SyncLodBinding(*binding, *component, asset);
+                if (!lod_active && binding->instance != UINT32_MAX
+                 && binding->instance < binding->batch_group->capacity)
+                    binding->batch_group->batch->SetInstanceEnabled(binding->instance, true);
+            }
+            else
+                RemoveLodBinding(*binding);
         }
         RemoveEmptyGroups();
         return static_cast<uint32_t>(bindings_.GetCount());
     }
 
     uint32_t ImpostorComponentSystem::Update(const scene::impostor::ImpostorBillboardCamera &camera)
+    {
+        return UpdateInternal(camera, nullptr, 0u, 0u);
+    }
+
+    uint32_t ImpostorComponentSystem::Update(const scene::impostor::ImpostorBillboardCamera &camera,
+                                             const glm::mat4 &view_projection,
+                                             const uint32_t viewport_width,
+                                             const uint32_t viewport_height)
+    {
+        return UpdateInternal(camera, &view_projection, viewport_width, viewport_height);
+    }
+
+    uint32_t ImpostorComponentSystem::UpdateInternal(
+        const scene::impostor::ImpostorBillboardCamera &camera,
+        const glm::mat4 *view_projection,
+        const uint32_t viewport_width,
+        const uint32_t viewport_height)
     {
         Refresh();
         if (!world_ || !graphics_ || !pipeline_)
@@ -724,7 +810,8 @@ namespace hgl::ecs
                 * glm::translate(glm::mat4(1.0f), -asset->snapshot->anchor);
             group->batch->SetInstanceTransform(b.instance, model_matrix);
             group->batch->SetInstancePolicy(b.instance, component->outside_policy);
-            group->batch->SetInstanceEnabled(b.instance, true);
+            if (b.lod_binding == UINT32_MAX)
+                group->batch->SetInstanceEnabled(b.instance, true);
             ++updated;
         }
 
@@ -741,6 +828,33 @@ namespace hgl::ecs
                 scene::impostor::ImpostorStatusReason::ResourceNotReady;
             if (GetAssetState(*group->asset, reason) == scene::impostor::ImpostorAssetLoadState::Ready)
                 group->batch->UpdateForCamera(camera);
+        }
+
+        if (lod_system_ && view_projection && viewport_width > 0u && viewport_height > 0u)
+            lod_system_->UpdateAll(camera, *view_projection, viewport_width, viewport_height);
+
+        for (int i = 0; i < bindings_.GetCount(); ++i)
+        {
+            Binding &b = *bindings_[i];
+            ImpostorComponent *component = ResolveComponent(b.identity);
+            if (component)
+            {
+                const ImpostorLodDecision *decision =
+                    (lod_system_ && b.lod_binding != UINT32_MAX)
+                        ? lod_system_->GetDecision(b.lod_binding) : nullptr;
+                if (decision && component->lod_enabled)
+                {
+                    component->lod_impostor_selected = decision->use_impostor;
+                    component->lod_model_color_visible = decision->model_color_visible;
+                    component->lod_model_shadow_visible = decision->model_shadow_visible;
+                    component->lod_screen_ratio = decision->screen_ratio;
+                    component->lod_crossfade_alpha = decision->crossfade_alpha;
+                    component->lod_in_hysteresis_band = decision->in_hysteresis_band;
+                    component->lod_outside_domain = decision->outside_domain;
+                }
+                else
+                    component->ResetLodRuntime();
+            }
         }
 
         for (int i = 0; i < bindings_.GetCount(); ++i)
@@ -787,8 +901,11 @@ namespace hgl::ecs
 
     void ImpostorComponentSystem::Clear()
     {
+        if (lod_system_)
+            lod_system_->Clear();
         for (int i = 0; i < bindings_.GetCount(); ++i)
         {
+            bindings_[i]->lod_binding = UINT32_MAX;
             if (ImpostorComponent *component = ResolveComponent(bindings_[i]->identity))
             {
                 component->visible = false;
@@ -856,8 +973,21 @@ namespace hgl::ecs
             billboard.forward = glm::normalize(forward);
         const auto projection = camera->custom_matrices
             ? camera->custom_projection : camera->camera_info.projection;
+        const auto view = camera->custom_matrices
+            ? camera->custom_view : camera->camera_info.view;
+        const glm::mat4 view_projection = glm::mat4(projection) * glm::mat4(view);
         // Vulkan perspective projection has m[3][2] == -1; orthographic has 0.
         billboard.orthographic = std::fabs(projection[3][2]) < 1.0e-6f;
-        components_.Update(billboard);
+        uint32_t viewport_width = 0u;
+        uint32_t viewport_height = 0u;
+        const ::hgl::render::ViewportInfo *viewport = camera->viewport_info;
+        if (!viewport && camera_system)
+            viewport = camera_system->GetViewportInfo();
+        if (viewport)
+        {
+            viewport_width = viewport->GetViewportWidth();
+            viewport_height = viewport->GetViewportHeight();
+        }
+        components_.Update(billboard, view_projection, viewport_width, viewport_height);
     }
 }

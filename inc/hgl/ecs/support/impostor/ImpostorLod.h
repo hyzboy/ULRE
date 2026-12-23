@@ -166,6 +166,12 @@ namespace hgl::ecs
                             uint32_t instance_index,
                             EntityID model_entity,
                             const ImpostorLodConfig &config = ImpostorLodConfig());
+        /// 在批重建/槽迁移后更新绑定的目标批与实例，保留当前 LOD 迟滞状态。
+        bool RetargetBinding(uint32_t binding_index,
+                             ImpostorBillboardBatch *batch,
+                             uint32_t instance_index,
+                             EntityID model_entity,
+                             const ImpostorLodConfig &config = ImpostorLodConfig());
         bool RemoveBinding(uint32_t binding_index);
         void Clear();
         uint32_t GetBindingCount() const { return static_cast<uint32_t>(entries_.GetCount()); }
