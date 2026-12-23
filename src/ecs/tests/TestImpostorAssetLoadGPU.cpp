@@ -1005,6 +1005,42 @@ namespace
             }
         }
 
+        // Missing-view policy is part of the batch key, not the asset key.
+        c1->missing_policy = ImpostorMissingViewPolicy::NearestReadyWithinAngle;
+        c1->missing_max_angle_deg = 20.0f;
+        ok = Check(tick_until(c1, c2), "policy split components remain displayed") && ok;
+        ok = Check(shared->GetBindingCount() == 2u
+                && shared->GetSharedAssetGroupCount() == 1u
+                && shared->GetBatch(e1id) && shared->GetBatch(e2id)
+                && shared->GetBatch(e1id) != shared->GetBatch(e2id),
+                   "same URI with different missing policy uses separate batches, one asset group") && ok;
+        c1->missing_policy = ImpostorMissingViewPolicy::FallbackToModel;
+        c1->missing_max_angle_deg = 35.0f;
+        ok = Check(tick_until(c1, c2), "policy restore components remain displayed") && ok;
+        ok = Check(shared->GetSharedAssetGroupCount() == 1u
+                && shared->GetBatch(e1id) && shared->GetBatch(e1id) == shared->GetBatch(e2id),
+                   "restoring missing policy returns entities to the shared batch") && ok;
+
+        // Hidden ancestor filters presentation without releasing binding or load state.
+        Entity *parent = world->CreateEntity<Entity>("ImpostorHiddenParent");
+        ok = Check(parent != nullptr, "create hidden ancestor entity") && ok;
+        if (parent)
+        {
+            const EntityID parent_id = parent->GetEntityID();
+            const TransformID parent_transform = world->Spatial().CreateTransform(parent_id, Mobility::Static);
+            ok = Check(IsValidTransformID(parent_transform), "create hidden ancestor transform") && ok;
+            if (ok && ta2.IsValid())
+                ta2.SetParent(parent_transform);
+            world->Spatial().SetEntityVisible(parent_id, false);
+            ok = Check(step(), "render with hidden ancestor") && ok;
+            ok = Check(!c2->visible && c2->load_state == ImpostorAssetLoadState::Ready
+                    && shared->GetBindingCount() == 2u
+                    && shared->GetSharedAssetGroupCount() == 1u,
+                       "hidden ancestor hides component while retaining binding and ready state") && ok;
+            world->Spatial().SetEntityVisible(parent_id, true);
+            ok = Check(tick_until(c2, c1), "restored ancestor component displays") && ok;
+        }
+
         // URI rebind to non-centre anchor asset: new shared group + anchor placement.
         if (ta2.IsValid())
             ta2.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));

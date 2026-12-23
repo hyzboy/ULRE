@@ -44,11 +44,21 @@ namespace hgl::ecs
         uint32_t GetSharedAssetGroupCount() const { return static_cast<uint32_t>(groups_.GetCount()); }
 
     private:
+        /// 受管源键：同 URI 共享 loader 与已发布快照。
         struct AssetGroup
         {
             AnsiString uri;
             SharedPtr<scene::impostor::ImpostorAssetLoader> loader;
             SharedPtr<scene::impostor::ImpostorSnapshot> snapshot;
+        };
+        /// 批级键：资产快照版本 + 材质 + missing 策略与已校验角度；outside_policy 保持逐实例。
+        struct BatchGroup
+        {
+            AssetGroup *asset = nullptr;
+            SharedPtr<scene::impostor::ImpostorSnapshot> snapshot;
+            scene::impostor::ImpostorMissingViewPolicy missing_policy =
+                scene::impostor::ImpostorMissingViewPolicy::FallbackToModel;
+            float missing_max_angle_deg = 35.0f;
             SharedPtr<ImpostorBillboardBatch> batch;
             uint32_t capacity = 0u;
             uint32_t next_slot = 0u;
@@ -59,22 +69,34 @@ namespace hgl::ecs
             /// 组件行挂载身份：同实体同类型替换、卸载或销毁后立即失效，不跨帧保存行指针。
             ComponentRow::Identity identity;
             AnsiString uri;
-            AssetGroup *group = nullptr;
+            AssetGroup *asset = nullptr;
+            BatchGroup *batch_group = nullptr;
             uint32_t instance = UINT32_MAX;
             bool active = false;
         };
 
         ImpostorComponent *ResolveComponent(const ComponentRow::Identity &identity) const;
-        AssetGroup *FindGroup(const AnsiString &uri) const;
-        AssetGroup *EnsureGroup(const AnsiString &uri);
+        AssetGroup *FindAssetGroup(const AnsiString &uri) const;
+        AssetGroup *EnsureAssetGroup(const AnsiString &uri);
+        BatchGroup *FindBatchGroup(const AssetGroup *asset,
+                                   const SharedPtr<scene::impostor::ImpostorSnapshot> &snapshot,
+                                   scene::impostor::ImpostorMissingViewPolicy policy,
+                                   float max_angle_deg) const;
+        BatchGroup *EnsureBatchGroup(AssetGroup *asset,
+                                     const SharedPtr<scene::impostor::ImpostorSnapshot> &snapshot,
+                                     scene::impostor::ImpostorMissingViewPolicy policy,
+                                     float max_angle_deg);
         void RemoveEmptyGroups();
-        bool EnsureBatchCapacity(AssetGroup &group, uint32_t needed);
+        bool EnsureBatchCapacity(BatchGroup &group, uint32_t needed);
+        bool BindSlot(Binding &binding, AssetGroup *asset, BatchGroup &group);
         void ReleaseBindingSlot(Binding &binding);
+        void DisableBinding(Binding &binding);
 
         ECSContext *world_ = nullptr;
         scene::GraphicsContext *graphics_ = nullptr;
         InstanceRenderPipeline *pipeline_ = nullptr;
         ManagedArray<AssetGroup> groups_;
+        ManagedArray<BatchGroup> batch_groups_;
         ManagedArray<Binding> bindings_;
     };
 

@@ -52,7 +52,17 @@ namespace hgl::ecs
         return component;
     }
 
-    ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::FindGroup(const AnsiString &uri) const
+    namespace
+    {
+        float NormalizeMissingAngle(const float angle)
+        {
+            if (!std::isfinite(angle) || angle < 0.0f)
+                return 0.0f;
+            return angle > 180.0f ? 180.0f : angle;
+        }
+    }
+
+    ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::FindAssetGroup(const AnsiString &uri) const
     {
         for (int i = 0; i < groups_.GetCount(); ++i)
             if (groups_[i] && groups_[i]->uri == uri)
@@ -60,9 +70,9 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::EnsureGroup(const AnsiString &uri)
+    ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::EnsureAssetGroup(const AnsiString &uri)
     {
-        if (AssetGroup *existing = FindGroup(uri))
+        if (AssetGroup *existing = FindAssetGroup(uri))
             return existing;
         AssetGroup *group = groups_.Create();
         if (group)
@@ -70,21 +80,68 @@ namespace hgl::ecs
         return group;
     }
 
+    ImpostorComponentSystem::BatchGroup *ImpostorComponentSystem::FindBatchGroup(
+        const AssetGroup *asset,
+        const SharedPtr<scene::impostor::ImpostorSnapshot> &snapshot,
+        const scene::impostor::ImpostorMissingViewPolicy policy,
+        const float max_angle_deg) const
+    {
+        for (int i = 0; i < batch_groups_.GetCount(); ++i)
+        {
+            BatchGroup *group = batch_groups_[i];
+            if (group && group->asset == asset
+             && group->snapshot.get() == snapshot.get()
+             && group->missing_policy == policy
+             && group->missing_max_angle_deg == max_angle_deg)
+                return group;
+        }
+        return nullptr;
+    }
+
+    ImpostorComponentSystem::BatchGroup *ImpostorComponentSystem::EnsureBatchGroup(
+        AssetGroup *asset,
+        const SharedPtr<scene::impostor::ImpostorSnapshot> &snapshot,
+        const scene::impostor::ImpostorMissingViewPolicy policy,
+        const float max_angle_deg)
+    {
+        if (BatchGroup *existing = FindBatchGroup(asset, snapshot, policy, max_angle_deg))
+            return existing;
+        BatchGroup *group = batch_groups_.Create();
+        if (!group)
+            return nullptr;
+        group->asset = asset;
+        group->snapshot = snapshot;
+        group->missing_policy = policy;
+        group->missing_max_angle_deg = max_angle_deg;
+        return group;
+    }
+
+    void ImpostorComponentSystem::DisableBinding(Binding &binding)
+    {
+        if (binding.batch_group && binding.instance != UINT32_MAX)
+        {
+            BatchGroup *group = binding.batch_group;
+            if (group->batch && group->batch->IsValid() && binding.instance < group->capacity)
+                group->batch->SetInstanceEnabled(binding.instance, false);
+        }
+        binding.active = false;
+    }
+
     void ImpostorComponentSystem::ReleaseBindingSlot(Binding &binding)
     {
-        if (binding.group && binding.instance != UINT32_MAX)
+        if (binding.batch_group && binding.instance != UINT32_MAX)
         {
-            AssetGroup *group = binding.group;
+            BatchGroup *group = binding.batch_group;
             if (group->batch && group->batch->IsValid() && binding.instance < group->capacity)
                 group->batch->SetInstanceEnabled(binding.instance, false);
             group->free_slots.Add(binding.instance);
         }
-        binding.group = nullptr;
+        binding.batch_group = nullptr;
         binding.instance = UINT32_MAX;
         binding.active = false;
     }
 
-    bool ImpostorComponentSystem::EnsureBatchCapacity(AssetGroup &group, const uint32_t needed)
+    bool ImpostorComponentSystem::EnsureBatchCapacity(BatchGroup &group, const uint32_t needed)
     {
         if (group.batch && group.batch->IsValid() && group.capacity >= needed)
             return true;
@@ -92,39 +149,90 @@ namespace hgl::ecs
             return false;
 
         const uint32_t new_capacity = needed < 4u ? 4u : needed;
+        // 候选批完整建立并恢复全部活跃行后才提交；失败时旧批、容量与自由槽保持不变。
         SharedPtr<ImpostorBillboardBatch> batch(new ImpostorBillboardBatch(
             graphics_, pipeline_, group.snapshot, "ImpostorComponent", new_capacity));
         if (!batch->IsValid())
             return false;
+        batch->SetMissingViewPolicy(group.missing_policy, group.missing_max_angle_deg);
         for (uint32_t i = 0u; i < new_capacity; ++i)
         {
             if (batch->AddInstance(glm::mat4(1.0f)) != i)
                 return false;
             batch->SetInstanceEnabled(i, false);
         }
-        group.batch = batch;
-        group.capacity = new_capacity;
+        if (group.batch && group.batch->IsValid())
+        {
+            const uint32_t copy_count = group.capacity < new_capacity ? group.capacity : new_capacity;
+            for (uint32_t i = 0u; i < copy_count; ++i)
+            {
+                const auto *state = group.batch->GetViewInstanceState(0u, i);
+                if (!state)
+                    continue;
+                batch->SetInstanceTransform(i, state->model_to_world);
+                batch->SetInstancePolicy(i, state->outside_policy);
+            }
+        }
         for (int i = 0; i < bindings_.GetCount(); ++i)
         {
             Binding *b = bindings_[i];
-            if (b && b->group == &group && b->active && b->instance < new_capacity)
+            if (b && b->batch_group == &group && b->active && b->instance < new_capacity)
                 batch->SetInstanceEnabled(b->instance, true);
         }
+        group.batch = batch;
+        group.capacity = new_capacity;
         return true;
     }
 
     void ImpostorComponentSystem::RemoveEmptyGroups()
     {
+        for (int bi = batch_groups_.GetCount() - 1; bi >= 0; --bi)
+        {
+            BatchGroup *group = batch_groups_[bi];
+            bool referenced = false;
+            for (int i = 0; i < bindings_.GetCount() && !referenced; ++i)
+                if (bindings_[i] && bindings_[i]->batch_group == group)
+                    referenced = true;
+            const bool current = group && group->asset && group->asset->snapshot.get() == group->snapshot.get();
+            if (referenced && current)
+                continue;
+            for (int i = 0; i < bindings_.GetCount(); ++i)
+                if (bindings_[i] && bindings_[i]->batch_group == group)
+                    ReleaseBindingSlot(*bindings_[i]);
+            batch_groups_.DeleteAt(bi);
+        }
         for (int gi = groups_.GetCount() - 1; gi >= 0; --gi)
         {
             AssetGroup *group = groups_[gi];
             bool referenced = false;
             for (int bi = 0; bi < bindings_.GetCount() && !referenced; ++bi)
-                if (bindings_[bi] && bindings_[bi]->group == group)
+                if (bindings_[bi] && bindings_[bi]->asset == group)
                     referenced = true;
             if (!referenced)
                 groups_.DeleteAt(gi);
         }
+    }
+
+    bool ImpostorComponentSystem::BindSlot(Binding &binding, AssetGroup *asset, BatchGroup &group)
+    {
+        const bool take_free = group.free_slots.GetCount() > 0;
+        const uint32_t slot = take_free
+            ? group.free_slots[group.free_slots.GetCount() - 1]
+            : group.next_slot;
+        // 容量不足先以候选批扩容；失败不消耗自由槽也不推进 next_slot，下一轮可重试。
+        if (!EnsureBatchCapacity(group, slot + 1u))
+            return false;
+        if (take_free)
+            group.free_slots.Resize(group.free_slots.GetCount() - 1);
+        else
+            group.next_slot = slot + 1u;
+        binding.asset = asset;
+        binding.batch_group = &group;
+        binding.instance = slot;
+        binding.active = true;
+        if (group.batch && group.batch->IsValid() && slot < group.capacity)
+            group.batch->SetInstanceEnabled(slot, true);
+        return true;
     }
 
     uint32_t ImpostorComponentSystem::Refresh()
@@ -167,6 +275,7 @@ namespace hgl::ecs
             if (binding->uri != component->asset_uri)
             {
                 ReleaseBindingSlot(*binding);
+                binding->asset = nullptr;
                 binding->uri = component->asset_uri;
                 component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
                 component->reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
@@ -177,12 +286,7 @@ namespace hgl::ecs
             if (!can_run)
             {
                 if (binding->active)
-                {
-                    if (binding->group && binding->group->batch && binding->group->batch->IsValid()
-                     && binding->instance < binding->group->capacity)
-                        binding->group->batch->SetInstanceEnabled(binding->instance, false);
-                    binding->active = false;
-                }
+                    DisableBinding(*binding);
                 component->visible = false;
                 if (!component->enabled || component->asset_uri.IsEmpty())
                 {
@@ -192,50 +296,72 @@ namespace hgl::ecs
                 continue;
             }
 
-            AssetGroup *group = EnsureGroup(component->asset_uri);
-            if (!group)
+            // 宿主或祖先隐藏只过滤呈现，不销毁资产绑定与加载状态。
+            const EntityID entity = identity.entity;
+            if (!world_->Spatial().IsEntityVisible(entity))
+            {
+                if (binding->active)
+                    DisableBinding(*binding);
+                component->visible = false;
+                continue;
+            }
+
+            AssetGroup *asset = EnsureAssetGroup(component->asset_uri);
+            if (!asset)
             {
                 component->visible = false;
                 component->reason = scene::impostor::ImpostorStatusReason::OutOfMemory;
                 continue;
             }
-            if (!group->loader)
+            if (binding->asset != asset)
             {
-                group->loader = SharedPtr<scene::impostor::ImpostorAssetLoader>(
-                    new scene::impostor::ImpostorAssetLoader(graphics_));
-                group->loader->Start(group->uri);
+                ReleaseBindingSlot(*binding);
+                binding->asset = asset;
             }
-            if (binding->group != group || binding->instance == UINT32_MAX)
+            if (!asset->loader)
             {
-                if (binding->group && binding->group != group)
-                    ReleaseBindingSlot(*binding);
-                if (group->free_slots.GetCount() > 0)
+                asset->loader = SharedPtr<scene::impostor::ImpostorAssetLoader>(
+                    new scene::impostor::ImpostorAssetLoader(graphics_));
+                asset->loader->Start(asset->uri);
+            }
+
+            const SharedPtr<scene::impostor::ImpostorSnapshot> snapshot = asset->snapshot;
+            if (snapshot && snapshot->IsValid())
+            {
+                const scene::impostor::ImpostorMissingViewPolicy policy = component->missing_policy;
+                const float max_angle = NormalizeMissingAngle(component->missing_max_angle_deg);
+                BatchGroup *batch_group = EnsureBatchGroup(asset, snapshot, policy, max_angle);
+                if (!batch_group)
                 {
-                    binding->instance = group->free_slots[group->free_slots.GetCount() - 1];
-                    group->free_slots.Resize(group->free_slots.GetCount() - 1);
-                }
-                else
-                {
-                    binding->instance = group->next_slot++;
-                }
-                binding->group = group;
-                binding->active = true;
-                if (group->batch && group->batch->IsValid()
-                 && !EnsureBatchCapacity(*group, group->next_slot))
-                {
-                    binding->active = false;
                     component->visible = false;
-                    component->reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
+                    component->reason = scene::impostor::ImpostorStatusReason::OutOfMemory;
                     continue;
                 }
-                if (group->batch && group->batch->IsValid() && binding->instance < group->capacity)
-                    group->batch->SetInstanceEnabled(binding->instance, true);
+                if (binding->batch_group != batch_group || binding->instance == UINT32_MAX)
+                {
+                    ReleaseBindingSlot(*binding);
+                    if (!BindSlot(*binding, asset, *batch_group))
+                    {
+                        binding->active = false;
+                        component->visible = false;
+                        component->reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
+                        continue;
+                    }
+                }
+                else if (!binding->active)
+                {
+                    binding->active = true;
+                    if (batch_group->batch && batch_group->batch->IsValid()
+                     && binding->instance < batch_group->capacity)
+                        batch_group->batch->SetInstanceEnabled(binding->instance, true);
+                }
             }
-            else if (!binding->active)
+            else
             {
+                // 快照未就绪或已失效：释放批内槽位但保留资产订阅。
+                if (binding->batch_group)
+                    ReleaseBindingSlot(*binding);
                 binding->active = true;
-                if (group->batch && group->batch->IsValid() && binding->instance < group->capacity)
-                    group->batch->SetInstanceEnabled(binding->instance, true);
             }
         }
         RemoveEmptyGroups();
@@ -248,7 +374,8 @@ namespace hgl::ecs
         if (!world_ || !graphics_ || !pipeline_)
             return 0u;
 
-        // Advance one loader per shared asset and (re)create its shared batch at most once.
+        // Advance one loader per shared asset; snapshot publication is shared by every
+        // batch group derived from the same asset.
         for (int gi = 0; gi < groups_.GetCount(); ++gi)
         {
             AssetGroup *group = groups_[gi];
@@ -258,23 +385,13 @@ namespace hgl::ecs
             if (state == scene::impostor::ImpostorAssetLoadState::Ready)
             {
                 const auto snap = group->loader->GetSnapshot();
-                if (snap && snap->IsValid() && (group->snapshot != snap || !group->batch))
-                {
-                    group->snapshot = snap;
-                    group->batch = nullptr;
-                    group->capacity = 0u;
-                    const uint32_t needed = group->next_slot > 0u ? group->next_slot : 1u;
-                    if (!EnsureBatchCapacity(*group, needed))
-                        group->batch = nullptr;
-                }
+                group->snapshot = (snap && snap->IsValid()) ? snap : nullptr;
             }
             else
-            {
                 group->snapshot = nullptr;
-                group->batch = nullptr;
-                group->capacity = 0u;
-            }
         }
+        // 快照/策略变化在同一帧内重新对账绑定与批级分组。
+        Refresh();
 
         uint32_t updated = 0u;
         for (int i = 0; i < bindings_.GetCount(); ++i)
@@ -289,19 +406,26 @@ namespace hgl::ecs
                 component->visible = false;
                 continue;
             }
-            AssetGroup *group = b.group;
-            if (!group || !group->loader)
+            AssetGroup *asset = b.asset;
+            if (!asset || !asset->loader)
             {
-                component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
+                component->visible = false;
+                if (!component->enabled)
+                    component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
+                continue;
+            }
+            const auto state = asset->loader->GetState();
+            component->load_state = state;
+            component->reason = asset->loader->GetReason();
+            if (!world_->Spatial().IsEntityVisible(entity))
+            {
                 component->visible = false;
                 continue;
             }
-            const auto state = group->loader->GetState();
-            component->load_state = state;
-            component->reason = group->loader->GetReason();
+            BatchGroup *group = b.batch_group;
             if (state != scene::impostor::ImpostorAssetLoadState::Ready
-             || !group->snapshot || !group->snapshot->IsValid()
-             || !group->batch || !group->batch->IsValid()
+             || !asset->snapshot || !asset->snapshot->IsValid()
+             || !group || !group->batch || !group->batch->IsValid()
              || !b.active || b.instance == UINT32_MAX || b.instance >= group->capacity)
             {
                 component->visible = false;
@@ -312,21 +436,23 @@ namespace hgl::ecs
             const glm::mat4 world_matrix = ta.IsValid() ? ta.GetWorldMatrix() : glm::mat4(1.0f);
             // 实体变换作用于资产放置锚点；模型局部 bounds/framing 围绕原始局部原点。
             const glm::mat4 model_matrix = world_matrix
-                * glm::translate(glm::mat4(1.0f), -group->snapshot->anchor);
-            group->batch->SetMissingViewPolicy(component->missing_policy, component->missing_max_angle_deg);
+                * glm::translate(glm::mat4(1.0f), -asset->snapshot->anchor);
             group->batch->SetInstanceTransform(b.instance, model_matrix);
             group->batch->SetInstancePolicy(b.instance, component->outside_policy);
             group->batch->SetInstanceEnabled(b.instance, true);
             ++updated;
         }
 
-        // One camera update per shared asset batch, not once per entity.
-        for (int gi = 0; gi < groups_.GetCount(); ++gi)
+        // One camera update per policy/snapshot batch group, not once per entity.
+        for (int gi = 0; gi < batch_groups_.GetCount(); ++gi)
         {
-            AssetGroup *group = groups_[gi];
-            if (group && group->loader
-             && group->loader->GetState() == scene::impostor::ImpostorAssetLoadState::Ready
-             && group->batch && group->batch->IsValid())
+            BatchGroup *group = batch_groups_[gi];
+            if (!group || !group->asset || !group->asset->loader
+             || !group->snapshot || !group->snapshot->IsValid()
+             || group->asset->snapshot.get() != group->snapshot.get()
+             || !group->batch || !group->batch->IsValid())
+                continue;
+            if (group->asset->loader->GetState() == scene::impostor::ImpostorAssetLoadState::Ready)
                 group->batch->UpdateForCamera(camera);
         }
 
@@ -334,12 +460,19 @@ namespace hgl::ecs
         {
             Binding &b = *bindings_[i];
             ImpostorComponent *component = ResolveComponent(b.identity);
-            if (!component || !component->enabled)
+            if (!component)
                 continue;
-            AssetGroup *group = b.group;
-            if (!group || !group->loader || !group->batch || !group->batch->IsValid()
-             || group->loader->GetState() != scene::impostor::ImpostorAssetLoadState::Ready
-             || !b.active || b.instance >= group->capacity)
+            if (!component->enabled)
+            {
+                component->visible = false;
+                continue;
+            }
+            AssetGroup *asset = b.asset;
+            BatchGroup *group = b.batch_group;
+            if (!asset || !asset->loader || !group || !group->batch || !group->batch->IsValid()
+             || group->asset->loader->GetState() != scene::impostor::ImpostorAssetLoadState::Ready
+             || !group->snapshot || !group->snapshot->IsValid()
+             || !b.active || b.instance == UINT32_MAX || b.instance >= group->capacity)
             {
                 component->visible = false;
                 continue;
@@ -365,6 +498,7 @@ namespace hgl::ecs
             }
         }
         bindings_.ClearAndDeallocate();
+        batch_groups_.ClearAndDeallocate();
         groups_.ClearAndDeallocate();
     }
 
@@ -377,7 +511,7 @@ namespace hgl::ecs
     {
         for (int i = 0; i < bindings_.GetCount(); ++i)
             if (bindings_[i]->identity.entity == entity && ResolveComponent(bindings_[i]->identity))
-                return bindings_[i]->group ? bindings_[i]->group->batch : nullptr;
+                return bindings_[i]->batch_group ? bindings_[i]->batch_group->batch : nullptr;
         return nullptr;
     }
 
