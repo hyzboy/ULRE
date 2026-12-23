@@ -1,4 +1,5 @@
 #include <hgl/ecs/render/vulkan/SplineMeshGroupInstaller.h>
+#include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include <hgl/ecs/support/spline/SplineMeshRenderSystem.h>
@@ -21,9 +22,13 @@ namespace
 
 namespace hgl::ecs
 {
-    bool InstallSplineMeshGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget * /*default_rt*/)
+    bool InstallSplineMeshGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt)
     {
         if (!ctx)
+            return false;
+
+        // Primitive 组拥有纹理/几何资产流送；运行时图元不能假设调用方已挂 Geometry。
+        if (!EnsureSystemGroupSystems(ctx, SystemGroupID::Primitive, default_rt))
             return false;
 
         if (!ctx->PipelineRegistry().Get(SplineMeshRenderPipeline::kName))

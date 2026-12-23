@@ -160,9 +160,13 @@ namespace
 
         Check(Contains(systems_cpp, "ExecutionPhase::RenderBatch")
            && Contains(systems_cpp, "ExecutionPhase::RenderDrawSubmit"), "SMC-7 build/render phases");
-        Check(Contains(defaults, "SplineMeshRenderPipeline::kName")
-           && Contains(defaults, "SplineMeshBuildSystem")
-           && Contains(defaults, "SplineMeshRenderSystem"), "SMC-7 registered in default ECS systems");
+        Check(!Contains(defaults, "SplineMeshRenderPipeline::kName")
+           && Contains(group_installer_cpp, "SplineMeshRenderPipeline::kName")
+           && Contains(group_installer_cpp, "SplineMeshBuildSystem")
+           && Contains(group_installer_cpp, "SplineMeshRenderSystem")
+           && Contains(group_installer_cpp, "EnsureSystemGroupSystems")
+           && Contains(group_installer_cpp, "SystemGroupID::Primitive"),
+           "SMC-7 Spline pipeline is installed with its resource dependency, not preinstalled by core");
         Check(Contains(inline_h, "length_segments"), "SMC-8 InlineGeometry Tube axial segment parameter");
         Check(Contains(component_h, "enum class SplineBakeMode")
            && Contains(snapshot_cpp, "BuildSplineRibbon2DSections")

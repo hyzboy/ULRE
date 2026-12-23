@@ -14,8 +14,6 @@
 #include <hgl/ecs/support/line/DebugLineShapeSystems.h>
 #include <hgl/ecs/support/curve/SceneCurveManager.h>
 #include <hgl/ecs/support/curve/SceneCurveSystems.h>
-#include <hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
-#include <hgl/ecs/support/spline/SplineMeshRenderSystem.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/support/instance/InstanceRenderSystem.h>
 #include <hgl/ecs/support/instance/ModelBatchSystem.h>
@@ -262,14 +260,6 @@ namespace hgl::ecs
         EnsureSystem<ecs::SceneCurveBuildSystem>(ctx);
         EnsureSystem<ecs::SceneCurveRenderSystem>(ctx);
 
-        // 实时变形 SplineMesh / InstancedSplineMesh：源几何只上传一次，分段帧走 BufferRangePool。
-        if (!ctx->PipelineRegistry().Get(ecs::SplineMeshRenderPipeline::kName))
-        {
-            AutoDelete<ecs::SplineMeshRenderPipeline> pipeline(new ecs::SplineMeshRenderPipeline(ctx));
-            ctx->PipelineRegistry().Register(ecs::SplineMeshRenderPipeline::kName, pipeline.Finish());
-        }
-        EnsureSystem<ecs::SplineMeshBuildSystem>(ctx);
-        EnsureSystem<ecs::SplineMeshRenderSystem>(ctx);
     }
 
     bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, ::hgl::render::vulkan::IRenderTarget *default_rt)
