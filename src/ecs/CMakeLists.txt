@@ -381,6 +381,8 @@ add_ulre_unit_test(TestProfileSafeTerminal tests/TestProfileSafeTerminal.cpp
 # R6 版本组合组持有契约与收益（纯 CPU，链同一份证据核心）。
 add_ulre_unit_test(TestResourceVersionGroup tests/TestResourceVersionGroup.cpp
                    LIBS ULRE.Render.Vulkan.UseEvidenceCore)
+add_ulre_unit_test(TestWorldRetirementQueue tests/TestWorldRetirementQueue.cpp
+                   LIBS ULRE.ECS.Core)
 
 # c06-fault-injection：跨资源的确定性故障门禁（槽表分配/释放失败、闭入容量耗尽、
 # 多消费者份额、类间隔离）。设备无关，链同一份 UseEvidenceCore。

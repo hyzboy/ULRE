@@ -635,6 +635,9 @@ namespace hgl
                 input_system->EndFrame();
             }
 
+            // World-level retirement converges even when no camera or Build runs.
+            for (uint32_t retired = 0; retired < 64u && GetRetirementQueue().Pump(); ++retired) {}
+
             // 帧边界重读实体级句柄持有者（rh8-dangling-audit）：与账本的帧边界重读同口径，
             // 保证审计读到的是「本帧结束时谁还握着什么」，不是上一帧的残影。
             PublishEntityReferenceSnapshot();

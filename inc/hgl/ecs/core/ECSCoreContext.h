@@ -4,6 +4,7 @@
 #include <hgl/ecs/core/entity/EntityManager.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/system/SystemRegistry.h>
+#include <hgl/ecs/core/WorldRetirementQueue.h>
 #include <hgl/ecs/support/storage/ComponentPoolRegistry.h>
 #include <hgl/ecs/support/storage/ComponentPool.h>
 #include <hgl/type/Smart.h>
@@ -203,6 +204,11 @@ namespace hgl::ecs
 
     private:
         uint64_t next_component_mount_generation_[COMPONENT_TYPE_COUNT] = {};
+        WorldRetirementQueue retirement_queue_;
+
+    public:
+        WorldRetirementQueue &GetRetirementQueue() { return retirement_queue_; }
+        const WorldRetirementQueue &GetRetirementQueue() const { return retirement_queue_; }
 
     public:
         /// 绑定存活检查：同实体同类型替换、卸载或销毁后返回 false。
