@@ -1,6 +1,9 @@
 /** SplineMesh 管线/分段变形/物理代理源码契约（纯 CPU，无 GPU 依赖）。 */
 
 #include <hgl/ecs/render/SystemPhases.h>
+#include <hgl/ecs/core/ECSCoreContext.h>
+#include <hgl/ecs/components/SplineMeshComponent.h>
+#include <hgl/ecs/components/InstancedSplineMeshComponent.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/io/FileInputStream.h>
@@ -8,6 +11,7 @@
 #include <cstring>
 
 using namespace hgl;
+using namespace hgl::ecs;
 
 namespace
 {
@@ -43,6 +47,102 @@ namespace
         const char *first_pos = strstr(src.c_str(), first);
         const char *second_pos = first_pos ? strstr(first_pos, second) : nullptr;
         return first_pos && second_pos;
+    }
+
+    class CountingCoreContext final : public ECSCoreContext
+    {
+    public:
+        uint32_t added[COMPONENT_TYPE_COUNT]{};
+        uint32_t removed[COMPONENT_TYPE_COUNT]{};
+
+        CountingCoreContext() : ECSCoreContext("SplineExclusiveCoreWorld") {}
+
+        void OnComponentRowAdded(const ComponentType type) override
+        {
+            ++added[static_cast<uint32_t>(type)];
+        }
+
+        void OnComponentRowRemoved(const ComponentType type) override
+        {
+            ++removed[static_cast<uint32_t>(type)];
+        }
+    };
+
+    void TestExclusivityRuntime()
+    {
+        CountingCoreContext world;
+        Entity *entity = world.CreateEntity<Entity>("ExclusiveOwner");
+        Check(entity != nullptr, "SMC-16 exclusivity owner entity created");
+        if (!entity)
+            return;
+
+        SplineMeshComponent *single = entity->AddComponent<SplineMeshComponent>();
+        const uint32_t single_row = entity->GetComponentRow(ComponentType::SplineMesh);
+        const uint64_t single_generation = single ? single->mount_generation : 0u;
+        const uint32_t single_added = world.added[static_cast<uint32_t>(ComponentType::SplineMesh)];
+        Check(single && single_row != 0u && single_generation != 0u && single_added == 1u,
+              "SMC-16 first SplineMesh mount succeeds");
+
+        const uint32_t inst_added_before = world.added[static_cast<uint32_t>(ComponentType::InstancedSplineMesh)];
+        const uint32_t inst_removed_before = world.removed[static_cast<uint32_t>(ComponentType::InstancedSplineMesh)];
+        const uint32_t single_removed_before = world.removed[static_cast<uint32_t>(ComponentType::SplineMesh)];
+        const uint64_t inst_generation_before =
+            world.GetComponentMountGeneration(ComponentType::InstancedSplineMesh);
+
+        InstancedSplineMeshComponent *rejected_inst =
+            entity->AddComponent<InstancedSplineMeshComponent>();
+        Check(rejected_inst == nullptr
+              && entity->GetComponentRow(ComponentType::InstancedSplineMesh) == 0u
+              && !entity->HasComponent<InstancedSplineMeshComponent>()
+              && entity->GetComponentRow(ComponentType::SplineMesh) == single_row
+              && entity->GetComponent<SplineMeshComponent>() == single
+              && single && single->mount_generation == single_generation
+              && world.added[static_cast<uint32_t>(ComponentType::InstancedSplineMesh)] == inst_added_before
+              && world.removed[static_cast<uint32_t>(ComponentType::InstancedSplineMesh)] == inst_removed_before
+              && world.removed[static_cast<uint32_t>(ComponentType::SplineMesh)] == single_removed_before
+              && world.GetComponentMountGeneration(ComponentType::InstancedSplineMesh) == inst_generation_before,
+              "SMC-16 opposite SplineMesh type is rejected without row/group side effects");
+
+        SplineMeshComponent *replaced = entity->AddComponent<SplineMeshComponent>();
+        Check(replaced != nullptr
+              && entity->GetComponent<SplineMeshComponent>() == replaced
+              && replaced->mount_generation > single_generation
+              && world.added[static_cast<uint32_t>(ComponentType::SplineMesh)] == single_added + 1u
+              && world.removed[static_cast<uint32_t>(ComponentType::SplineMesh)] == single_removed_before + 1u
+              && entity->GetComponentRow(ComponentType::InstancedSplineMesh) == 0u,
+              "SMC-16 same-type SplineMesh replacement keeps normal mount semantics");
+
+        Entity *instanced_owner = world.CreateEntity<Entity>("InstancedExclusiveOwner");
+        InstancedSplineMeshComponent *instanced = instanced_owner
+            ? instanced_owner->AddComponent<InstancedSplineMeshComponent>() : nullptr;
+        const uint32_t inst_owner_row =
+            instanced_owner ? instanced_owner->GetComponentRow(ComponentType::InstancedSplineMesh) : 0u;
+        const uint64_t inst_owner_generation = instanced ? instanced->mount_generation : 0u;
+        const uint32_t single_added_now = world.added[static_cast<uint32_t>(ComponentType::SplineMesh)];
+        const uint32_t single_removed_now = world.removed[static_cast<uint32_t>(ComponentType::SplineMesh)];
+        const uint64_t single_generation_now =
+            world.GetComponentMountGeneration(ComponentType::SplineMesh);
+
+        SplineMeshComponent *rejected_single = instanced_owner
+            ? instanced_owner->AddComponent<SplineMeshComponent>() : nullptr;
+        Check(instanced && inst_owner_row != 0u && inst_owner_generation != 0u
+              && rejected_single == nullptr
+              && instanced_owner->GetComponentRow(ComponentType::SplineMesh) == 0u
+              && instanced_owner->GetComponentRow(ComponentType::InstancedSplineMesh) == inst_owner_row
+              && instanced_owner->GetComponent<InstancedSplineMeshComponent>() == instanced
+              && instanced->mount_generation == inst_owner_generation
+              && world.added[static_cast<uint32_t>(ComponentType::SplineMesh)] == single_added_now
+              && world.removed[static_cast<uint32_t>(ComponentType::SplineMesh)] == single_removed_now
+              && world.GetComponentMountGeneration(ComponentType::SplineMesh) == single_generation_now,
+              "SMC-16 opposite SplineMesh mount on instanced owner is rejected cleanly");
+
+        InstancedSplineMeshComponent *instanced_replaced =
+            instanced_owner ? instanced_owner->AddComponent<InstancedSplineMeshComponent>() : nullptr;
+        Check(instanced_replaced != nullptr
+              && instanced_owner->GetComponent<InstancedSplineMeshComponent>() == instanced_replaced
+              && instanced_replaced->mount_generation > inst_owner_generation
+              && instanced_owner->GetComponentRow(ComponentType::SplineMesh) == 0u,
+              "SMC-16 same-type InstancedSplineMesh replacement keeps normal mount semantics");
     }
 
     void TestSourceContracts()
@@ -260,6 +360,7 @@ namespace
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestSplineMeshContract"));
+    TestExclusivityRuntime();
     TestSourceContracts();
     if (failed)
     {

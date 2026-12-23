@@ -51,6 +51,20 @@ namespace hgl::ecs
         Closed,
     };
 
+    /// 返回与给定组件类型互斥的组件类型（None 表示无互斥）。
+    inline constexpr ComponentType MutuallyExclusiveComponentType(const ComponentType type) noexcept
+    {
+        switch (type)
+        {
+            case ComponentType::SplineMesh:
+                return ComponentType::InstancedSplineMesh;
+            case ComponentType::InstancedSplineMesh:
+                return ComponentType::SplineMesh;
+            default:
+                return ComponentType::None;
+        }
+    }
+
     class ECSCoreContext : public Object
     {
         friend class Entity;
@@ -136,6 +150,17 @@ namespace hgl::ecs
                 return nullptr;
 
             constexpr ComponentType type = ComponentTypeOf<T>::value;
+            constexpr ComponentType conflict_type = MutuallyExclusiveComponentType(type);
+
+            if constexpr (conflict_type != ComponentType::None)
+            {
+                if (owner->GetComponentRow(conflict_type) != 0u)
+                {
+                    LogErrorF("拒绝挂载互斥组件：实体已存在 SplineMesh / InstancedSplineMesh 中的另一类");
+                    return nullptr;
+                }
+            }
+
             MutationScope scope(mutating_component);
             auto *pool = EnsureTypedPool<T>();
 
