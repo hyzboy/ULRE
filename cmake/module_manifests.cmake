@@ -172,6 +172,7 @@ set(ULRE_ECS_RENDER_HEADERS
 )
 
 set(ULRE_ECS_RENDER_VULKAN_SOURCES
+    "src/ecs/components/DynamicMeshComponent.cpp"
     "src/ecs/components/GPUModelRefComponent.cpp"
     "src/ecs/components/GeometryData.cpp"
     "src/ecs/components/SplineMeshComponent.cpp"
@@ -314,6 +315,7 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
 )
 
 set(ULRE_ECS_RENDER_VULKAN_HEADERS
+    "inc/hgl/ecs/components/DynamicMeshComponent.h"
     "inc/hgl/ecs/components/GPUInstancedModelBatchComponent.h"
     "inc/hgl/ecs/components/GeometryData.h"
     "inc/hgl/ecs/components/InstanceBatchComponent.h"

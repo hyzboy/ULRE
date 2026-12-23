@@ -756,6 +756,7 @@ add_ecs_test(TestSceneCurveContract tests/TestSceneCurveContract.cpp)
 add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.cpp)
 # l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
+add_ecs_test(TestDynamicMeshComponent tests/TestDynamicMeshComponent.cpp)
 add_ecs_test(TestDynamicMeshContract tests/TestDynamicMeshContract.cpp)
 add_ecs_test(TestDynamicMeshGPU tests/TestDynamicMeshGPU.cpp)
 add_ulre_unit_test(TestSplineMeshBake tests/TestSplineMeshBake.cpp

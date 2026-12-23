@@ -69,6 +69,7 @@ namespace hgl
             InstancedSplineMesh,///< 实时曲线变形实例批次（CPU-only 类型号）；同一源图元 + 多实例分段帧，无 GPU 行
             InstanceBatch,      ///< 通用图元/Billboard/静态粒子实例批次（CPU-only 描述行）
             ParticleEmitter,    ///< 正式 GPU 粒子发射器（CPU-only 描述行；GPU 模拟由管线持有）
+            DynamicMesh,        ///< 可变顶点/索引数量或拓扑的局部三角形网格（CPU-only 描述行）
             End,
         };
 
@@ -131,6 +132,7 @@ namespace hgl
             { ComponentType::InstancedSplineMesh, ComponentScope::World,  "ECS:InstancedSplineMesh", 0, "InstancedSplineMeshComponent" }, ///< CPU-only：实时曲线变形实例批次（无 GPU 行）
             { ComponentType::InstanceBatch,       ComponentScope::World,  "ECS:InstanceBatch",      0, "InstanceBatchComponent" }, ///< CPU-only：图元实例与 Billboard 预设描述
             { ComponentType::ParticleEmitter,     ComponentScope::World,  "ECS:ParticleEmitter",    0, "ParticleEmitterComponent" }, ///< CPU-only：容量/步长/模块计划/发修订；GPU 模拟器归管线
+            { ComponentType::DynamicMesh,         ComponentScope::World,  "ECS:DynamicMesh",        0, "DynamicMeshComponent" }, ///< CPU-only：局部几何作者数据；GPU 版本/池行归系统
         };
 
         namespace detail
