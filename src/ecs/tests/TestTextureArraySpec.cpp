@@ -647,6 +647,14 @@ namespace
                     nullptr
                 }
             },
+            {
+                "example/Particles/GPUInstanceStaticParticles.cpp",
+                {
+                    nullptr,
+                    nullptr,
+                    nullptr
+                }
+            },
         };
 
         const int count = int(sizeof(targets) / sizeof(targets[0]));
@@ -685,8 +693,17 @@ namespace
                 return false;
             }
 
+            if (strcmp(targets[i].cpp_file, "example/Particles/GPUInstanceStaticParticles.cpp") == 0
+             && (strstr(text, "LoadStringList") != nullptr || strstr(text, "list.txt") != nullptr))
+            {
+                GLogError(u8"TestTextureArraySpec: 静态粒子示例不得自行读列表拼数组");
+                return false;
+            }
+
             // 数组句柄必须来自 texarray 规约（代码中直接引用，或在其关联的配方文件 [[textures]] 中引用）
-            bool has_texarray = (strstr(text, "texarray:@") != nullptr);
+            bool has_texarray = (strstr(text, "texarray:@") != nullptr)
+                || (strstr(text, "texarray:pack(") != nullptr)
+                || (strstr(text, "texarray:file:") != nullptr);
             if (!has_texarray)
             {
                 for (int r = 0; r < 3 && targets[i].recipe_files[r] != nullptr; ++r)
