@@ -224,7 +224,7 @@ namespace hgl::ecs
 
     uint32_t SplineCollisionSystem::GetTotalSyncedSegments() const
     {
-        uint32_t total = 0u;
+        uint32_t total = component_segments_;
         for(int i = 0; i < bindings_.GetCount(); ++i)
             total += bindings_[i].segment_count;
         return total;
@@ -337,6 +337,7 @@ namespace hgl::ecs
             }
         }
         component_revisions_.Clear();
+        component_segments_ = 0u;
     }
 
     uint32_t SplineCollisionSystem::SyncComponents(ECSContext *world, ICollisionProxySink *sink)
@@ -348,6 +349,7 @@ namespace hgl::ecs
             return 0u;
 
         uint32_t total_added = 0u;
+        component_segments_ = 0u;
         ValueArray<EntityID> alive;
         const auto sync_one = [&](Entity *entity, const SplineBakedSnapshot *snapshot,
                                   const bool enabled, const bool enable_collision,
@@ -373,6 +375,9 @@ namespace hgl::ecs
             const uint64_t *previous = component_revisions_.GetValuePointer(entity_id);
             if (previous && *previous == revision)
             {
+                ModelCollisionProxyComponent *existing_proxy = GetModelCollisionProxy(entity);
+                if (existing_proxy)
+                    component_segments_ += existing_proxy->GetBodyCount();
                 if (component)
                     component->collision_revision = revision;
                 return;
@@ -416,6 +421,7 @@ namespace hgl::ecs
             if (sink)
                 sink->OnCollisionProxyUpdated(entity);
             total_added += added;
+            component_segments_ += added;
         };
 
         ValueArray<SplineMeshComponent *> single_components;

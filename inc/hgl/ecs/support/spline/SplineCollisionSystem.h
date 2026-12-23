@@ -61,6 +61,7 @@ namespace hgl::ecs
     private:
         hgl::ValueArray<Binding> bindings_;
         hgl::UnorderedMap<EntityID, uint64_t> component_revisions_;
+        uint32_t component_segments_ = 0u;
 
         bool ClearComponentProxy(Entity *entity, ICollisionProxySink *sink);
     };

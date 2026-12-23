@@ -26,6 +26,8 @@
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineCollisionSystem.h>
+#include<hgl/ecs/components/SplineMeshComponent.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/scene/vulkan/assets/GeometryAsset.h>
 #include<hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
@@ -70,11 +72,10 @@ namespace
 
     struct SplineSourceFixture
     {
-        Entity *entity = nullptr;
         Geometry *geometry = nullptr;
         ::hgl::mtl::MaterialRecipe recipe{};
         PrimitiveAsset primitive{};
-        EntityID entity_id{};
+        PrimitiveHandle handle;
     };
 
     uint32_t PackColor(const uint8_t r, const uint8_t g, const uint8_t b, const uint8_t a = 255u)
@@ -201,13 +202,13 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
     FontSourceLease hud_font;
     TextComponent *hud = nullptr;
 
-    uint32_t source_ids[4]{};
     SplineSourceFixture source_fixtures[4];
-    uint32_t active_mesh = 0u;
     ShowMode mode = ShowMode::PlaneRoad;
     uint32_t section_count = 48u;
+    GlobalSSBOBinding material_binding{};
 
     Entity *surface_entity = nullptr;
+    SplineMeshComponent *surface_component = nullptr;
     SplineCollisionSystem collision_system;
 
     static constexpr uint32_t kBallCount = 4u;
@@ -265,7 +266,6 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         if(!source_pool || !source_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
 
-        GlobalSSBOBinding material_binding;
         const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             graphics->FindOrLoadMaterialRecipe(kSplineSourceRecipe);
         if(!loaded_recipe
@@ -275,24 +275,21 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
                                            material_binding))
             return false;
 
+        PrimitiveAssetRegistry *primitive_registry = graphics->GetPrimitiveAssetRegistry();
+        if(!primitive_registry)
+            return false;
+
         // 源头几何体在这里由调用方自行生成：三种 3D 源都在拉伸主轴（局部 Y/Z）上
         // 预留足够长的纵向切片，GPU 逐顶点变形才能贴合 S 形曲线；切片只属于调用方
         // 的几何数据，管线本身不生成任何几何。
         constexpr uint kLongitudinalSegments = 64u;
 
-        const char *entity_names[4] = {
-            "SplinePipeSourceEntity",
-            "SplineCubeSourceEntity",
-            "SplineRoadSourceEntity",
-            "SplineRibbonSourceEntity"
-        };
         const U8String geometry_ids[4] = {
             U8String(u8"runtime:SplineShowcase.PipeTube"),
             U8String(u8"runtime:SplineShowcase.Cube"),
             U8String(u8"runtime:SplineShowcase.Road"),
             U8String(u8"runtime:SplineShowcase.Ribbon")
         };
-        EntityID source_entities[4]{};
 
         GeometryCreater creater(source_pool);
         SharedCreaterScope scope(geometry_registry, &creater);
@@ -326,14 +323,11 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
             Geometry *geometry = raw_geometry
                 ? geometry_registry->AdoptRuntimeGeometry(raw_geometry, geometry_ids[i], "[SplineShowcase]")
                 : nullptr;
-            Entity *entity = world->CreateEntity<Entity>(entity_names[i]);
-            if(!entity || !geometry
+            if(!geometry
             || !geometry->EnsureMeshDrawParams(global_ssbo, graphics->GetDevice()))
                 return false;
 
             SplineSourceFixture &fixture = source_fixtures[i];
-            fixture.entity = entity;
-            fixture.entity_id = entity->GetEntityID();
             fixture.geometry = geometry;
             fixture.recipe = *loaded_recipe;
             fixture.primitive = PrimitiveAsset(fixture.geometry,
@@ -342,110 +336,75 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
             if(!fixture.primitive.IsValid())
                 return false;
 
-            auto *geometry_data = world->GetOrCreateGeometryData(entity);
-            auto *material_data = world->RenderData().GetOrCreateMaterialData(entity);
-            if(!geometry_data || !material_data)
+            U8String primitive_id = geometry_ids[i];
+            primitive_id += U8String(u8".primitive");
+            fixture.handle = primitive_registry->RegisterRuntimeAsset(fixture.primitive, primitive_id);
+            if(!fixture.handle.IsValid())
                 return false;
-            geometry_data->SetPrimitiveAsset(&fixture.primitive);
-            material_data->SetDataResource(material_binding);
-            world->Spatial().SetEntityVisible(fixture.entity_id, false);
-            source_entities[i] = fixture.entity_id;
         }
 
-        SplineMeshSourceDesc pipe{};
-        pipe.shape = SplineSourceShape::Tube;
-        source_ids[static_cast<uint32_t>(ShowMode::Pipe)] =
-            pipeline->CreateSourceMesh(source_entities[0], pipe);
-
-        SplineMeshSourceDesc cube{};
-        cube.shape = SplineSourceShape::Cube;
-        source_ids[static_cast<uint32_t>(ShowMode::Cube)] =
-            pipeline->CreateSourceMesh(source_entities[1], cube);
-
-        SplineMeshSourceDesc road{};
-        road.shape = SplineSourceShape::Plane;
-        source_ids[static_cast<uint32_t>(ShowMode::PlaneRoad)] =
-            pipeline->CreateSourceMesh(source_entities[2], road);
-
-        SplineMeshSourceDesc ribbon{};
-        ribbon.shape = SplineSourceShape::Ribbon2D;
-        source_ids[static_cast<uint32_t>(ShowMode::Ribbon2D)] =
-            pipeline->CreateSourceMesh(source_entities[3], ribbon);
-
-        return source_ids[0] != 0u && source_ids[1] != 0u && source_ids[2] != 0u && source_ids[3] != 0u;
+        auto *material_data = world->RenderData().GetOrCreateMaterialData(surface_entity->GetEntityID());
+        if(!material_data)
+            return false;
+        material_data->SetDataResource(material_binding);
+        return true;
     }
 
     bool SelectMode(const ShowMode new_mode)
     {
-        if(new_mode == mode && active_mesh != 0u)
+        if(!surface_component)
+            return false;
+        if(new_mode == mode && surface_component->primitive_handle.IsValid())
             return true;
 
-        if(active_mesh != 0u)
-        {
-            collision_system.Unbind(active_mesh);
-            pipeline->RemoveMesh(active_mesh);
-            active_mesh = 0u;
-        }
-
         mode = new_mode;
-        const uint32_t source_id = source_ids[static_cast<uint32_t>(mode)];
-        active_mesh = pipeline->CreateMesh(ModeName(mode), source_id, false, 1u);
-        if(active_mesh == 0u)
-        {
-            GLogError(u8"[SplineShowcase] 创建 SplineMesh 失败 mode=%s", ModeName(mode));
+        const SplineSourceFixture &fixture = source_fixtures[static_cast<uint32_t>(mode)];
+        if(!fixture.handle.IsValid())
             return false;
-        }
-
-        SplineCollisionBindingDesc bind_desc{};
-        bind_desc.width_scale = 1.0f;
-        bind_desc.thickness_scale = 1.0f;
-        if(mode == ShowMode::PlaneRoad)
-            bind_desc.thickness_scale = 1.0f;
-        if(!collision_system.Bind(active_mesh, surface_entity, bind_desc))
-            GLogError(u8"[SplineShowcase] 绑定碰撞代理失败 mode=%s", ModeName(mode));
+        surface_component->primitive_handle = fixture.handle;
+        surface_component->bake_mode = (mode == ShowMode::Ribbon2D)
+            ? SplineBakeMode::Ribbon2D : SplineBakeMode::Curve3D;
+        surface_component->forward_axis = (mode == ShowMode::Pipe)
+            ? SplineForwardAxis::Z : SplineForwardAxis::Y;
+        surface_component->section_count = section_count;
+        surface_component->bake_options.tolerance = 0.01f;
+        surface_component->range_start = 0.0f;
+        surface_component->range_end = 1.0f;
+        surface_component->enable_collision = true;
+        surface_component->MarkDirty();
         return true;
     }
 
     bool PublishActiveCurve()
     {
-        if(!pipeline || active_mesh == 0u)
+        if(!surface_component)
             return false;
 
         const float amplitude = 1.0f;
         if(mode == ShowMode::Ribbon2D)
         {
-            const CurveData ribbon_curve = BuildAnimatedRibbon2DCurve(elapsed);
-            return pipeline->PublishRibbon2D(active_mesh, ribbon_curve, section_count, math::Vector3f(0.0f, 0.0f, 1.0f));
+            surface_component->curve = BuildAnimatedRibbon2DCurve(elapsed);
+            surface_component->bake_mode = SplineBakeMode::Ribbon2D;
+            surface_component->forward_axis = SplineForwardAxis::Y;
+            surface_component->ribbon_up = math::Vector3f(0.0f, 0.0f, 1.0f);
+            surface_component->section_count = section_count;
+            surface_component->bake_options.tolerance = 0.01f;
+            surface_component->MarkDirty();
+            return true;
         }
 
-        const CurveData curve = BuildAnimatedCurve(elapsed, amplitude);
-
-        CurveBakeOptions bake{};
-        bake.tolerance = 0.01f;
-        CurvePath path;
-        if(BakeCurvePath(curve, bake, path) != CurveStatus::Ok)
-            return false;
-
-        CurveFrameOptions frame_options{};
-        frame_options.initial_up = (mode == ShowMode::PlaneRoad)
-            ? math::Vector3f(0.0f, -1.0f, 0.0f)
-            : math::Vector3f(0.0f, 0.0f, 1.0f);
-
-        CurveArray<SplineMeshSection> sections;
-        if(BuildSplineMeshSections(curve, path, section_count, frame_options, sections) != CurveStatus::Ok)
-        {
-            GLogError(u8"[SplineShowcase] BuildSplineMeshSections 失败");
-            return false;
-        }
-
-        SplineDeformParams deform{};
-        deform.forward_axis = (mode == ShowMode::Pipe)
+        surface_component->curve = BuildAnimatedCurve(elapsed, amplitude);
+        surface_component->bake_mode = SplineBakeMode::Curve3D;
+        surface_component->forward_axis = (mode == ShowMode::Pipe)
             ? SplineForwardAxis::Z
             : SplineForwardAxis::Y;
-        deform.range_start = 0.0f;
-        deform.range_end = 1.0f;
-
-        return pipeline->PublishSections(active_mesh, sections, deform);
+        surface_component->frame_options.initial_up = (mode == ShowMode::PlaneRoad)
+            ? math::Vector3f(0.0f, -1.0f, 0.0f)
+            : math::Vector3f(0.0f, 0.0f, 1.0f);
+        surface_component->section_count = section_count;
+        surface_component->bake_options.tolerance = 0.01f;
+        surface_component->MarkDirty();
+        return true;
     }
 
     bool CreatePhysics()
@@ -466,8 +425,13 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         world->Spatial().CreateTransform(surface_entity->GetEntityID(), Mobility::Static);
         auto *proxy = surface_entity->AddComponent<ModelCollisionProxyComponent>();
         auto *rb = surface_entity->AddComponent<RigidBodyComponent>();
-        if(!proxy || !rb)
+        surface_component = surface_entity->AddComponent<SplineMeshComponent>();
+        if(!proxy || !rb || !surface_component)
             return false;
+        surface_component->enabled = true;
+        surface_component->enable_collision = true;
+        surface_component->collision_width_scale = 1.0f;
+        surface_component->collision_thickness_scale = 1.0f;
         rb->motion_type = BodyMotionType::Static;
         rb->friction = 0.6f;
         rb->restitution = 0.1f;
@@ -635,7 +599,10 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
             return;
 
         SplineMeshRecordStats record_stats{};
-        const bool have_mesh = pipeline->GetRecordStats(active_mesh, record_stats);
+        const uint32_t active_record_id = (pipeline && surface_entity)
+            ? pipeline->GetComponentRecordId(surface_entity->GetEntityID()) : 0u;
+        const bool have_mesh = active_record_id != 0u
+            && pipeline->GetRecordStats(active_record_id, record_stats);
         SplineMeshPipelineStats pipe{};
         pipeline->GetPipelineStats(pipe);
 
@@ -836,7 +803,7 @@ public:
             GLogError(u8"[SplineShowcase] 发布曲线分段帧失败");
 
         if(physics_raw)
-            collision_system.SyncAll(pipeline, physics_raw);
+            collision_system.SyncComponents(world, physics_raw);
 
         UpdateHud();
     }
