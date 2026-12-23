@@ -11,6 +11,8 @@
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/components/InstanceBatchComponent.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/ecs/components/CameraControlMode.h>
@@ -194,20 +196,36 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                       float z, float scale, float pixel_w, float pixel_h,
                       uint32_t count, uint32_t layer_mode, float spacing = 1.85f)
     {
-        ssbo::InstanceTransformBatchConfig config;
-        config.orientation = orientation;
-        config.size = size;
-        const uint32_t index = pipeline->CreateBatch(config, count, name, true, primitive);
-        if (index == UINT32_MAX)
-            return index;
-        ++batch_count;
-        if (!pipeline->SetBatchTextureArray(index, pattern_handle)
-         || !pipeline->SetBatchCoverage(index, coverage))
+        Entity *entity = ecs_context->CreateEntity<Entity>(name);
+        if (!entity)
             return UINT32_MAX;
+        const TransformAccessor transform = ecs_context->Spatial().GetTransform(
+            ecs_context->Spatial().CreateTransform(entity->GetEntityID(), Mobility::Static));
+        if (transform.IsValid())
+            transform.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
 
-        const InstanceBatch *batch = pipeline->GetBatch(index);
-        if (!batch)
+        InstanceBatchComponent *component = entity->AddComponent<InstanceBatchComponent>();
+        if (!component)
             return UINT32_MAX;
+        component->primitive = primitive == InstancePrimitiveType::Circle
+            ? InstanceBatchPrimitive::Circle
+            : (primitive == InstancePrimitiveType::Cube ? InstanceBatchPrimitive::Cube : InstanceBatchPrimitive::Square);
+        component->coverage = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+            ? InstanceBatchCoverage::AlphaTest
+            : (coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither
+                ? InstanceBatchCoverage::Dither
+                : (coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                    ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque));
+        component->config.orientation = orientation;
+        component->config.size = size;
+        component->capacity = count;
+        component->texture_handle = pattern_handle;
+        component->cast_shadow = false;
+        component->receive_shadow = false;
+        component->enabled = true;
+
+        ValueArray<ssbo::InstanceTransformRow> rows;
+        rows.Reserve(static_cast<int>(count));
         for (uint32_t i = 0u; i < count; ++i)
         {
             ssbo::InstanceTransformRow row;
@@ -233,10 +251,11 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                 row.rotation[1] = std::sin(0.28f);
                 row.rotation[3] = std::cos(0.28f);
             }
-            if (pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex)
-                return UINT32_MAX;
+            rows.Add(row);
         }
-        return index;
+        component->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
+        ++batch_count;
+        return 0u;
     }
 
     uint32_t AddParticleBatch(const char *name,
@@ -246,20 +265,37 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                               InstanceRenderPipeline::InstanceCoverageMode coverage,
                               uint32_t count, uint32_t layer_mode)
     {
-        ssbo::InstanceTransformBatchConfig config;
-        config.orientation = orientation;
-        config.size = size;
-        config.mobility = ssbo::InstanceBatchMobility::Dynamic;
-        const uint32_t index = pipeline->CreateBatch(config, count, name, true, primitive);
-        if (index == UINT32_MAX)
-            return index;
-        ++batch_count;
-        if (!pipeline->SetBatchTextureArray(index, pattern_handle)
-         || !pipeline->SetBatchCoverage(index, coverage))
+        Entity *entity = ecs_context->CreateEntity<Entity>(name);
+        if (!entity)
             return UINT32_MAX;
-        const InstanceBatch *batch = pipeline->GetBatch(index);
-        if (!batch)
+        const TransformAccessor transform = ecs_context->Spatial().GetTransform(
+            ecs_context->Spatial().CreateTransform(entity->GetEntityID(), Mobility::Static));
+        if (transform.IsValid())
+            transform.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+
+        InstanceBatchComponent *component = entity->AddComponent<InstanceBatchComponent>();
+        if (!component)
             return UINT32_MAX;
+        component->primitive = primitive == InstancePrimitiveType::Circle
+            ? InstanceBatchPrimitive::Circle
+            : (primitive == InstancePrimitiveType::Cube ? InstanceBatchPrimitive::Cube : InstanceBatchPrimitive::Square);
+        component->coverage = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+            ? InstanceBatchCoverage::AlphaTest
+            : (coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither
+                ? InstanceBatchCoverage::Dither
+                : (coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                    ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque));
+        component->config.orientation = orientation;
+        component->config.size = size;
+        component->config.mobility = ssbo::InstanceBatchMobility::Dynamic;
+        component->capacity = count;
+        component->texture_handle = pattern_handle;
+        component->cast_shadow = false;
+        component->receive_shadow = false;
+        component->enabled = true;
+
+        ValueArray<ssbo::InstanceTransformRow> rows;
+        rows.Reserve(static_cast<int>(count));
         uint32_t state = 0x51F15EA7u;
         const auto next_unit = [&state]()
         {
@@ -286,10 +322,11 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                 row.rotation[2] = next_unit() * 0.3f - 0.15f;
                 row.rotation[3] = 0.0f;
             }
-            if (pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex)
-                return UINT32_MAX;
+            rows.Add(row);
         }
-        return index;
+        component->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
+        ++batch_count;
+        return 0u;
     }
 
     bool InitScene()

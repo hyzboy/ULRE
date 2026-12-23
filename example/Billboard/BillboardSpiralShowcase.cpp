@@ -28,6 +28,8 @@
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/components/InstanceBatchComponent.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -132,95 +134,20 @@ namespace
     }
 }
 
-class BillboardSpiralShowcaseApp;
-
-class IconLoadHandler : public LoadedFileHandler
-{
-public:
-    BillboardSpiralShowcaseApp *app = nullptr;
-    uint32_t layer = 0u;
-    U8String icon_name;
-    bool loaded = false;
-    bool failed = false;
-
-    void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override;
-    void OnFileFailed(const FileLoadTicket &ticket, io::AsyncFileLoadError error) override;
-    void OnFileCancelled(const FileLoadTicket &ticket) override;
-};
-
 class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
 {
-    friend class IconLoadHandler;
-
     ECSContext *ecs_context = nullptr;
     InstanceRenderPipeline *pipeline = nullptr;
     CameraComponent *camera = nullptr;
 
-    uint32_t batch_indices[kGroupCount] = { UINT32_MAX, UINT32_MAX, UINT32_MAX,
-                                           UINT32_MAX, UINT32_MAX, UINT32_MAX };
     float spiral_x[kIconCount]{};
     float spiral_y[kIconCount]{};
-
-    // 纹理数组与异步加载
-    Texture2DArray *icon_array = nullptr;
-    TextureHandle icon_handle{};
-    U8StringList icon_names;
-    LoadedFileManager load_manager;
-    TextureLoadCommitter committer;
-    IconLoadHandler handlers[kIconCount];
-    bool request_sent[kIconCount]{};
-    uint32_t submitted_count = 0u;
-    uint32_t loaded_count = 0u;
-    uint32_t failed_count = 0u;
-    bool finished = false;
-    bool reported = false;
 
     // 平面网格地面（普通 ECS 线框几何）
     Geometry *geom_plane_grid = nullptr;
     MaterialRecipe plane_recipe{};
     PrimitiveAsset plane_asset{};
     GlobalSSBOBinding plane_material_data_accessor{};
-
-    bool InitIconList()
-    {
-        OSString list_path = kIconListFile;
-        OSString folded;
-        if (ResolveAssetPhysicalPath(list_path, folded))
-            list_path = folded;
-
-        const int count = LoadStringListFromTextFile(icon_names, list_path);
-        if (count < int(kIconCount))
-        {
-            GLogError(u8"[BSS] list.txt 读取失败或条目不足：count=%d need=%u", count, kIconCount);
-            return false;
-        }
-
-        GLogInfo(u8"[BSS] list.txt 共 %d 项，使用前 %u 个图标", count, kIconCount);
-        return true;
-    }
-
-    bool InitTextureArray()
-    {
-        auto *tex_manager = GetManager<TextureManager>();
-        if (!tex_manager)
-            return false;
-
-        const TextureURI uri = TextureURI::Parse(
-            OS_TEXT("texarray:pack(res):id:01a28a3c5817730193e43da378dd6a91"));
-        icon_handle = tex_manager->GetOrCreateTextureArrayAsset(uri);
-        if (!icon_handle.IsValid())
-            return false;
-
-        TextureAsset *asset = tex_manager->ResolveTextureAsset(icon_handle);
-        if (!asset)
-            return false;
-
-        // 只登记句柄；数组由 TextureStreamingSystem 自动异步装配，批次通过句柄等待整组就绪。
-        icon_array = dynamic_cast<::hgl::render::vulkan::Texture2DArray *>(asset->GetTexture());
-        GLogInfo(u8"[BSS] 共享纹理数组句柄已登记（异步加载在途，resident=%d）",
-                 asset->IsReady() ? 1 : 0);
-        return true;
-    }
 
     static float GetEnvFloat(const char *name, float fallback)
     {
@@ -307,32 +234,41 @@ class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
     {
         for (uint32_t g = 0u; g < kGroupCount; ++g)
         {
-            ssbo::InstanceTransformBatchConfig config{};
-            config.orientation = ssbo::InstanceOrientationMode::ScreenParallel;
-            config.size = (g < kSizeModeGroupCount)
+            Entity *entity = ecs_context->CreateEntity<Entity>(kGroupName[g]);
+            if (!entity)
+            {
+                GLogError(u8"[BSS] 创建批次实体失败：%s", kGroupName[g]);
+                return false;
+            }
+            const TransformAccessor transform = ecs_context->Spatial().GetTransform(
+                ecs_context->Spatial().CreateTransform(entity->GetEntityID(), Mobility::Static));
+            if (transform.IsValid())
+                transform.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+
+            InstanceBatchComponent *component = entity->AddComponent<InstanceBatchComponent>();
+            if (!component)
+                return false;
+            component->primitive = InstanceBatchPrimitive::Square;
+            component->coverage = kGroupCoverage[g] == InstanceRenderPipeline::InstanceCoverageMode::Dither
+                ? InstanceBatchCoverage::Dither
+                : (kGroupCoverage[g] == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                    ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque);
+            component->config.orientation = ssbo::InstanceOrientationMode::ScreenParallel;
+            component->config.size = (g < kSizeModeGroupCount)
                 ? ssbo::InstanceSizeMode::World
                 : ssbo::InstanceSizeMode::FixedPixelSize;
-            config.mobility = ssbo::InstanceBatchMobility::Static;
+            component->config.mobility = ssbo::InstanceBatchMobility::Static;
+            component->capacity = kIconCount;
+            component->texture_asset_uri = "texarray:pack(res):id:01a28a3c5817730193e43da378dd6a91";
+            component->cast_shadow = false;
+            component->receive_shadow = false;
+            component->enabled = true;
 
-            const uint32_t index = pipeline->CreateBatch(config, kIconCount, kGroupName[g], true,
-                                                         InstancePrimitiveType::Square);
-            if (index == UINT32_MAX)
-            {
-                GLogError(u8"[BSS] 创建批次失败：%s", kGroupName[g]);
-                return false;
-            }
-            batch_indices[g] = index;
-
-            if (!pipeline->SetBatchTextureArray(index, icon_handle)
-             || !pipeline->SetBatchCoverage(index, kGroupCoverage[g]))
-            {
-                GLogError(u8"[BSS] 批次纹理/覆盖模式设置失败：%s", kGroupName[g]);
-                return false;
-            }
+            ValueArray<ssbo::InstanceTransformRow> rows;
+            rows.Reserve(static_cast<int>(kIconCount));
             for (uint32_t layer = 0u; layer < kIconCount; ++layer)
-                if (pipeline->AddBatchInstance(index, MakeSpiralRow(g, layer))
-                    == InstanceBatch::InvalidInstanceIndex)
-                    return false;
+                rows.Add(MakeSpiralRow(g, layer));
+            component->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
         }
         return true;
     }
@@ -380,52 +316,6 @@ class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
         return true;
     }
 
-    int SubmitMore(uint32 budget)
-    {
-        int submitted_now = 0;
-        while (submitted_count < kIconCount && (budget == 0 || submitted_now < budget))
-        {
-            const uint32_t index = submitted_count;
-            if (request_sent[index])
-            {
-                ++submitted_count;
-                continue;
-            }
-
-            const OSString filename = ProbeTextureURI(
-                filesystem::JoinPathWithFilename(kIconDirName, ToOSString(icon_names[index])));
-            OSString submit_path;
-            if (!ResolveAssetPhysicalPath(filename, submit_path))
-                submit_path = filename;
-
-            IconLoadHandler &handler = handlers[index];
-            handler.app = this;
-            handler.layer = index;
-            handler.icon_name = icon_names[index];
-
-            const io::AsyncFilePriority priority = (index < 10u)
-                ? io::AsyncFilePriority::High
-                : (index < 20u) ? io::AsyncFilePriority::Normal
-                                : io::AsyncFilePriority::Low;
-
-            if (load_manager.Submit(submit_path, &handler, priority) == 0)
-            {
-                GLogError(u8"[BSS] 第 %u 个图标提交失败", index);
-                ++failed_count;
-                request_sent[index] = true;
-                ++submitted_count;
-                continue;
-            }
-
-            request_sent[index] = true;
-            ++submitted_count;
-            ++submitted_now;
-            if (submitted_count >= kIconCount)
-                break;
-        }
-        return submitted_now;
-    }
-
     ssbo::InstanceTransformRow MakeSpiralRow(uint32_t group, uint32_t layer) const
     {
         ssbo::InstanceTransformRow row{};
@@ -443,34 +333,6 @@ class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
         row.pixel_size[1] = kFixedPixelSize;
         row.texture_layer = layer;
         return row;
-    }
-
-    bool CommitIconLayer(LoadedFile *file, uint32_t layer, const U8String &icon_name)
-    {
-        if (!file || !icon_array || !pipeline)
-            return false;
-
-        if (!committer.CommitTexture2DArrayLayer(file, icon_array, layer))
-        {
-            GLogError(u8"[BSS] 第 %u 层写入失败：%s", layer, icon_name.c_str());
-            return false;
-        }
-
-        for (uint32_t g = 0u; g < kGroupCount; ++g)
-        {
-            const ssbo::InstanceTransformRow row = MakeSpiralRow(g, layer);
-            if (pipeline->AddBatchInstance(batch_indices[g], row) == InstanceBatch::InvalidInstanceIndex)
-            {
-                GLogError(u8"[BSS] 第 %u 层加入批次 %s 失败", layer, kGroupName[g]);
-                return false;
-            }
-        }
-
-        ++loaded_count;
-        if ((loaded_count % 10u) == 0u || loaded_count == kIconCount)
-            GLogInfo(u8"[BSS] 已加载图标 %u/%u（每层同时加入 %u 个螺旋群）",
-                     loaded_count, kIconCount, kGroupCount);
-        return true;
     }
 
 public:
@@ -507,16 +369,13 @@ public:
         }
 
         InitSpiralLayout();
-        if (!InitTextureArray() || !InitCamera() || !InitBatches() || !InitPlaneGrid())
+        if (!InitCamera() || !InitBatches() || !InitPlaneGrid())
         {
             GLogError(u8"[BSS] 示例初始化失败");
             return false;
         }
 
-        loaded_count = kIconCount;
-        reported = true;
-        finished = true;
-        GLogInfo(u8"[BSS] 六群就绪：共享资产 50 层，相机 ViewModel 手动控制");
+        GLogInfo(u8"[BSS] 六群组件就绪：共享资产 50 层，相机 ViewModel 手动控制");
         return true;
     }
 
@@ -524,33 +383,7 @@ public:
     {
     }
 
-    void OnIconFailed(uint32_t layer, const U8String &icon_name, io::AsyncFileLoadError error)
-    {
-        ++failed_count;
-        GLogError(u8"[BSS] 第 %u 层读取失败（err=%d）：%s",
-                  layer, static_cast<int>(error), icon_name.c_str());
-    }
 };
-
-void IconLoadHandler::OnFileLoaded(const FileLoadTicket &, LoadedFile *file)
-{
-    loaded = true;
-    if (app && !app->CommitIconLayer(file, layer, icon_name))
-        app->OnIconFailed(layer, icon_name, io::AsyncFileLoadError::None);
-}
-
-void IconLoadHandler::OnFileFailed(const FileLoadTicket &, io::AsyncFileLoadError error)
-{
-    failed = true;
-    if (app)
-        app->OnIconFailed(layer, icon_name, error);
-}
-
-void IconLoadHandler::OnFileCancelled(const FileLoadTicket &)
-{
-    if (app)
-        app->OnIconFailed(layer, icon_name, io::AsyncFileLoadError::None);
-}
 
 int os_main(int argc, os_char **argv)
 {
