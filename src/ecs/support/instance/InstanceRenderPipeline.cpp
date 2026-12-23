@@ -23,6 +23,7 @@
 #include<hgl/scene/ubo/GlobalAddresses.h>
 #include<hgl/scene/render/InstanceTransformMath.h>
 #include<hgl/ecs/components/ShadowProxy.h>
+#include<hgl/ecs/components/InstanceBatchComponent.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/scene/render/InstanceVisibilityContract.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
@@ -2351,6 +2352,136 @@ namespace hgl::ecs
         }
     }
 
+    void InstanceRenderPipeline::SyncComponents()
+    {
+        if (!context_)
+            return;
+        for (int i = component_batches_.GetCount() - 1; i >= 0; --i)
+        {
+            ComponentBatchRecord &record = component_batches_[i];
+            if (context_->IsComponentIdentityCurrent<InstanceBatchComponent>(record.identity)
+                && GetBatch(record.batch_index))
+                continue;
+            if (GetBatch(record.batch_index))
+                DestroyBatch(record.batch_index);
+            component_batches_.Delete(i);
+        }
+
+        ValueArray<InstanceBatchComponent *> components;
+        context_->GetComponents<InstanceBatchComponent>(components);
+        for (int ci = 0; ci < components.GetCount(); ++ci)
+        {
+            InstanceBatchComponent *component = components[ci];
+            if (!component || !component->GetOwner())
+                continue;
+            const ComponentRow::Identity identity = component->GetIdentity(ComponentType::InstanceBatch);
+            if (!context_->IsComponentIdentityCurrent<InstanceBatchComponent>(identity))
+                continue;
+
+            ComponentBatchRecord *record = nullptr;
+            for (int i = 0; i < component_batches_.GetCount(); ++i)
+                if (component_batches_[i].identity == identity)
+                { record = &component_batches_[i]; break; }
+            if (!record)
+            {
+                const int index = component_batches_.GetCount();
+                if (!component_batches_.Resize(index + 1))
+                    continue;
+                record = &component_batches_[index];
+                *record = ComponentBatchRecord{};
+                record->identity = identity;
+                record->batch_index = UINT32_MAX;
+            }
+
+            if (!component->enabled)
+            {
+                if (GetBatch(record->batch_index))
+                    SetBatchEnabled(record->batch_index, false);
+                component->status_reason = "disabled";
+                continue;
+            }
+            if (component->rows.GetCount() == 0 || component->capacity == 0u
+                || component->rows.GetCount() > static_cast<int>(UINT32_MAX))
+            {
+                if (GetBatch(record->batch_index))
+                    DestroyBatch(record->batch_index);
+                record->batch_index = UINT32_MAX;
+                record->capacity = 0u;
+                component->published_count = 0u;
+                component->status_reason = component->rows.GetCount() == 0 ? "empty" : "invalid capacity";
+                continue;
+            }
+            if (!ApplyComponentBatch(*component, *record))
+                component->status_reason = "gpu batch unavailable";
+            record->requested_revision = component->requested_revision;
+        }
+    }
+
+    bool InstanceRenderPipeline::ApplyComponentBatch(const InstanceBatchComponent &component,
+                                                      ComponentBatchRecord &record)
+    {
+        const uint32_t count = static_cast<uint32_t>(component.rows.GetCount());
+        const uint32_t needed = component.capacity > count ? component.capacity : count;
+        const bool recreate = !GetBatch(record.batch_index)
+            || record.capacity < count
+            || record.primitive != static_cast<uint8_t>(component.primitive)
+            || record.orientation != static_cast<uint32_t>(component.config.orientation)
+            || record.size != static_cast<uint32_t>(component.config.size)
+            || record.mobility != static_cast<uint32_t>(component.config.mobility)
+            || record.coverage != static_cast<uint32_t>(component.coverage);
+        if (recreate && !context_->Spatial().IsEntityVisible(record.identity.entity))
+            return false;
+        if (recreate)
+        {
+            if (GetBatch(record.batch_index))
+                DestroyBatch(record.batch_index);
+            InstancePrimitiveType primitive = InstancePrimitiveType::Square;
+            if (component.primitive == InstanceBatchPrimitive::Circle) primitive = InstancePrimitiveType::Circle;
+            else if (component.primitive == InstanceBatchPrimitive::Cube) primitive = InstancePrimitiveType::Cube;
+            const uint32_t index = CreateBatch(component.config, needed, "ECS.InstanceBatch",
+                                               component.enabled, primitive);
+            if (index == UINT32_MAX)
+                return false;
+            record.batch_index = index;
+            record.capacity = needed;
+            record.primitive = static_cast<uint8_t>(component.primitive);
+            record.orientation = static_cast<uint32_t>(component.config.orientation);
+            record.size = static_cast<uint32_t>(component.config.size);
+            record.mobility = static_cast<uint32_t>(component.config.mobility);
+            record.coverage = static_cast<uint32_t>(component.coverage);
+            record.row_count = 0u;
+            for (uint32_t i = 0; i < count; ++i)
+                if (AddBatchInstance(index, component.rows[i]) == scene::InstanceBatch::InvalidInstanceIndex)
+                    return false;
+            record.row_count = count;
+        }
+        else if (record.requested_revision != component.requested_revision
+              || record.row_count != count)
+        {
+            for (uint32_t i = 0; i < count; ++i)
+                if (!SetBatchInstance(record.batch_index, i, component.rows[i]))
+                    return false;
+            record.row_count = count;
+        }
+        InstanceCoverageMode coverage = InstanceCoverageMode::Opaque;
+        if (component.coverage == InstanceBatchCoverage::AlphaTest) coverage = InstanceCoverageMode::AlphaTest;
+        else if (component.coverage == InstanceBatchCoverage::Dither) coverage = InstanceCoverageMode::Dither;
+        else if (component.coverage == InstanceBatchCoverage::AlphaBlend) coverage = InstanceCoverageMode::AlphaBlend;
+        if (!SetBatchCoverage(record.batch_index, coverage))
+            return false;
+        const bool cast = component.cast_shadow
+            && component.config.size != scene::ssbo::InstanceSizeMode::FixedPixelSize;
+        if (!SetBatchCastShadow(record.batch_index, cast)
+            || !SetBatchShadowReceive(record.batch_index, component.receive_shadow))
+            return false;
+        SetBatchEnabled(record.batch_index, context_->Spatial().IsEntityVisible(record.identity.entity));
+        const_cast<InstanceBatchComponent &>(component).published_revision = component.requested_revision;
+        const_cast<InstanceBatchComponent &>(component).published_count = count;
+        const_cast<InstanceBatchComponent &>(component).status_reason = component.texture_asset_uri.IsEmpty()
+            ? "ok" : "texture resolution pending";
+        return true;
+    }
+
     void InstanceRenderPipeline::RunBuild()
     {
         auto *profile_runtime = profile::RenderProfileRuntime::Current();
@@ -2368,6 +2499,7 @@ namespace hgl::ecs
         if (!initialized_ && !Initialize())
             return;
 
+        SyncComponents();
         entity_card_proxy_sync_.Sync(this, context_);
         if (batches_.IsEmpty())
             return;

@@ -12,6 +12,7 @@
 #include<hgl/scene/render/InstanceStaticHierarchy.h>
 #include<hgl/scene/render/CardShadowProxyContract.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
+#include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/mtl/MaterialRecipe.h>
@@ -23,6 +24,7 @@ namespace hgl::ecs
 {
     class ECSContext;
     class GPUCullSystem;
+    struct InstanceBatchComponent;
 
     /// Built-in 2D instance primitive shapes sharing the same transform/data path.
     enum class InstancePrimitiveType : uint8_t
@@ -376,6 +378,24 @@ namespace hgl::ecs
         ValueArray<scene::ssbo::InstanceTransformRow> alpha_rows_;
         uint64_t shadow_caster_revision_ = 1u;
         ManagedArray<BatchRecord> batches_;
+
+        struct ComponentBatchRecord
+        {
+            ComponentRow::Identity identity;
+            uint32_t batch_index = UINT32_MAX;
+            uint32_t requested_revision = 0u;
+            uint32_t row_count = 0u;
+            uint32_t capacity = 0u;
+            uint8_t primitive = 0u;
+            uint32_t orientation = 0u;
+            uint32_t size = 0u;
+            uint32_t mobility = 0u;
+            uint32_t coverage = 0u;
+        };
+        ValueArray<ComponentBatchRecord> component_batches_;
+        void SyncComponents();
+        bool ApplyComponentBatch(const InstanceBatchComponent &component,
+                                 ComponentBatchRecord &record);
         ManagedArray<BatchHierarchyState> hierarchy_states_;
         ManagedArray<BatchAlphaSortState> alpha_sort_states_;
         ManagedArray<BatchShadowState> shadow_states_;
