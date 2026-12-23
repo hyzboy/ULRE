@@ -146,6 +146,12 @@ namespace hgl::ecs
             }
 
             const uint32_t row = pool->Create(owner, std::forward<Args>(args)...);
+            if (row)
+            {
+                ComponentRow *component = pool->GetRowHeader(row);
+                if (component)
+                    component->mount_generation = ++next_component_mount_generation_[static_cast<uint32_t>(type)];
+            }
             owner->SetComponentRow(type, row);
             OnComponentRowAdded(type);
             NotifyEntityRowsChanged(owner, type);
@@ -194,6 +200,48 @@ namespace hgl::ecs
         virtual void OnEntityCleanup(EntityID id) {}
         virtual void OnComponentRowAdded(ComponentType type) {}
         virtual void OnComponentRowRemoved(ComponentType type) {}
+
+    private:
+        uint64_t next_component_mount_generation_[COMPONENT_TYPE_COUNT] = {};
+
+    public:
+        /// 绑定存活检查：同实体同类型替换、卸载或销毁后返回 false。
+        template<typename T>
+        bool IsComponentIdentityCurrent(const ComponentRow::Identity &identity) const
+        {
+            constexpr ComponentType type = ComponentTypeOf<T>::value;
+            if (!identity.IsValid() || identity.type != type)
+                return false;
+            const Entity *entity = GetEntity(identity.entity);
+            if (!entity)
+                return false;
+            const uint32_t row = entity->GetComponentRow(type);
+            if (!row)
+                return false;
+            const ComponentPoolBase *pool = component_pool_registry.Get(type);
+            const ComponentRow *component = pool ? pool->GetRowHeader(row) : nullptr;
+            return component && component->GetIdentity(type) == identity;
+        }
+
+        uint64_t GetComponentMountGeneration(ComponentType type) const
+        {
+            const uint32_t index = static_cast<uint32_t>(type);
+            return index < COMPONENT_TYPE_COUNT ? next_component_mount_generation_[index] : 0u;
+        }
+
+        /// 当前仍存活的行可直接取得其身份；失效绑定不得通过此接口“重新认领”旧记录。
+        template<typename T>
+        ComponentRow::Identity GetCurrentComponentIdentity(const EntityID entity_id) const
+        {
+            constexpr ComponentType type = ComponentTypeOf<T>::value;
+            const Entity *entity = GetEntity(entity_id);
+            if (!entity)
+                return {};
+            const uint32_t row = entity->GetComponentRow(type);
+            const ComponentPoolBase *pool = component_pool_registry.Get(type);
+            const ComponentRow *component = row && pool ? pool->GetRowHeader(row) : nullptr;
+            return component ? component->GetIdentity(type) : ComponentRow::Identity{};
+        }
 
         // ── 系统管理 ──
         SystemRegistry &GetSystemRegistry() { return system_registry; }

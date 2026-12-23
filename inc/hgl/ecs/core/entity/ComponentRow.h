@@ -31,6 +31,7 @@ namespace hgl
         struct ComponentRow
         {
             Entity *owner = nullptr;
+            uint64_t mount_generation = 0;
 
             void SetOwner(Entity *entity) { owner = entity; }
 
@@ -38,6 +39,24 @@ namespace hgl
 
             /// 宿主实体 ID（无宿主 ⇒ 无效 ID）；实现在 .cpp（需要完整的 `Entity`）
             EntityID GetOwnerID() const;
+
+            struct Identity
+            {
+                EntityID entity;
+                ComponentType type = ComponentType::None;
+                uint64_t generation = 0;
+
+                bool IsValid() const { return entity.IsValid() && type != ComponentType::None && generation != 0; }
+                bool operator==(const Identity &other) const
+                {
+                    return entity == other.entity && type == other.type && generation == other.generation;
+                }
+            };
+
+            Identity GetIdentity(const ComponentType type) const
+            {
+                return Identity{GetOwnerID(), type, mount_generation};
+            }
         };
     }//namespace ecs
 }//namespace hgl

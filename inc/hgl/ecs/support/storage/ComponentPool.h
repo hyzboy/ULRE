@@ -42,6 +42,8 @@ namespace hgl
 
             /// 释放全部行（世界 Shutdown / Clear；块保留复用至池析构）
             virtual void Clear() = 0;
+
+            virtual ComponentRow *GetRowHeader(uint32_t handle) const = 0;
         };
 
         /**
@@ -233,6 +235,7 @@ namespace hgl
 
             ComponentType GetComponentType() const override { return ComponentTypeOf<T>::value; }
             uint32_t      GetActiveCount()   const override { return ledger.GetActiveCount(); }
+            ComponentRow *GetRowHeader(uint32_t handle) const override { return Row(handle); }
 
             /// 句柄 → 行指针（`0` / 越界 / **已释放** ⇒ nullptr）
             T *Row(uint32_t handle) const
@@ -354,6 +357,7 @@ namespace hgl
 
             ComponentType GetComponentType() const override { return ComponentTypeOf<T>::value; }
             uint32_t      GetActiveCount()   const override { return ledger.GetActiveCount(); }
+            ComponentRow *GetRowHeader(uint32_t handle) const override { return Row(handle); }
 
             T *Row(uint32_t handle) const
             {
