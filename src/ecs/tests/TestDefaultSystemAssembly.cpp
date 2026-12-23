@@ -1,6 +1,10 @@
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/render/SystemGroupPolicy.h>
+#include <hgl/ecs/render/vulkan/DynamicMeshGroupInstaller.h>
+#include <hgl/ecs/render/vulkan/SystemGroupInstallers.h>
+#include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
+#include <hgl/ecs/support/dynamic/DynamicMeshRenderSystem.h>
 #include <hgl/ecs/systems/tick/Transform2DSystem.h>
 #include <hgl/ecs/systems/render/collect/LineStatsSystem.h>
 #include <hgl/ecs/systems/render/collect/SimpleLineStatsSystem.h>
@@ -150,6 +154,35 @@ int main()
         GLogError(u8"[DefaultAssembly] 2D 公共事实顺序与现有层级/层序不一致");
         return 11;
     }
+
+    if (InstallDynamicMeshGroup(nullptr, nullptr)
+        || EnsureVulkanGroupSystems("__missing_dynamic_group__", &first, nullptr))
+    {
+        GLogError(u8"[DefaultAssembly] DynamicMesh 安装失败输入未拒绝");
+        return 12;
+    }
+
+    ECSContext on_demand("DynamicMeshOnDemand");
+    if (!InstallDynamicMeshGroup(&on_demand, nullptr))
+    {
+        GLogError(u8"[DefaultAssembly] DynamicMesh 按需安装失败");
+        return 13;
+    }
+    auto *dm_pipeline = on_demand.PipelineRegistry().Get(DynamicMeshRenderPipeline::kName);
+    auto dm_build = on_demand.GetSystem<DynamicMeshBuildSystem>();
+    auto dm_draw = on_demand.GetSystem<DynamicMeshRenderSystem>();
+    const int dm_systems = CountSystems(on_demand);
+    if (!dm_pipeline || !dm_build || !dm_draw
+        || !InstallDynamicMeshGroup(&on_demand, nullptr)
+        || on_demand.PipelineRegistry().Get(DynamicMeshRenderPipeline::kName) != dm_pipeline
+        || on_demand.GetSystem<DynamicMeshBuildSystem>() != dm_build
+        || on_demand.GetSystem<DynamicMeshRenderSystem>() != dm_draw
+        || CountSystems(on_demand) != dm_systems)
+    {
+        GLogError(u8"[DefaultAssembly] DynamicMesh 重入改变了管线或系统身份");
+        return 14;
+    }
+    on_demand.Shutdown();
 
     first.Shutdown();
     second.Shutdown();
