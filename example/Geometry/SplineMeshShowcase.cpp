@@ -25,7 +25,6 @@
 #include<hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
-#include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/components/SplineMeshComponent.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
@@ -198,7 +197,6 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
 
     ECSContext *world = nullptr;
     SplineMeshRenderPipeline *pipeline = nullptr;
-    DynamicMeshRenderPipeline *dynamic_pipeline = nullptr;
     JoltPhysicsSystem *physics_raw = nullptr;
     FontSourceLease hud_font;
     TextComponent *hud = nullptr;
@@ -213,7 +211,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
 
     static constexpr uint32_t kBallCount = 4u;
     Entity *ball_entities[kBallCount]{};
-    uint32_t ball_visual_mesh_id = 0u;
+    PrimitiveHandle ball_visual_handle{};
 
     double elapsed = 0.0;
     double auto_switch_timer = 0.0;
@@ -471,8 +469,59 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         }
     }
 
+    bool PrepareBallVisual()
+    {
+        auto *device = GetDevice();
+        auto *buffer_manager = GetManager<BufferManager>();
+        auto *geometry_registry = GetGeometryAssetRegistry();
+        auto *graphics = GetGraphicsContext();
+        auto *primitive_registry = graphics ? graphics->GetPrimitiveAssetRegistry() : nullptr;
+        const MaterialRecipe *recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/SimplestAxis.VertexColor");
+        if(!device || !buffer_manager || !geometry_registry || !primitive_registry || !recipe)
+            return false;
+
+        static constexpr float positions[8][3] = {
+            {-0.27f, -0.27f, -0.27f}, { 0.27f, -0.27f, -0.27f},
+            {-0.27f,  0.27f, -0.27f}, { 0.27f,  0.27f, -0.27f},
+            {-0.27f, -0.27f,  0.27f}, { 0.27f, -0.27f,  0.27f},
+            {-0.27f,  0.27f,  0.27f}, { 0.27f,  0.27f,  0.27f}
+        };
+        static constexpr float colors[8][4] = {
+            {0.85f, 0.25f, 0.18f, 1.0f}, {0.85f, 0.25f, 0.18f, 1.0f},
+            {0.85f, 0.25f, 0.18f, 1.0f}, {0.85f, 0.25f, 0.18f, 1.0f},
+            {1.0f, 0.62f, 0.18f, 1.0f}, {1.0f, 0.62f, 0.18f, 1.0f},
+            {1.0f, 0.62f, 0.18f, 1.0f}, {1.0f, 0.62f, 0.18f, 1.0f}
+        };
+        static constexpr uint32_t indices[36] = {
+            0,1,2, 2,1,3, 4,6,5, 5,6,7,
+            0,4,1, 1,4,5, 2,3,6, 3,7,6,
+            0,2,4, 4,2,6, 1,5,3, 3,5,7
+        };
+        const GeometryVertexFormat format = {
+            {VertexSemantic::Position, VF_V3F}, {VertexSemantic::Color, VF_V4F}
+        };
+        GeometryCreater creater(device, format, buffer_manager);
+        if(!creater.Init("BallVisual", 8, 36)
+         || !creater.WriteVertexAttribBuffer(VAN::Position, VF_V3F, positions)
+         || !creater.WriteVertexAttribBuffer(VAN::Color, VF_V4F, colors)
+         || !creater.WriteIBO(indices))
+            return false;
+        Geometry *geometry = creater.CreateWithAABB(math::Vector3f(-0.27f), math::Vector3f(0.27f));
+        geometry = geometry ? geometry_registry->AdoptRuntimeGeometry(
+            geometry, U8String(u8"runtime:SplineShowcase.BallVisual"), "[SplineShowcase]") : nullptr;
+        auto *global_ssbo = graphics->GetGlobalSSBOBufferRegistry();
+        if(!geometry || !global_ssbo || !geometry->EnsureMeshDrawParams(global_ssbo, device))
+            return false;
+        PrimitiveAsset asset(geometry, recipe, PrimitiveType::Triangles);
+        ball_visual_handle = primitive_registry->RegisterRuntimeAsset(
+            asset, U8String(u8"runtime:SplineShowcase.BallVisual"));
+        return ball_visual_handle.IsValid();
+    }
+
     bool CreateBalls()
     {
+        if(!PrepareBallVisual())
+            return false;
         for(uint32_t i = 0u; i < kBallCount; ++i)
         {
             Entity *ball = world->CreateEntity<Entity>("SplinePhysicsBall");
@@ -486,8 +535,10 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
 
             auto *proxy = ball->AddComponent<ModelCollisionProxyComponent>();
             auto *rb = ball->AddComponent<RigidBodyComponent>();
-            if(!proxy || !rb)
+            auto *visual = world->GetOrCreateGeometryData(ball);
+            if(!proxy || !rb || !visual)
                 return false;
+            visual->SetPrimitiveAssetHandle(ball_visual_handle);
 
             const float radius = 0.28f;
             const math::Vector3f corners[8] = {
@@ -508,55 +559,8 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
                 physics_raw->CreateOrUpdateBody(ball);
         }
 
-        ball_visual_mesh_id = dynamic_pipeline ? dynamic_pipeline->CreateMesh("BallVisuals") : 0u;
         ResetBalls();
         return true;
-    }
-
-    void UpdateBallVisuals()
-    {
-        if(!dynamic_pipeline || ball_visual_mesh_id == 0u)
-            return;
-
-        ValueArray<DynamicMeshVertex> vertices;
-        ValueArray<uint32_t> indices;
-        const math::Vector3f offsets[8] = {
-            {-0.27f, -0.27f, -0.27f}, { 0.27f, -0.27f, -0.27f},
-            {-0.27f,  0.27f, -0.27f}, { 0.27f,  0.27f, -0.27f},
-            {-0.27f, -0.27f,  0.27f}, { 0.27f, -0.27f,  0.27f},
-            {-0.27f,  0.27f,  0.27f}, { 0.27f,  0.27f,  0.27f}
-        };
-        const uint32_t idx[36] = {
-            0,1,2, 2,1,3, 4,6,5, 5,6,7,
-            0,4,1, 1,4,5, 2,3,6, 3,7,6,
-            0,2,4, 4,2,6, 1,5,3, 3,5,7
-        };
-
-        for(uint32_t b = 0u; b < kBallCount; ++b)
-        {
-            Entity *ball = ball_entities[b];
-            if(!ball)
-                continue;
-            TransformAccessor transform = world->Spatial().GetTransformByEntity(ball->GetEntityID());
-            if(!transform.IsValid())
-                continue;
-
-            const math::Vector3f center = transform.GetWorldPosition();
-            const uint32_t base = static_cast<uint32_t>(vertices.GetCount());
-            for(uint32_t i = 0u; i < 8u; ++i)
-            {
-                const math::Vector3f p = center + offsets[i];
-                const bool warm = (p.z >= center.z);
-                vertices.Add(MakeDMVertex(p, warm ? 1.0f : 0.85f, warm ? 0.62f : 0.25f, 0.18f));
-            }
-            for(uint32_t i = 0u; i < 36u; ++i)
-                indices.Add(base + idx[i]);
-        }
-
-        DynamicMeshData data;
-        if(data.Set(vertices.GetData(), static_cast<uint32_t>(vertices.GetCount()),
-                    indices.GetData(), static_cast<uint32_t>(indices.GetCount())) == DynamicMeshStatus::Ok)
-            dynamic_pipeline->Publish(ball_visual_mesh_id, data);
     }
 
     void HandleInput()
@@ -703,14 +707,6 @@ public:
             return false;
         }
 
-        dynamic_pipeline = dynamic_cast<DynamicMeshRenderPipeline *>(
-            world->PipelineRegistry().Get(DynamicMeshRenderPipeline::kName));
-        if(!dynamic_pipeline)
-        {
-            GLogError(u8"[SplineShowcase] DynamicMeshRenderPipeline 未注册");
-            return false;
-        }
-
         if(!CreatePhysics() || !PrepareSurfaceEntity())
         {
             GLogError(u8"[SplineShowcase] 物理系统初始化失败");
@@ -814,8 +810,6 @@ public:
 
     void OnTick(double /*delta_time*/) override
     {
-        UpdateBallVisuals();
-
         ++frame_index;
         if(frame_index == 1u || (frame_index % 30u) == 0u)
         {
