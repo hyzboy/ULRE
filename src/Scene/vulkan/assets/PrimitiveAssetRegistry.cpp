@@ -33,6 +33,77 @@ namespace hgl::scene
 
             return (hgl::filesystem::Path(base_dir)/path).ToOSString();
         }
+
+        GeometryHandle ResolveRuntimeGeometryHandle(GeometryAssetRegistry *geometry_registry,
+                                                    const scene::PrimitiveAsset &asset)
+        {
+            Geometry *geometry = asset.GetGeometry();
+
+            if(!geometry_registry || !geometry)
+                return GeometryHandle();
+
+            const GeometryHandle declared = asset.GetGeometryHandle();
+
+            if(declared.IsValid())
+            {
+                if(!geometry_registry->IsGeometryHandleAlive(declared))
+                    return GeometryHandle();
+
+                auto borrow = geometry_registry->BorrowGeometry(declared);
+                if(!borrow || borrow->GetGeometry() != geometry)
+                    return GeometryHandle();
+
+                return declared;
+            }
+
+            for(GeometryAsset *candidate : geometry_registry->GetAssets())
+            {
+                if(candidate && candidate->GetGeometry() == geometry)
+                    return geometry_registry->HandleOf(candidate);
+            }
+
+            return GeometryHandle();
+        }
+
+        const ::hgl::mtl::MaterialRecipe *ResolveVariantRecipe(
+            const ::hgl::mtl::MaterialRecipeRegistry *recipe_registry,
+            const scene::PrimitiveVariant &variant)
+        {
+            if(variant.material_recipe)
+                return variant.material_recipe;
+
+            if(recipe_registry && variant.recipe_handle.IsValid())
+            {
+                const ::hgl::mtl::MaterialRecipeAsset *resolved =
+                    recipe_registry->Resolve(variant.recipe_handle);
+                if(resolved)
+                    return &resolved->GetRecipe();
+            }
+
+            return nullptr;
+        }
+
+        bool RuntimeVariantContentEquals(const scene::PrimitiveVariant &a,
+                                         const scene::PrimitiveVariant &b,
+                                         const ::hgl::mtl::MaterialRecipeRegistry *recipe_registry)
+        {
+            if(a.purpose != b.purpose || a.lod_index != b.lod_index)
+                return false;
+
+            const ::hgl::mtl::MaterialRecipe *recipe_a = ResolveVariantRecipe(recipe_registry, a);
+            const ::hgl::mtl::MaterialRecipe *recipe_b = ResolveVariantRecipe(recipe_registry, b);
+
+            if(!recipe_a || !recipe_b)
+                return recipe_a == recipe_b && a.recipe_handle == b.recipe_handle;
+
+            if(a.recipe_handle.IsValid() && b.recipe_handle.IsValid()
+             && a.recipe_handle == b.recipe_handle)
+                return true;
+
+            return recipe_a->mesh_shader_mode == recipe_b->mesh_shader_mode
+                && ::hgl::mtl::HashMaterialRecipe(*recipe_a)
+                   == ::hgl::mtl::HashMaterialRecipe(*recipe_b);
+        }
     }//namespace
 
     PrimitiveAssetRegistry::~PrimitiveAssetRegistry()
@@ -256,8 +327,52 @@ namespace hgl::scene
         if (!asset.IsValid() || resource_id.IsEmpty())
             return PrimitiveHandle();
 
+        if (!geometry_registry || !recipe_registry)
+        {
+            MLogErrorF(SceneAsset,"[PrimitiveAssetRegistry] 运行时图元需要已绑定的几何/配方注册器，拒绝不安全引用：{}",
+                      reinterpret_cast<const char *>(resource_id.c_str()));
+            return PrimitiveHandle();
+        }
+
+        const GeometryHandle geometry_handle =
+            ResolveRuntimeGeometryHandle(geometry_registry, asset);
+
+        if (!geometry_handle.IsValid())
+        {
+            MLogErrorF(SceneAsset,"[PrimitiveAssetRegistry] 运行时图元几何不在托管注册表中，拒绝不安全引用：{}",
+                      reinterpret_cast<const char *>(resource_id.c_str()));
+            return PrimitiveHandle();
+        }
+
         if (Entry *found = FindEntry(resource_id))
-            return found->handle;
+        {
+            bool same = found->geometry_handle == geometry_handle
+                     && found->asset.GetPrimitiveType() == asset.GetPrimitiveType()
+                     && found->asset.GetMaterialIndex() == asset.GetMaterialIndex()
+                     && found->asset.GetVariantCount() == asset.GetVariantCount();
+
+            if (same)
+            {
+                for (uint32_t i = 0u; i < asset.GetVariantCount(); ++i)
+                {
+                    const scene::PrimitiveVariant *existing = found->asset.GetVariant(i);
+                    const scene::PrimitiveVariant *incoming = asset.GetVariant(i);
+                    if (!existing || !incoming
+                     || !RuntimeVariantContentEquals(*existing, *incoming, recipe_registry))
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+
+            if (same)
+                return found->handle;
+
+            MLogErrorF(SceneAsset,"[PrimitiveAssetRegistry] 运行时图元 ID 冲突（同 ID 不同内容）：{}",
+                      reinterpret_cast<const char *>(resource_id.c_str()));
+            return PrimitiveHandle();
+        }
 
         if (!AdmissionsAllowed("PrimitiveAssetRegistry::RegisterRuntimeAsset"))
             return PrimitiveHandle();
@@ -265,8 +380,96 @@ namespace hgl::scene
         Entry *entry = new Entry;
         if (!entry)
             return PrimitiveHandle();
+
         entry->resource_id = resource_id;
-        entry->asset = asset;
+        entry->geometry_handle = geometry_handle;
+
+        const uint32_t variant_count = asset.GetVariantCount();
+        entry->variants.Reserve(static_cast<int>(variant_count));
+        entry->owned_recipes.Reserve(static_cast<int>(variant_count));
+
+        for (uint32_t i = 0u; i < variant_count; ++i)
+        {
+            const scene::PrimitiveVariant *source = asset.GetVariant(i);
+            if (!source || !source->IsValid())
+            {
+                MLogErrorF(SceneAsset,"[PrimitiveAssetRegistry] 运行时图元含非法变体：{}",
+                          reinterpret_cast<const char *>(resource_id.c_str()));
+                delete entry;
+                return PrimitiveHandle();
+            }
+
+            scene::PrimitiveVariant variant = *source;
+
+            if (variant.recipe_handle.IsValid())
+            {
+                const ::hgl::mtl::MaterialRecipeAsset *resolved =
+                    recipe_registry->Resolve(variant.recipe_handle);
+                if (!resolved)
+                {
+                    MLogErrorF(SceneAsset,"[PrimitiveAssetRegistry] 运行时图元配方句柄失效：{}",
+                              reinterpret_cast<const char *>(resource_id.c_str()));
+                    delete entry;
+                    return PrimitiveHandle();
+                }
+                variant.material_recipe = &resolved->GetRecipe();
+            }
+            else
+            {
+                const ::hgl::mtl::MaterialRecipe *inline_recipe = source->material_recipe;
+                if (!inline_recipe)
+                {
+                    delete entry;
+                    return PrimitiveHandle();
+                }
+
+                const MaterialRecipeHandle registered =
+                    recipe_registry->HandleOfRecipe(inline_recipe);
+
+                if (registered.IsValid())
+                {
+                    const ::hgl::mtl::MaterialRecipeAsset *resolved =
+                        recipe_registry->Resolve(registered);
+                    if (!resolved)
+                    {
+                        delete entry;
+                        return PrimitiveHandle();
+                    }
+                    variant.material_recipe = &resolved->GetRecipe();
+                    variant.recipe_handle = registered;
+                }
+                else
+                {
+                    const ::hgl::mtl::MaterialRecipe *owned =
+                        entry->owned_recipes.Create(*inline_recipe);
+                    if (!owned)
+                    {
+                        delete entry;
+                        return PrimitiveHandle();
+                    }
+                    variant.material_recipe = owned;
+                    variant.recipe_handle = MaterialRecipeHandle();
+                }
+            }
+
+            entry->variants.Add(variant);
+        }
+
+        entry->asset = PrimitiveAsset(asset.GetGeometry(),
+                                      entry->variants.GetData(),
+                                      variant_count,
+                                      asset.GetPrimitiveType());
+        entry->asset.SetGeometryHandle(geometry_handle);
+        entry->asset.SetMaterialIndex(asset.GetMaterialIndex());
+
+        if (!entry->asset.IsDeclared())
+        {
+            MLogErrorF(SceneAsset,"[PrimitiveAssetRegistry] 运行时图元装配非法：{}",
+                      reinterpret_cast<const char *>(resource_id.c_str()));
+            delete entry;
+            return PrimitiveHandle();
+        }
+
         if (!RegisterEntry(entry))
         {
             delete entry;

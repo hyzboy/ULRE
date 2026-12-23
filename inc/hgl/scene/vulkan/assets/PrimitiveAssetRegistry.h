@@ -61,6 +61,7 @@ namespace hgl::scene
         {
             scene::PrimitiveAsset                  asset;      ///<对外可见的绑定
             hgl::ValueArray<scene::PrimitiveVariant> variants; ///<装配期变体来源；asset 构造时复制进自持存储(rh4-pc-4f)，不再裸借本数组
+            hgl::ManagedArray<::hgl::mtl::MaterialRecipe> owned_recipes; ///<运行时登记的内联配方副本；asset 变体指向此存储，随条目同寿
             OSString                        source_path;///<来源 `.primitive.toml`(可为空)
             U8String                        resource_id;
 
@@ -253,8 +254,10 @@ namespace hgl::scene
         /// 按内存规约建（同名去重）。
         scene::PrimitiveAsset *GetOrCreate(const scene::PrimitiveAssetSpec &spec);
 
-        /// 登记调用方自持的运行时图元（如示例运行时 Geometry + 内联配方）。
-        /// 注册表持有资产副本，调用方仍须保证几何与配方指针在其生命周期内有效。
+        /// 登记运行时图元（如示例运行时 Geometry + 内联配方）。
+        /// 几何必须已由 `GeometryAssetRegistry` 托管（或自带仍有效的几何句柄）；
+        /// 未在配方注册表中的内联配方由本表复制并持有其生命周期。
+        /// 同 ID 同内容幂等返回既有句柄；同 ID 不同内容按冲突拒绝并返回无效句柄。
         PrimitiveHandle RegisterRuntimeAsset(const scene::PrimitiveAsset &asset, const U8String &resource_id);
 
     public:     // 查询

@@ -235,6 +235,8 @@ int main()
     {
         EnsureCoreEcsSystems(world, target);
         EnsureSystemGroupSystems(world, SystemGroupID::Primitive, target);
+        ok = Check(EnsureSystemGroupSystems(world, SystemGroupID::SplineMesh, target),
+                   "SplineMesh 系统组安装失败") && ok;
         world->Runner().SetScenePipelineMode(ScenePipelineMode::StandardLitCSM);
         auto light_system = world->GetSystem<LightSystem>();
         if(light_system)
@@ -419,6 +421,86 @@ int main()
                 ok = RenderFrame() && ok;
             }
         };
+
+        // ---- 运行时图元资产：创建者退出后的托管与同 ID 内容冲突 ----
+        {
+            const U8String lifetime_id(u8"runtime:spline-test/lifetime.primitive");
+            PrimitiveHandle lifetime_handle;
+            const ::hgl::mtl::MaterialRecipe *stack_recipe = nullptr;
+            {
+                ::hgl::mtl::MaterialRecipe local_recipe = *source_recipe;
+                stack_recipe = &local_recipe;
+                PrimitiveAsset temp(source_fixtures[0].geometry,
+                                    &local_recipe,
+                                    PrimitiveType::Triangles);
+                lifetime_handle = primitive_registry->RegisterRuntimeAsset(temp, lifetime_id);
+            }
+            ok = Check(lifetime_handle.IsValid(),
+                       "运行时图元应接受托管几何与内联配方并持有副本") && ok;
+            {
+                auto borrow = primitive_registry->BorrowPrimitive(lifetime_handle);
+                const PrimitiveAsset *asset = borrow.Get();
+                const PrimitiveVariant *variant = asset ? asset->GetDefaultVariant() : nullptr;
+                const ::hgl::mtl::MaterialRecipe *recipe = variant ? variant->material_recipe : nullptr;
+                ok = Check(asset && asset->GetGeometry() == source_fixtures[0].geometry
+                           && recipe && recipe != stack_recipe
+                           && recipe->recipe_name == source_recipe->recipe_name,
+                           "创建者退出后运行时图元几何/配方仍须有效且由注册表持有") && ok;
+            }
+            {
+                ::hgl::mtl::MaterialRecipe same_recipe = *source_recipe;
+                PrimitiveAsset temp(source_fixtures[0].geometry,
+                                    &same_recipe,
+                                    PrimitiveType::Triangles);
+                const PrimitiveHandle again =
+                    primitive_registry->RegisterRuntimeAsset(temp, lifetime_id);
+                ok = Check(again.IsValid() && again == lifetime_handle,
+                           "运行时图元同 ID 同内容必须幂等返回既有句柄") && ok;
+            }
+            {
+                ::hgl::mtl::MaterialRecipe changed_recipe = *source_recipe;
+                changed_recipe.recipe_name += "_conflict";
+                PrimitiveAsset temp(source_fixtures[0].geometry,
+                                    &changed_recipe,
+                                    PrimitiveType::Triangles);
+                const PrimitiveHandle conflict =
+                    primitive_registry->RegisterRuntimeAsset(temp, lifetime_id);
+                ok = Check(!conflict.IsValid(),
+                           "运行时图元同 ID 不同内容必须按冲突拒绝") && ok;
+                auto borrow = primitive_registry->BorrowPrimitive(lifetime_handle);
+                const PrimitiveAsset *asset = borrow.Get();
+                const PrimitiveVariant *variant = asset ? asset->GetDefaultVariant() : nullptr;
+                const ::hgl::mtl::MaterialRecipe *recipe = variant ? variant->material_recipe : nullptr;
+                ok = Check(recipe && recipe->recipe_name == source_recipe->recipe_name,
+                           "运行时图元冲突拒绝不得覆盖既有条目") && ok;
+            }
+
+            Entity *lifetime_entity = make_host("SplineRuntimeAssetLifetimeProbe");
+            SplineMeshComponent *lifetime_component = lifetime_entity
+                ? lifetime_entity->AddComponent<SplineMeshComponent>() : nullptr;
+            ok = Check(lifetime_component != nullptr,
+                       "运行时图元延迟物化实体挂载失败") && ok;
+            if (lifetime_component && lifetime_handle.IsValid())
+            {
+                lifetime_component->primitive_handle = lifetime_handle;
+                lifetime_component->curve = MakeSplineCurve(0.0f, 0.0f, 0.0f);
+                lifetime_component->bake_mode = SplineBakeMode::Curve3D;
+                lifetime_component->forward_axis = SplineForwardAxis::Y;
+                lifetime_component->section_count = 8u;
+                lifetime_component->frame_options = road_frames;
+                lifetime_component->bake_options.tolerance = 0.02f;
+                lifetime_component->MarkDirty();
+                ok = Check(RenderUntilDrawable(lifetime_entity),
+                           "创建者退出后运行时图元必须可延迟物化并绘制") && ok;
+                SplineMeshRecordStats lifetime_stats{};
+                ok = Check(pipeline->GetComponentRecordStats(lifetime_entity->GetEntityID(), lifetime_stats)
+                           && lifetime_stats.drawable && lifetime_stats.section_count == 8u,
+                           "延迟物化后必须发布正确分段数") && ok;
+            }
+            if (lifetime_entity)
+                lifetime_entity->RemoveComponent<SplineMeshComponent>();
+            settle_removed();
+        }
 
         // ---- Plane -> 实时道路（正式 SplineMeshComponent） ----
         PixelStats pixels{};
