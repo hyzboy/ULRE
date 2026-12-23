@@ -113,13 +113,31 @@ namespace hgl::scene::particle
                                      const uint32_t spawn_step_id, const ParticleModulePlan &plan,
                                      const ParticleSpawnParams &spawn_params)
     {
-        if (!initialized_ || !IsValidStep(dt))
+        if (!SubmitSteps(dt, &spawn_count, 1u, spawn_step_id, plan, spawn_params))
+            return false;
+        return WaitLastSubmit();
+    }
+
+    bool GPUParticleSimulation::SubmitSteps(const float dt, const uint32_t *spawn_counts,
+                                            const uint32_t step_count, const uint32_t first_step_id,
+                                            const ParticleModulePlan &plan,
+                                            const ParticleSpawnParams &spawn_params)
+    {
+        if (!initialized_ || !IsValidStep(dt) || !spawn_counts || step_count == 0u)
+            return false;
+        if (first_step_id > UINT32_MAX - step_count)
             return false;
         if (!ValidateParticleSpawnParams(spawn_params))
         {
             MLogErrorF(SceneParticle,"[GPUParticleSimulation] 出生参数无效");
             return false;
         }
+        if (pending_submission_ && !IsLastSubmitComplete())
+        {
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 上一提交尚未完成，拒绝复用命令缓冲");
+            return false;
+        }
+        pending_submission_ = false;
         if (plan.GetCount() > module_capacity_)
         {
             MLogErrorF(SceneParticle,"[GPUParticleSimulation] 模块数 {} 超过容量 {}", plan.GetCount(), module_capacity_);
@@ -147,8 +165,6 @@ namespace hgl::scene::particle
         pc.indirect_addr = device_->GetBufferDeviceAddressAligned16(indirect_->GetBuffer());
         pc.module_addr = device_->GetBufferDeviceAddressAligned16(modules_->GetBuffer());
         pc.capacity = capacity_;
-        pc.spawn_count = spawn_count;
-        pc.spawn_step_id = spawn_step_id;
         pc.module_count = plan.GetCount();
         pc.groups_x = groups_x_;
         pc.dt = dt;
@@ -175,69 +191,109 @@ namespace hgl::scene::particle
         const VkBuffer state_b_vk = state_b_->GetBuffer();
         const VkBuffer control_vk = control_->GetBuffer();
         const VkBuffer indirect_vk = indirect_->GetBuffer();
+        constexpr uint32_t kLegacyPushSize =
+            static_cast<uint32_t>(offsetof(ParticleSimulationPush, spawn_position));
 
-        // 上一帧图形消费者读取 state A / indirect；下一次 compute 覆写前建立 WAR 依赖。
-        // 本模拟的 Queue 与渲染共享设备图形队列，不涉及跨队列族所有权转移。
+        // 上一次提交（compute compact）与上一帧图形消费者都可能访问这些缓冲：
+        // 先建立跨提交/跨阶段依赖，再开始本轮固定步。
         compute_cmd_->BufferMemoryBarrier2(state_a_vk,
-            VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT,
+            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+        compute_cmd_->BufferMemoryBarrier2(state_b_vk,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+        compute_cmd_->BufferMemoryBarrier2(control_vk,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_WRITE_BIT,
+            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
         compute_cmd_->BufferMemoryBarrier2(indirect_vk,
-            VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
 
-        if (spawn_count > 0u)
+        for (uint32_t step_index = 0u; step_index < step_count; ++step_index)
         {
-            auto *p = spawn_pipeline_;
-            compute_cmd_->BindPipeline(p);
-            graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
-            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc, sizeof(pc));
-            compute_cmd_->Dispatch(1u, 1u, 1u); // deterministic serial Spawn pass (initial foundation)
+            const uint32_t spawn_count = spawn_counts[step_index];
+            const bool final_step = (step_index + 1u == step_count);
+            ParticleSimulationPush step_pc = pc;
+            step_pc.spawn_count = spawn_count;
+            step_pc.spawn_step_id = first_step_id + step_index;
 
-            compute_cmd_->BufferMemoryBarrier2(state_a_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-            compute_cmd_->BufferMemoryBarrier2(control_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-        }
+            if (spawn_count > 0u)
+            {
+                auto *p = spawn_pipeline_;
+                compute_cmd_->BindPipeline(p);
+                graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
+                compute_cmd_->PushConstants(p->GetPipelineLayout(), &step_pc, sizeof(step_pc));
+                compute_cmd_->Dispatch(1u, 1u, 1u); // deterministic serial Spawn pass
 
-        {
-            auto *p = update_pipeline_;
-            compute_cmd_->BindPipeline(p);
-            graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
-            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc,
-                static_cast<uint32_t>(offsetof(ParticleSimulationPush, spawn_position)));
-            compute_cmd_->Dispatch((capacity_ + 63u) / 64u, 1u, 1u);
-            compute_cmd_->BufferMemoryBarrier2(state_b_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-            compute_cmd_->BufferMemoryBarrier2(control_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-        }
+                compute_cmd_->BufferMemoryBarrier2(state_a_vk,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+                compute_cmd_->BufferMemoryBarrier2(control_vk,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+            }
 
-        {
-            auto *p = compact_pipeline_;
-            compute_cmd_->BindPipeline(p);
-            graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
-            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc,
-                static_cast<uint32_t>(offsetof(ParticleSimulationPush, spawn_position)));
-            compute_cmd_->Dispatch(1u, 1u, 1u);
+            {
+                auto *p = update_pipeline_;
+                compute_cmd_->BindPipeline(p);
+                graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
+                compute_cmd_->PushConstants(p->GetPipelineLayout(), &step_pc, kLegacyPushSize);
+                compute_cmd_->Dispatch((capacity_ + 63u) / 64u, 1u, 1u);
+                compute_cmd_->BufferMemoryBarrier2(state_b_vk,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+                compute_cmd_->BufferMemoryBarrier2(control_vk,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+            }
 
-            // Compact 结果除诊断读回外，也直接供后续 mesh shader / 间接绘制消费。
-            compute_cmd_->BufferMemoryBarrier2(state_a_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT,
-                VK_ACCESS_2_SHADER_WRITE_BIT,
-                VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
-            compute_cmd_->BufferMemoryBarrier2(control_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
-            compute_cmd_->BufferMemoryBarrier2(indirect_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT,
-                VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+            {
+                auto *p = compact_pipeline_;
+                compute_cmd_->BindPipeline(p);
+                graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
+                compute_cmd_->PushConstants(p->GetPipelineLayout(), &step_pc, kLegacyPushSize);
+                compute_cmd_->Dispatch(1u, 1u, 1u);
+
+                if (!final_step)
+                {
+                    compute_cmd_->BufferMemoryBarrier2(state_a_vk,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+                    compute_cmd_->BufferMemoryBarrier2(state_b_vk,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+                    compute_cmd_->BufferMemoryBarrier2(control_vk,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+                    compute_cmd_->BufferMemoryBarrier2(indirect_vk,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+                }
+                else
+                {
+                    // Compact 结果除诊断读回外，也直接供后续 mesh shader / 间接绘制消费。
+                    compute_cmd_->BufferMemoryBarrier2(state_a_vk,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT,
+                        VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
+                    compute_cmd_->BufferMemoryBarrier2(control_vk,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                        VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
+                    compute_cmd_->BufferMemoryBarrier2(indirect_vk,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                        VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+                }
+            }
         }
 
         if (!compute_cmd_->End())
@@ -246,7 +302,29 @@ namespace hgl::scene::particle
         if (!compute_queue_->Submit(compute_cmd_, nullptr, 0, nullptr, 0, &token))
             return false;
         last_token_ = token;
-        return compute_queue_->WaitLastSubmitFence();
+        pending_submission_ = true;
+        return true;
+    }
+
+    bool GPUParticleSimulation::WaitLastSubmit()
+    {
+        if (!initialized_ || !compute_queue_)
+            return false;
+        if (!pending_submission_)
+            return true;
+        const bool completed = compute_queue_->WaitLastSubmitFence();
+        if (completed)
+            pending_submission_ = false;
+        return completed;
+    }
+
+    bool GPUParticleSimulation::IsLastSubmitComplete() const
+    {
+        if (!pending_submission_)
+            return true;
+        if (!initialized_ || !compute_queue_ || !last_token_.IsValid())
+            return false;
+        return compute_queue_->IsSubmissionComplete(last_token_);
     }
 
     bool GPUParticleSimulation::Readback(ValueArray<ParticleState> &out_states,
@@ -293,17 +371,31 @@ namespace hgl::scene::particle
         return true;
     }
 
-    void GPUParticleSimulation::Shutdown()
+    void GPUParticleSimulation::Shutdown(const bool wait_for_device_idle)
     {
         if (!device_)
         {
             initialized_ = false;
+            pending_submission_ = false;
             return;
         }
 
-        if (compute_queue_)
-            compute_queue_->WaitLastSubmitFence();
-        device_->WaitIdle();
+        if (wait_for_device_idle)
+        {
+            if (compute_queue_)
+                compute_queue_->WaitLastSubmitFence();
+            device_->WaitIdle();
+            pending_submission_ = false;
+        }
+        else
+        {
+            if (pending_submission_ && !IsLastSubmitComplete())
+            {
+                MLogErrorF(SceneParticle,"[GPUParticleSimulation] 退休取消：提交完成证据不足，资源保留");
+                return;
+            }
+            pending_submission_ = false;
+        }
 
         if (shader_manager_)
         {

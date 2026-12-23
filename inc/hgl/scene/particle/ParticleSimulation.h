@@ -232,6 +232,7 @@ namespace hgl::scene::particle
         uint32_t groups_x_ = 1u;
         uint32_t module_capacity_ = 32u;
         bool initialized_ = false;
+        bool pending_submission_ = false;
         ::hgl::render::vulkan::GpuSubmissionToken last_token_{};
 
     public:
@@ -242,13 +243,24 @@ namespace hgl::scene::particle
 
         bool Initialize(scene::GraphicsContext *graphics, const uint32_t capacity,
                         const uint32_t groups_x = 1u);
-        void Shutdown();
+        /// wait_for_device_idle=false 仅用于「已由队列完成证据证明自身提交完成」的退休路径；
+        /// 证据不足时保留资源并返回，不做逐发射器设备级等待。
+        void Shutdown(bool wait_for_device_idle = true);
         bool IsInitialized() const { return initialized_; }
 
         /// 记录并提交一步 GPU 计算，等待本步 fence；不自动读回状态。
         bool Step(const float dt, const uint32_t spawn_count, const uint32_t spawn_step_id,
                   const ParticleModulePlan &plan,
                   const ParticleSpawnParams &spawn_params = ParticleSpawnParams{});
+
+        /// 在同一 compute 命令缓冲内记录固定步序列并异步提交（不等待 fence）。
+        /// 调用方必须先确认上一次提交已完成（IsLastSubmitComplete）；否则返回 false。
+        bool SubmitSteps(const float dt, const uint32_t *spawn_counts, const uint32_t step_count,
+                         const uint32_t first_step_id, const ParticleModulePlan &plan,
+                         const ParticleSpawnParams &spawn_params = ParticleSpawnParams{});
+        bool WaitLastSubmit();
+        bool IsLastSubmitComplete() const;
+        bool HasPendingSubmission() const { return pending_submission_; }
 
         /// 读取最近一步的控制统计与当前活跃粒子（前 active_count 行，按 Compact 顺序）。
         bool Readback(ValueArray<ParticleState> &out_states,
@@ -264,7 +276,7 @@ namespace hgl::scene::particle
         uint32_t GetRenderCapacity() const { return capacity_; }
         uint32_t GetRenderGroupsX() const { return groups_x_; }
 
-        /// 消费者必须在 Shutdown 前解绑；Step 已用同一图形队列的 compute 提交并等待 fence。
-        /// 生产不保证跨队列族所有权转移；构造队列与渲染共享设备图形队列。
+        /// 构造队列与渲染共享设备图形队列；正式发射器管线用 SubmitSteps 异步提交，
+        /// 单步 Step / WaitLastSubmit 仅用于数值探针与诊断。
     };
 }
