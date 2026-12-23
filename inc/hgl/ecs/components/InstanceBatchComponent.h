@@ -32,6 +32,7 @@ namespace hgl::ecs
         uint32_t published_revision = 0u;
         uint32_t published_count = 0u;
         uint32_t published_capacity = 0u;
+        bool cast_shadow_active = false;
         bool ready = false;
         bool submitted = false;
         AnsiString status_reason;

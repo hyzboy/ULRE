@@ -402,6 +402,7 @@ namespace hgl::ecs
             bool host_transform_valid = false;
             bool permanent_failed = false;
             bool presented = false;
+            bool cast_shadow_active = false;
             AnsiString last_status;
         };
         ManagedArray<ComponentBatchRecord> component_batches_;

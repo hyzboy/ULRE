@@ -2549,6 +2549,7 @@ namespace hgl::ecs
         record.published_count = 0u;
         record.published_capacity = 0u;
         record.presented = false;
+        record.cast_shadow_active = false;
         record.host_transform_valid = false;
         record.resolved_texture_uri = AnsiString();
         record.resolved_texture = hgl::TextureHandle{};
@@ -2595,12 +2596,6 @@ namespace hgl::ecs
 
         const bool world_size = component.config.size == scene::ssbo::InstanceSizeMode::World;
         const bool has_texture = !component.texture_asset_uri.IsEmpty() || component.texture_handle.IsValid();
-        if (component.cast_shadow && !world_size)
-        {
-            out_status = "shadow cast rejected: FixedPixelSize";
-            out_retryable = false;
-            return false;
-        }
         if (component.receive_shadow
          && (!has_texture
           || component.coverage == InstanceBatchCoverage::AlphaBlend))
@@ -2839,14 +2834,19 @@ namespace hgl::ecs
             return false;
         }
 
-        // FixedPixelSize never casts; World is the only qualified size.
-        const bool cast = component.cast_shadow
-            && world_size
+        // FixedPixelSize never casts; World is the only qualified size. World+World
+        // casts through the ordinary shadow path without explicit opt-in.
+        const bool shadow_proxy_allows_cast =
+            proxy.selection != scene::render::CardShadowSelection::Disabled
+            && proxy.selection != scene::render::CardShadowSelection::SunFacingCard;
+        const bool ordinary_cast = SupportsShadowCasting(component.config)
+            && component.coverage != InstanceBatchCoverage::AlphaBlend
+            && shadow_proxy_allows_cast;
+        const bool reference_cast = component.cast_shadow
             && SupportsReferenceViewShadowCasting(component.config)
             && component.coverage != InstanceBatchCoverage::AlphaBlend
-            && proxy.selection != scene::render::CardShadowSelection::Disabled
-            && proxy.selection != scene::render::CardShadowSelection::SunFacingCard;
-        if (cast && !SetBatchCastShadow(candidate, true))
+            && shadow_proxy_allows_cast;
+        if (reference_cast && !SetBatchCastShadow(candidate, true))
         {
             abandon_candidate();
             out_status = "candidate shadow cast rejected";
@@ -2881,9 +2881,12 @@ namespace hgl::ecs
         record.published_count = count;
         record.published_capacity = needed;
         record.presented = true;
+        record.cast_shadow_active = ordinary_cast || reference_cast;
         record.permanent_failed = false;
         record.permanent_failed_revision = 0u;
         out_status = "ok";
+        if (component.cast_shadow && !record.cast_shadow_active)
+            out_status += " (cast shadow rejected by qualification)";
         out_retryable = true;
         return true;
     }
@@ -2936,6 +2939,7 @@ namespace hgl::ecs
             component->published_revision = record->published_revision;
             component->published_count = record->published_count;
             component->published_capacity = record->published_capacity;
+            component->cast_shadow_active = record->cast_shadow_active;
             component->ready = false;
             component->submitted = false;
             component->status_reason = AnsiString();
@@ -2993,6 +2997,7 @@ namespace hgl::ecs
             component->published_revision = record->published_revision;
             component->published_count = record->published_count;
             component->published_capacity = record->published_capacity;
+            component->cast_shadow_active = record->cast_shadow_active;
             if (published)
             {
                 component->ready = true;
