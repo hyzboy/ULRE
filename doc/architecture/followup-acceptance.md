@@ -90,3 +90,9 @@ CSM 退出时材质程序 `CascadeShadowMap.AlphaTest` / `purpose=2` 曾留下 8
 - 当前 Release `CSM_FRAMES=12 CSM_SELFCHECK=1` 实测 `distinct=256 mean_luma=0.0983 fnv1a64=0xB6B35CD39439E86F`，因 Release 配置口径不钉像素而退出 0；与 Debug 的 luma 一致而摘要不同，符合既有跨优化等级差异，不能把该 PASS 当作画面与旧基线相同的证据。
 
 结论与后续条件：`0xE3F90B49348EE047` 不应仅凭当前一次读回或迁移前已知失败就刷新；本轮不修改 CSM 哈希、不改变阴影算法、不放宽 fail-closed。Debug 自检在更新独立、可复现的预期画面依据前保持失败；只有先取得迁移前/当前均认可的参考画面或明确视觉变更评审结论，才另立修复包决定是否重录基线或修复视觉差异。本轮取证未覆盖独立图像参考对比（仓库无该图），渲染调试桥未用于本结论。
+
+## 后续复核：AssetResidencyBoard 价值与接线复审（只决策，不改实现）
+
+静态调用核查确认 `AssetResidencyBoard` 在生产代码中只有 `GraphicsContext::Close()` 的无条件 `Clear()`，`Subscribe/Cancel/BeginUpload/CompleteUpload/ConfirmRetirement/GetSlot` 仅被 `TestAssetResidencyBoard` 调用；`GetAssetResidencyBoard` / `GetDeviceCloseAccess().residency` 仅被 `GraphicsContextConsumer` 取成员函数地址，没有生产消费者；`GetAssetDeviceDomain` 也没有被几何/纹理/材质管理器作为驻留键使用。几何、纹理、材质分别由 `GeometryAssetRegistry`/`GeometryManager`、`TextureManager`、`MaterialRecipeRegistry`/`MaterialDataBlockRegistry` 及其份额、上传队列、凭据退休路径持权威；板在关闭前段清空但不裁决、不保留、不出证据，不能代表真实驻留终态。
+
+决策记录见 [`asset-residency-board-review.md`](asset-residency-board-review.md)：当前判定为未接线/重复状态，推荐降级或移除，不在本包接线或删除既有实现；方向确认后再另包实施。验证：`TestAssetResidencyBoard` 退出 0（板自身协议）、`TestSceneVulkanContextConsumer` 退出 0（仅编译消费者），不将二者表述为生产接线证明；本轮未运行全量 CTest。
