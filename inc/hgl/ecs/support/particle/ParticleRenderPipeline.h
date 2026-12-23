@@ -2,9 +2,16 @@
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/ecs/render/FamilyPresentationFacts.h>
+#include<hgl/ecs/core/entity/ComponentRow.h>
+#include<hgl/ecs/components/ParticleEmitterComponent.h>
+#include<hgl/ecs/support/particle/ParticleEmitterScheduler.h>
+#include<hgl/scene/particle/ParticleSimulation.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/mtl/PipelineConfig.h>
+#include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
+#include<hgl/type/ValueArray.h>
+#include<hgl/type/Smart.h>
 #include<hgl/render/vulkan/VkFwd.h>
 
 #include<cstdint>
@@ -12,11 +19,6 @@
 namespace hgl::ecs
 {
     class ECSContext;
-}
-
-namespace hgl::scene::particle
-{
-    class GPUParticleSimulation;
 }
 
 namespace hgl::ecs
@@ -30,7 +32,9 @@ namespace hgl::ecs
         DeviceMismatch,
         UnsupportedDispatch,
         PipelineUnavailable,
-        NoColorPass
+        NoColorPass,
+        InvalidConfig,
+        SimulationFailed
     };
 
     struct ParticleRenderStats
@@ -41,21 +45,52 @@ namespace hgl::ecs
         uint32_t groups_x = 0u;
         uint64_t draw_submitted = 0u;
         ParticleRenderStatus last_status = ParticleRenderStatus::NoSource;
+
+        uint32_t published_emitters = 0u;
+        uint32_t drawn_emitters = 0u;
+        uint32_t retired_pending = 0u;
+        uint64_t retired_completed = 0u;
+        uint64_t tick_count = 0u;
+        uint64_t steps_submitted = 0u;
+    };
+
+    struct ParticleEmitterRecordStats
+    {
+        bool exists = false;
+        bool published = false;
+        bool drawable = false;
+        bool paused = false;
+        bool retired = false;
+        uint32_t capacity = 0u;
+        uint32_t groups_x = 0u;
+        uint32_t published_revision = 0u;
+        uint32_t next_step_id = 0u;
+        uint32_t last_tick_substeps = 0u;
+        uint32_t last_tick_spawn = 0u;
+        uint64_t ticks = 0u;
+        uint64_t total_steps = 0u;
+        uint64_t total_spawned = 0u;
+        uint64_t draw_submitted = 0u;
+        double accumulated_time = 0.0;
+        ParticleEmitterStatus status = ParticleEmitterStatus::Pending;
     };
 
     const char *GetParticleRenderStatusName(ParticleRenderStatus status) noexcept;
 
     /**
-     * GPU 粒子直连最小管线（阶段三首版）。
+     * 正式 GPU 粒子发射器管线。
      *
-     * 直接消费 GPUParticleSimulation 的紧凑 ParticleState（state A）与 GPU 生成的
-     * 间接命令，不读回 CPU、不经过 InstanceBatch、不依赖 CPU 行数或空批判断。
-     * 使用独立 ParticleQuad 网格着色器模式（4 线程/工作组展开 1 个 quad），颜色与
-     * alpha 直接来自粒子状态；仅支持 groups_x == 1、不透明（无混合/无透明排序）、
-     * 无纹理采样、不参与阴影/GPU 剔除。沿用 Step 在同一队列的 fence 等待与显式屏障。
+     * 世界 Tick 由 ParticleSimulationSystem 驱动 AdvanceWorldTick：每个组件身份持有独立
+     * GPUParticleSimulation 与累积调度记录；固定步子序列在同一 compute 命令缓冲中异步提交，
+     * 不逐发射器 WaitIdle/同步等待。RenderBuild 只同步组件发布/退休，不推进模拟，
+     * 因此多视图重复 RenderTo 不会重复模拟。
      *
-     * 生产者生命周期：BindSimulation 不取得所有权；Simulation::Shutdown 之前必须
-     * UnbindSimulation（或先 Shutdown 本管线）。模拟停止 Step 时继续绘制最后有效状态。
+     * 直接消费每个发射器的紧凑 ParticleState（state A）与 GPU 生成的间接命令，
+     * 不读回 CPU、不经过 InstanceBatch、不引入逐粒子 Entity。仅支持 groups_x == 1、
+     * 不透明固定像素、无纹理采样、不参与阴影/GPU 剔除。
+     *
+     * 禁用或组件身份失效（替换/卸载/销毁）时立即撤发布，并把 GPU 模拟器交给世界退休队列；
+     * 队列在自身提交与相关图形提交都已有完成证据后释放资源。
      */
     class ParticleRenderPipeline final : public RenderPipelineBase
     {
@@ -71,23 +106,54 @@ namespace hgl::ecs
 
         bool PrepareFrame() override { return true; }
         void RunCollect() override {}
-        void RunBuild() override {}
+        void RunBuild() override;
         void Render(hgl::render::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
-        /// 绑定生产者；返回 false 仅表示参数为空/世界无效。组合合法性在 Render 中判定并统计。
-        bool BindSimulation(scene::particle::GPUParticleSimulation *simulation);
-        void UnbindSimulation();
+        /// 世界 Tick 推进所有已发布发射器（每个发射器独立累积时间/步号/子步计划）。
+        void AdvanceWorldTick(float delta_time);
 
         bool GetStats(ParticleRenderStats &out) const;
+        bool GetEmitterStats(const ComponentRow::Identity &identity, ParticleEmitterRecordStats &out) const;
+        bool GetEmitterStats(EntityID entity, ParticleEmitterRecordStats &out) const;
         bool GetPresentationFacts(presentation::FamilyPresentationFacts &out) const;
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
+
+        /// 诊断用：等待该发射器最近提交并读回 GPU 状态（正式绘制路径不调用）。
+        bool ReadbackEmitterForDiagnostics(const ComponentRow::Identity &identity,
+                                           ValueArray<scene::particle::ParticleState> &out_states,
+                                           scene::particle::ParticleSimulationControl &out_control,
+                                           uint32_t out_indirect[3]);
 
         /// 测试专用：用可控设备上限验证单次间接派发限制，不读回粒子活跃数。
         void SetMeshDispatchLimitsForTesting(uint32_t x, uint32_t y, uint32_t z, uint32_t total);
         void ClearMeshDispatchLimitsForTesting();
 
     private:
+        struct EmitterRecord
+        {
+            ComponentRow::Identity identity;
+            AutoDelete<scene::particle::GPUParticleSimulation> simulation;
+            uint32_t capacity = 0u;
+            uint32_t groups_x = 1u;
+            uint32_t published_revision = 0u;
+            uint32_t draw_submitted = 0u;
+            bool published = false;
+            bool paused = false;
+            bool was_drawn = false;
+            ParticleEmitterStatus status = ParticleEmitterStatus::Pending;
+        };
+
+        struct RetiredEmitter
+        {
+            ParticleRenderPipeline *owner = nullptr;
+            ComponentRow::Identity identity;
+            AutoDelete<scene::particle::GPUParticleSimulation> simulation;
+            bool queue_submitted = false;
+            bool drawn = false;
+            uint64_t graphics_ready_epoch = 0u;
+        };
+
         bool testing_dispatch_limits_ = false;
         uint32_t testing_limit_x_ = 0u;
         uint32_t testing_limit_y_ = 0u;
@@ -95,7 +161,6 @@ namespace hgl::ecs
         uint32_t testing_limit_total_ = 0u;
 
         ECSContext *context_ = nullptr;
-        scene::particle::GPUParticleSimulation *simulation_ = nullptr;
         ::hgl::render::vulkan::Device *device_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
@@ -106,7 +171,29 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         ParticleRenderStats stats_{};
 
-        bool Initialize();
+        ManagedArray<EmitterRecord> emitters_;
+        ManagedArray<RetiredEmitter> retired_;
+        ParticleEmitterScheduler scheduler_;
+        uint64_t retired_completed_ = 0u;
+        uint64_t tick_count_ = 0u;
+        uint64_t steps_submitted_ = 0u;
+
+        bool EnsureDevice();
+        bool InitializeRenderResources();
         bool EnsurePipeline(::hgl::render::vulkan::RenderPass *active_pass);
+
+        EmitterRecord *FindEmitter(const ComponentRow::Identity &identity);
+        const EmitterRecord *FindEmitter(const ComponentRow::Identity &identity) const;
+        ParticleEmitterComponent *FindCurrentComponent(const ComponentRow::Identity &identity) const;
+
+        void SyncComponents();
+        void UpdateStats();
+        bool EnsureEmitterSimulation(EmitterRecord &record, const uint32_t capacity);
+        void ScheduleRetirement(EmitterRecord &record);
+        void PumpRetiredManual();
+        void OnRetiredExecuted(RetiredEmitter *item);
+
+        static bool RetiredReady(const void *payload);
+        static void RetiredExecute(void *payload);
     };
 }

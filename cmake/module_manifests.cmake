@@ -189,6 +189,7 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
     "src/ecs/render/vulkan/TextGroupInstaller.cpp"
     "src/ecs/render/vulkan/LineGroupInstaller.cpp"
     "src/ecs/render/vulkan/Hierarchy2DGroupInstaller.cpp"
+    "src/ecs/render/vulkan/ParticleGroupInstaller.cpp"
     "src/ecs/render/vulkan/SplineMeshGroupInstaller.cpp"
     "src/ecs/core/DefaultSystems.cpp"
     "src/ecs/core/FrameLaneWaitSet.cpp"

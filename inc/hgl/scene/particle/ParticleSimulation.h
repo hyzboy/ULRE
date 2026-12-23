@@ -3,6 +3,7 @@
 #include<hgl/scene/particle/ParticleAttributeContract.h>
 #include<hgl/scene/particle/ParticleStageContract.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/type/Smart.h>
 #include<hgl/render/vulkan/VkFwd.h>
 #include<hgl/render/vulkan/VKSubmissionToken.h>
 
@@ -215,8 +216,8 @@ namespace hgl::scene::particle
         scene::GraphicsContext *graphics_ = nullptr;
         ::hgl::render::vulkan::Device *device_ = nullptr;
         scene::ShaderProgramManager *shader_manager_ = nullptr;
-        ::hgl::render::vulkan::ComputeCmdBuffer *compute_cmd_ = nullptr;
-        ::hgl::render::vulkan::Queue *compute_queue_ = nullptr;
+        AutoDelete<::hgl::render::vulkan::ComputeCmdBuffer> compute_cmd_;
+        AutoDelete<::hgl::render::vulkan::Queue> compute_queue_;
 
         ::hgl::render::vulkan::Buffer *state_a_ = nullptr;
         ::hgl::render::vulkan::Buffer *state_b_ = nullptr;

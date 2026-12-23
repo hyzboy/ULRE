@@ -322,9 +322,10 @@ namespace hgl::scene::particle
     {
         if (!pending_submission_)
             return true;
-        if (!initialized_ || !compute_queue_ || !last_token_.IsValid())
+        const ::hgl::render::vulkan::Queue *queue = compute_queue_;
+        if (!initialized_ || !queue || !last_token_.IsValid())
             return false;
-        return compute_queue_->IsSubmissionComplete(last_token_);
+        return queue->IsSubmissionComplete(last_token_);
     }
 
     bool GPUParticleSimulation::Readback(ValueArray<ParticleState> &out_states,

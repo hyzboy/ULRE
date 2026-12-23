@@ -1,6 +1,7 @@
 #include<hgl/ecs/support/particle/ParticleRenderPipeline.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
@@ -43,6 +44,8 @@ namespace hgl::ecs
         case ParticleRenderStatus::UnsupportedDispatch: return "UnsupportedDispatch";
         case ParticleRenderStatus::PipelineUnavailable: return "PipelineUnavailable";
         case ParticleRenderStatus::NoColorPass: return "NoColorPass";
+        case ParticleRenderStatus::InvalidConfig: return "InvalidConfig";
+        case ParticleRenderStatus::SimulationFailed: return "SimulationFailed";
         default: return "Unknown";
         }
     }
@@ -60,70 +63,10 @@ namespace hgl::ecs
             MLogErrorF(ECSRender,"[ParticleRenderPipeline] destructor: GPU completion not proven; resources retained");
     }
 
-    bool ParticleRenderPipeline::BindSimulation(scene::particle::GPUParticleSimulation *simulation)
+    bool ParticleRenderPipeline::EnsureDevice()
     {
-        if(!context_ || !simulation)
-            return false;
-
-        simulation_ = simulation;
-        stats_.bound = true;
-        stats_.source_ready = false;
-        stats_.last_status = ParticleRenderStatus::ProducerNotInitialized;
-        return true;
-    }
-
-    void ParticleRenderPipeline::UnbindSimulation()
-    {
-        simulation_ = nullptr;
-        stats_.bound = false;
-        stats_.source_ready = false;
-        stats_.capacity = 0u;
-        stats_.groups_x = 0u;
-        stats_.last_status = ParticleRenderStatus::NoSource;
-    }
-
-    bool ParticleRenderPipeline::GetStats(ParticleRenderStats &out) const
-    {
-        out = stats_;
-        return true;
-    }
-
-    bool ParticleRenderPipeline::GetPresentationFacts(
-        presentation::FamilyPresentationFacts &out) const
-    {
-        out = presentation::FamilyPresentationFacts{};
-        out.family = presentation::PresentationFamily::ParticleGPU;
-        out.stable_id = 1u;
-        out.pass_slot = RenderPassSlot::Main;
-        out.pass_route = RenderPassRoute::Color;
-        out.revision = stats_.draw_submitted;
-        out.item_count = stats_.capacity;
-        out.visible = stats_.bound && stats_.source_ready;
-        out.drawable = out.visible && stats_.last_status == ParticleRenderStatus::Ok;
-        return true;
-    }
-
-    void ParticleRenderPipeline::SetMeshDispatchLimitsForTesting(const uint32_t x, const uint32_t y,
-                                                                 const uint32_t z, const uint32_t total)
-    {
-        testing_dispatch_limits_ = true;
-        testing_limit_x_ = x;
-        testing_limit_y_ = y;
-        testing_limit_z_ = z;
-        testing_limit_total_ = total;
-    }
-
-    void ParticleRenderPipeline::ClearMeshDispatchLimitsForTesting()
-    {
-        testing_dispatch_limits_ = false;
-        testing_limit_x_ = testing_limit_y_ = testing_limit_z_ = testing_limit_total_ = 0u;
-    }
-
-    bool ParticleRenderPipeline::Initialize()
-    {
-        if(initialized_)
+        if(device_)
             return true;
-
         if(!context_)
             return false;
 
@@ -134,8 +77,21 @@ namespace hgl::ecs
         device_ = context_->Environment().GetGPUDevice();
         if(!device_)
             device_ = gc->GetDevice();
+        return device_ != nullptr;
+    }
+
+    bool ParticleRenderPipeline::InitializeRenderResources()
+    {
+        if(initialized_)
+            return true;
+        if(!context_)
+            return false;
+
+        GraphicsContext *gc = context_->Environment().GetGraphicsContext();
+        if(!EnsureDevice() || !gc)
+            return false;
         ShaderProgramManager *mat_mgr = gc->GetMaterialManager();
-        if(!device_ || !mat_mgr)
+        if(!mat_mgr)
             return false;
 
         static const scene::GeometryVertexFormat gvf{
@@ -198,6 +154,569 @@ namespace hgl::ecs
         return pipeline_ && pipeline_handle_.IsValid();
     }
 
+    ParticleRenderPipeline::EmitterRecord *ParticleRenderPipeline::FindEmitter(
+        const ComponentRow::Identity &identity)
+    {
+        for(int i = 0; i < emitters_.GetCount(); ++i)
+            if(emitters_[i] && emitters_[i]->identity == identity)
+                return emitters_[i];
+        return nullptr;
+    }
+
+    const ParticleRenderPipeline::EmitterRecord *ParticleRenderPipeline::FindEmitter(
+        const ComponentRow::Identity &identity) const
+    {
+        for(int i = 0; i < emitters_.GetCount(); ++i)
+            if(emitters_[i] && emitters_[i]->identity == identity)
+                return emitters_[i];
+        return nullptr;
+    }
+
+    ParticleEmitterComponent *ParticleRenderPipeline::FindCurrentComponent(
+        const ComponentRow::Identity &identity) const
+    {
+        if(!context_ || !identity.IsValid())
+            return nullptr;
+        if(!context_->IsComponentIdentityCurrent<ParticleEmitterComponent>(identity))
+            return nullptr;
+        Entity *entity = context_->GetEntity(identity.entity);
+        if(!entity)
+            return nullptr;
+        ParticleEmitterComponent *component = entity->GetComponent<ParticleEmitterComponent>();
+        if(!component
+         || !(component->GetIdentity(ComponentType::ParticleEmitter) == identity))
+            return nullptr;
+        return component;
+    }
+
+    bool ParticleRenderPipeline::EnsureEmitterSimulation(EmitterRecord &record, const uint32_t capacity)
+    {
+        if(record.simulation && record.simulation->IsInitialized()
+         && record.capacity == capacity && record.groups_x == 1u)
+            return true;
+
+        if(!EnsureDevice())
+            return false;
+        GraphicsContext *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        if(!gc)
+            return false;
+
+        if(!record.simulation)
+            record.simulation = new scene::particle::GPUParticleSimulation();
+        if(!record.simulation->Initialize(gc, capacity, 1u))
+            return false;
+
+        record.capacity = capacity;
+        record.groups_x = 1u;
+        record.published = true;
+        return true;
+    }
+
+    void ParticleRenderPipeline::ScheduleRetirement(EmitterRecord &record)
+    {
+        if(record.simulation)
+        {
+            RetiredEmitter *item = retired_.Create();
+            if(!item)
+            {
+                MLogErrorF(ECSRender,"[ParticleRenderPipeline] 无法分配退休记录，释放发射器");
+                record.simulation->Shutdown(false);
+                record.simulation = nullptr;
+            }
+            else
+            {
+                item->owner = this;
+                item->identity = record.identity;
+                item->drawn = record.was_drawn || record.draw_submitted > 0u;
+                item->graphics_ready_epoch = (item->drawn && context_)
+                    ? context_->Environment().GetGraphicsSubmitSerial() : 0u;
+                item->simulation = record.simulation.Finish();
+                item->queue_submitted = context_
+                    && context_->GetRetirementQueue().Submit(
+                        this, item,
+                        &ParticleRenderPipeline::RetiredExecute,
+                        &ParticleRenderPipeline::RetiredReady);
+            }
+        }
+        record.simulation = nullptr;
+        record.published = false;
+        record.status = ParticleEmitterStatus::Pending;
+    }
+
+    bool ParticleRenderPipeline::RetiredReady(const void *payload)
+    {
+        const auto *item = static_cast<const RetiredEmitter *>(payload);
+        if(!item)
+            return true;
+        const scene::particle::GPUParticleSimulation *simulation = item->simulation;
+        if(!simulation)
+            return true;
+        if(!simulation->IsLastSubmitComplete())
+            return false;
+        if(item->drawn)
+        {
+            if(!item->owner || !item->owner->context_)
+                return false;
+            const uint64_t proven =
+                item->owner->context_->Environment().GetProvenCompletedSerial();
+            if(item->graphics_ready_epoch == 0u || proven < item->graphics_ready_epoch)
+                return false;
+        }
+        return true;
+    }
+
+    void ParticleRenderPipeline::RetiredExecute(void *payload)
+    {
+        auto *item = static_cast<RetiredEmitter *>(payload);
+        if(!item)
+            return;
+        ParticleRenderPipeline *owner = item->owner;
+        if(item->simulation)
+        {
+            item->simulation->Shutdown(false);
+            item->simulation = nullptr;
+        }
+        if(owner)
+            owner->OnRetiredExecuted(item);
+    }
+
+    void ParticleRenderPipeline::OnRetiredExecuted(RetiredEmitter *item)
+    {
+        for(int i = 0; i < retired_.GetCount(); ++i)
+        {
+            if(retired_[i] == item)
+            {
+                retired_.DeleteAt(i);
+                ++retired_completed_;
+                stats_.retired_completed = retired_completed_;
+                return;
+            }
+        }
+    }
+
+    void ParticleRenderPipeline::PumpRetiredManual()
+    {
+        for(int i = retired_.GetCount() - 1; i >= 0; --i)
+        {
+            RetiredEmitter *item = retired_[i];
+            if(!item || item->queue_submitted)
+                continue;
+            if(!RetiredReady(item))
+                continue;
+            if(item->simulation)
+            {
+                item->simulation->Shutdown(false);
+                item->simulation = nullptr;
+            }
+            retired_.DeleteAt(i);
+            ++retired_completed_;
+        }
+    }
+
+    void ParticleRenderPipeline::UpdateStats()
+    {
+        uint32_t total_capacity = 0u;
+        uint32_t groups = 0u;
+        for(int i = 0; i < emitters_.GetCount(); ++i)
+        {
+            const EmitterRecord *record = emitters_[i];
+            if(!record || !record->published)
+                continue;
+            if(record->capacity > UINT32_MAX - total_capacity)
+                total_capacity = UINT32_MAX;
+            else
+                total_capacity += record->capacity;
+            if(record->groups_x == 1u)
+                groups = 1u;
+        }
+
+        stats_.published_emitters = static_cast<uint32_t>(emitters_.GetCount());
+        const uint32_t active_emitters = static_cast<uint32_t>(emitters_.GetCount());
+        stats_.bound = active_emitters > 0u;
+        stats_.capacity = total_capacity;
+        stats_.groups_x = groups;
+        stats_.retired_pending = static_cast<uint32_t>(retired_.GetCount());
+        stats_.retired_completed = retired_completed_;
+        stats_.tick_count = tick_count_;
+        stats_.steps_submitted = steps_submitted_;
+        if(emitters_.IsEmpty())
+        {
+            stats_.source_ready = false;
+            stats_.drawn_emitters = 0u;
+        }
+    }
+
+    void ParticleRenderPipeline::SyncComponents()
+    {
+        if(!context_)
+            return;
+
+        PumpRetiredManual();
+
+        for(int i = emitters_.GetCount() - 1; i >= 0; --i)
+        {
+            EmitterRecord *record = emitters_[i];
+            if(!record)
+            {
+                emitters_.DeleteAt(i);
+                continue;
+            }
+
+            ParticleEmitterComponent *component = FindCurrentComponent(record->identity);
+            bool keep = false;
+            if(component)
+            {
+                if(!component->enabled)
+                {
+                    component->status = ParticleEmitterStatus::Disabled;
+                    component->status_reason = "disabled";
+                }
+                else
+                {
+                    const char *reason = nullptr;
+                    if(!ValidateParticleEmitterConfig(*component, &reason))
+                    {
+                        component->status = ParticleEmitterStatus::InvalidConfig;
+                        component->status_reason = reason ? reason : "invalid_config";
+                    }
+                    else
+                    {
+                        uint32_t bad_index = UINT32_MAX;
+                        if(!scene::particle::ValidateComputeParticlePlan(component->module_plan, bad_index))
+                        {
+                            component->status = ParticleEmitterStatus::InvalidConfig;
+                            component->status_reason = "unsupported_module";
+                        }
+                        else
+                        {
+                            keep = true;
+                        }
+                    }
+                }
+            }
+
+            if(keep)
+                continue;
+
+            scheduler_.Remove(record->identity);
+            ScheduleRetirement(*record);
+            emitters_.DeleteAt(i);
+        }
+
+        ValueArray<ParticleEmitterComponent *> components;
+        context_->GetComponents<ParticleEmitterComponent>(components);
+        for(int ci = 0; ci < components.GetCount(); ++ci)
+        {
+            ParticleEmitterComponent *component = components[ci];
+            if(!component || !component->GetOwner())
+                continue;
+
+            const ComponentRow::Identity identity =
+                component->GetIdentity(ComponentType::ParticleEmitter);
+            if(!identity.IsValid()
+             || !context_->IsComponentIdentityCurrent<ParticleEmitterComponent>(identity))
+                continue;
+
+            if(!component->enabled)
+            {
+                component->status = ParticleEmitterStatus::Disabled;
+                component->status_reason = "disabled";
+                continue;
+            }
+
+            const char *reason = nullptr;
+            if(!ValidateParticleEmitterConfig(*component, &reason))
+            {
+                component->status = ParticleEmitterStatus::InvalidConfig;
+                component->status_reason = reason ? reason : "invalid_config";
+                continue;
+            }
+            uint32_t bad_index = UINT32_MAX;
+            if(!scene::particle::ValidateComputeParticlePlan(component->module_plan, bad_index))
+            {
+                component->status = ParticleEmitterStatus::InvalidConfig;
+                component->status_reason = "unsupported_module";
+                continue;
+            }
+            if(!EnsureDevice())
+            {
+                component->status = ParticleEmitterStatus::Pending;
+                component->status_reason = "device_unavailable";
+                continue;
+            }
+
+            EmitterRecord *record = FindEmitter(identity);
+            if(record && record->capacity != component->capacity)
+            {
+                scheduler_.Remove(identity);
+                ScheduleRetirement(*record);
+                for(int j = 0; j < emitters_.GetCount(); ++j)
+                    if(emitters_[j] == record)
+                    {
+                        emitters_.DeleteAt(j);
+                        break;
+                    }
+                record = nullptr;
+            }
+
+            if(!record)
+            {
+                record = emitters_.Create();
+                if(!record)
+                {
+                    component->status = ParticleEmitterStatus::Failed;
+                    component->status_reason = "allocation_failed";
+                    continue;
+                }
+                record->identity = identity;
+                record->capacity = 0u;
+                record->groups_x = 1u;
+            }
+
+            if(!EnsureEmitterSimulation(*record, component->capacity))
+            {
+                component->status = ParticleEmitterStatus::Failed;
+                component->status_reason = "simulation_init_failed";
+                scheduler_.Remove(identity);
+                ScheduleRetirement(*record);
+                for(int j = 0; j < emitters_.GetCount(); ++j)
+                    if(emitters_[j] == record)
+                    {
+                        emitters_.DeleteAt(j);
+                        break;
+                    }
+                continue;
+            }
+
+            record->published = true;
+            record->published_revision = component->requested_revision;
+            record->paused = component->paused;
+            record->status = component->paused
+                ? ParticleEmitterStatus::Paused : ParticleEmitterStatus::Running;
+
+            component->published_revision = component->requested_revision;
+            component->published_capacity = component->capacity;
+            component->status = record->status;
+            component->status_reason.Clear();
+
+            scheduler_.Ensure(identity, *component);
+        }
+
+        UpdateStats();
+    }
+
+    void ParticleRenderPipeline::RunBuild()
+    {
+        SyncComponents();
+    }
+
+    void ParticleRenderPipeline::AdvanceWorldTick(float delta_time)
+    {
+        if(!context_)
+            return;
+
+        PumpRetiredManual();
+        SyncComponents();
+        ++tick_count_;
+
+        for(int i = 0; i < emitters_.GetCount(); ++i)
+        {
+            EmitterRecord *record = emitters_[i];
+            if(!record || !record->published || !record->simulation)
+                continue;
+
+            ParticleEmitterComponent *component = FindCurrentComponent(record->identity);
+            if(!component || !component->enabled)
+                continue;
+
+            const bool allow_submit = record->simulation->IsLastSubmitComplete();
+
+            ParticleEmitterTickOutput out;
+            ParticleEmitterStatus status = ParticleEmitterStatus::Pending;
+            const bool advanced = scheduler_.AdvanceTick(
+                record->identity, *component, static_cast<double>(delta_time),
+                allow_submit, out, status);
+
+            record->status = status;
+            component->status = status;
+
+            if(!advanced)
+            {
+                if(status == ParticleEmitterStatus::InvalidConfig)
+                    component->status_reason = "invalid_config";
+                continue;
+            }
+
+            if(status == ParticleEmitterStatus::Paused)
+            {
+                record->paused = true;
+                component->status_reason = "paused";
+                continue;
+            }
+
+            record->paused = false;
+            if(out.substep_count == 0u || !allow_submit)
+                continue;
+
+            uint32_t spawn_counts[kParticleEmitterMaxSubsteps]{};
+            for(uint32_t s = 0u; s < out.substep_count; ++s)
+                spawn_counts[s] = out.substeps[s].spawn_count;
+
+            scene::particle::ParticleSpawnParams spawn_params;
+            spawn_params.position[0] = component->spawn_position[0];
+            spawn_params.position[1] = component->spawn_position[1];
+            spawn_params.position[2] = component->spawn_position[2];
+            spawn_params.position_spread = component->spawn_spread;
+            spawn_params.velocity[0] = component->spawn_velocity[0];
+            spawn_params.velocity[1] = component->spawn_velocity[1];
+            spawn_params.velocity[2] = component->spawn_velocity[2];
+            spawn_params.velocity_spread = component->spawn_velocity_spread;
+            spawn_params.seed = component->seed;
+
+            if(!record->simulation->SubmitSteps(
+                    component->fixed_dt, spawn_counts, out.substep_count,
+                    out.first_step_id, component->module_plan, spawn_params))
+            {
+                record->status = ParticleEmitterStatus::Failed;
+                component->status = ParticleEmitterStatus::Failed;
+                component->status_reason = "submit_steps_failed";
+                continue;
+            }
+
+            steps_submitted_ += out.substep_count;
+            record->published_revision = component->requested_revision;
+            component->published_revision = component->requested_revision;
+            component->published_step_id =
+                out.substeps[out.substep_count - 1u].spawn_step_id + 1u;
+            component->status = ParticleEmitterStatus::Running;
+            component->status_reason.Clear();
+        }
+
+        UpdateStats();
+    }
+
+    bool ParticleRenderPipeline::GetStats(ParticleRenderStats &out) const
+    {
+        out = stats_;
+        return true;
+    }
+
+    bool ParticleRenderPipeline::GetEmitterStats(const ComponentRow::Identity &identity,
+                                                 ParticleEmitterRecordStats &out) const
+    {
+        out = ParticleEmitterRecordStats{};
+        if(const EmitterRecord *record = FindEmitter(identity))
+        {
+            const scene::particle::GPUParticleSimulation *simulation = record->simulation;
+            out.exists = true;
+            out.published = record->published;
+            out.drawable = record->published && simulation && simulation->IsInitialized();
+            out.paused = record->paused;
+            out.capacity = record->capacity;
+            out.groups_x = record->groups_x;
+            out.published_revision = record->published_revision;
+            out.draw_submitted = record->draw_submitted;
+            out.status = record->status;
+            if(const ParticleEmitterScheduleRecord *schedule = scheduler_.Find(identity))
+            {
+                out.next_step_id = schedule->next_step_id;
+                out.last_tick_substeps = schedule->last_tick_substeps;
+                out.last_tick_spawn = schedule->last_tick_spawn;
+                out.ticks = schedule->ticks;
+                out.total_steps = schedule->total_steps;
+                out.total_spawned = schedule->total_spawned;
+                out.accumulated_time = schedule->accumulated_time;
+            }
+            return true;
+        }
+
+        for(int i = 0; i < retired_.GetCount(); ++i)
+        {
+            const RetiredEmitter *item = retired_[i];
+            if(item && item->identity == identity)
+            {
+                out.exists = true;
+                out.retired = true;
+                out.published = false;
+                out.drawable = false;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ParticleRenderPipeline::GetEmitterStats(const EntityID entity,
+                                                 ParticleEmitterRecordStats &out) const
+    {
+        for(int i = 0; i < emitters_.GetCount(); ++i)
+        {
+            const EmitterRecord *record = emitters_[i];
+            if(record && record->identity.entity == entity)
+                return GetEmitterStats(record->identity, out);
+        }
+        for(int i = 0; i < retired_.GetCount(); ++i)
+        {
+            const RetiredEmitter *item = retired_[i];
+            if(item && item->identity.entity == entity)
+                return GetEmitterStats(item->identity, out);
+        }
+        out = ParticleEmitterRecordStats{};
+        return false;
+    }
+
+    bool ParticleRenderPipeline::ReadbackEmitterForDiagnostics(
+        const ComponentRow::Identity &identity,
+        ValueArray<scene::particle::ParticleState> &out_states,
+        scene::particle::ParticleSimulationControl &out_control,
+        uint32_t out_indirect[3])
+    {
+        if(!context_)
+            return false;
+        EmitterRecord *record = FindEmitter(identity);
+        if(!record || !record->simulation || !record->simulation->IsInitialized())
+            return false;
+        if(!context_->IsComponentIdentityCurrent<ParticleEmitterComponent>(identity))
+            return false;
+        if(!record->simulation->WaitLastSubmit())
+            return false;
+        if(!record->simulation->Readback(out_states, out_control))
+            return false;
+        if(!record->simulation->ReadbackIndirect(out_indirect))
+            return false;
+        return true;
+    }
+
+    bool ParticleRenderPipeline::GetPresentationFacts(
+        presentation::FamilyPresentationFacts &out) const
+    {
+        out = presentation::FamilyPresentationFacts{};
+        out.family = presentation::PresentationFamily::ParticleGPU;
+        out.stable_id = 1u;
+        out.pass_slot = RenderPassSlot::Main;
+        out.pass_route = RenderPassRoute::Color;
+        out.revision = stats_.draw_submitted;
+        out.item_count = stats_.capacity;
+        out.visible = stats_.bound && stats_.source_ready;
+        out.drawable = out.visible && stats_.last_status == ParticleRenderStatus::Ok;
+        return true;
+    }
+
+    void ParticleRenderPipeline::SetMeshDispatchLimitsForTesting(const uint32_t x, const uint32_t y,
+                                                                 const uint32_t z, const uint32_t total)
+    {
+        testing_dispatch_limits_ = true;
+        testing_limit_x_ = x;
+        testing_limit_y_ = y;
+        testing_limit_z_ = z;
+        testing_limit_total_ = total;
+    }
+
+    void ParticleRenderPipeline::ClearMeshDispatchLimitsForTesting()
+    {
+        testing_dispatch_limits_ = false;
+        testing_limit_x_ = testing_limit_y_ = testing_limit_z_ = testing_limit_total_ = 0u;
+    }
+
     void ParticleRenderPipeline::Render(::hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         if(!cmd || !context_)
@@ -211,93 +730,23 @@ namespace hgl::ecs
         profile::RenderProfileScope profile_scope(profile_runtime,
             profile::RenderProfileMetric::ElementRecord, profile_context);
 
-        if(!simulation_)
+        PumpRetiredManual();
+
+        if(emitters_.IsEmpty())
         {
+            UpdateStats();
             stats_.last_status = ParticleRenderStatus::NoSource;
             stats_.source_ready = false;
-            return;
-        }
-
-        stats_.bound = true;
-        if(!simulation_->IsInitialized())
-        {
-            stats_.last_status = ParticleRenderStatus::ProducerNotInitialized;
-            stats_.source_ready = false;
-            return;
-        }
-
-        stats_.capacity = simulation_->GetRenderCapacity();
-        stats_.groups_x = simulation_->GetRenderGroupsX();
-
-        if(stats_.groups_x != 1u)
-        {
-            stats_.last_status = ParticleRenderStatus::UnsupportedDispatch;
-            stats_.source_ready = false;
+            stats_.drawn_emitters = 0u;
             return;
         }
 
         GraphicsContext *gc = context_->Environment().GetGraphicsContext();
-        if(!gc)
+        if(!gc || !InitializeRenderResources())
         {
             stats_.last_status = ParticleRenderStatus::PipelineUnavailable;
             stats_.source_ready = false;
-            return;
-        }
-
-        ::hgl::render::vulkan::Device *sim_device = simulation_->GetRenderDevice();
-        if(!device_ && !Initialize())
-        {
-            stats_.last_status = ParticleRenderStatus::PipelineUnavailable;
-            stats_.source_ready = false;
-            return;
-        }
-        if(!sim_device || sim_device != device_)
-        {
-            stats_.last_status = ParticleRenderStatus::DeviceMismatch;
-            stats_.source_ready = false;
-            return;
-        }
-
-        uint32_t limit_x = testing_limit_x_;
-        uint32_t limit_y = testing_limit_y_;
-        uint32_t limit_z = testing_limit_z_;
-        uint32_t limit_total = testing_limit_total_;
-
-        if(!testing_dispatch_limits_)
-        {
-            const ::hgl::render::vulkan::PhysicalDevice *physical = device_->GetPhyDevice();
-            const VkPhysicalDeviceMeshShaderPropertiesEXT &mesh_props =
-                physical ? physical->GetMeshShaderProperties()
-                         : VkPhysicalDeviceMeshShaderPropertiesEXT{};
-            limit_x = mesh_props.maxMeshWorkGroupCount[0];
-            limit_y = mesh_props.maxMeshWorkGroupCount[1];
-            limit_z = mesh_props.maxMeshWorkGroupCount[2];
-            limit_total = mesh_props.maxMeshWorkGroupTotalCount;
-        }
-
-        // 间接命令为 {1, alive, 1}，模拟器保证 alive <= capacity。只凭容量即可
-        // 在不读回 GPU 的情况下保证命令不越过设备单次 mesh dispatch 上限。
-        const uint64_t total_groups = static_cast<uint64_t>(stats_.groups_x) * stats_.capacity;
-        if(limit_x == 0u || limit_y == 0u || limit_z == 0u || limit_total == 0u
-         || stats_.groups_x > limit_x || stats_.capacity == 0u || stats_.capacity > limit_y
-         || 1u > limit_z || total_groups > limit_total)
-        {
-            MLogErrorF(ECSRender,"[ParticleRenderPipeline] 单次 mesh 派发超限：groups_x={} capacity={} limit=({},{},{}) total_limit={}",
-                      stats_.groups_x, stats_.capacity, limit_x, limit_y, limit_z,
-                      static_cast<unsigned long long>(limit_total));
-            stats_.last_status = ParticleRenderStatus::UnsupportedDispatch;
-            stats_.source_ready = false;
-            return;
-        }
-
-        ::hgl::render::vulkan::Buffer *state_buffer = simulation_->GetRenderStateBuffer();
-        ::hgl::render::vulkan::Buffer *indirect_buffer = simulation_->GetRenderIndirectBuffer();
-        ::hgl::render::vulkan::GPUBuffer *state_gpu = state_buffer ? state_buffer->GetGPUBuffer() : nullptr;
-        ::hgl::render::vulkan::GPUBuffer *indirect_gpu = indirect_buffer ? indirect_buffer->GetGPUBuffer() : nullptr;
-        if(!state_gpu || !indirect_gpu)
-        {
-            stats_.last_status = ParticleRenderStatus::ProducerNotInitialized;
-            stats_.source_ready = false;
+            stats_.drawn_emitters = 0u;
             return;
         }
 
@@ -308,12 +757,14 @@ namespace hgl::ecs
         {
             stats_.last_status = ParticleRenderStatus::NoColorPass;
             stats_.source_ready = false;
+            stats_.drawn_emitters = 0u;
             return;
         }
         if(context_->Runner().PassScope().IsCardShadowLayerPass())
         {
             stats_.last_status = ParticleRenderStatus::NoColorPass;
             stats_.source_ready = false;
+            stats_.drawn_emitters = 0u;
             return;
         }
 
@@ -321,56 +772,164 @@ namespace hgl::ecs
         {
             stats_.last_status = ParticleRenderStatus::PipelineUnavailable;
             stats_.source_ready = false;
+            stats_.drawn_emitters = 0u;
             return;
         }
 
-        if(!detail::RecordPipelineReadUse(cmd, pipeline_handle_, "particle-pipeline"))
+        uint32_t limit_x = testing_limit_x_;
+        uint32_t limit_y = testing_limit_y_;
+        uint32_t limit_z = testing_limit_z_;
+        uint32_t limit_total = testing_limit_total_;
+
+        if(!testing_dispatch_limits_)
         {
-            stats_.last_status = ParticleRenderStatus::PipelineUnavailable;
-            stats_.source_ready = false;
-            return;
+            const ::hgl::render::vulkan::PhysicalDevice *physical = device_
+                ? device_->GetPhyDevice() : nullptr;
+            const VkPhysicalDeviceMeshShaderPropertiesEXT &mesh_props =
+                physical ? physical->GetMeshShaderProperties()
+                         : VkPhysicalDeviceMeshShaderPropertiesEXT{};
+            limit_x = mesh_props.maxMeshWorkGroupCount[0];
+            limit_y = mesh_props.maxMeshWorkGroupCount[1];
+            limit_z = mesh_props.maxMeshWorkGroupCount[2];
+            limit_total = mesh_props.maxMeshWorkGroupTotalCount;
         }
-
-        if(!detail::RecordBufferReadUse(cmd, state_buffer->GetResourceIdentity(), "Particle:state")
-         || !detail::RecordBufferReadUse(cmd, indirect_buffer->GetResourceIdentity(), "Particle:indirect"))
-        {
-            stats_.last_status = ParticleRenderStatus::PipelineUnavailable;
-            stats_.source_ready = false;
-            return;
-        }
-
-        cmd->BindPipeline(pipeline_);
-        cmd->ApplyPipelineState(pipeline_config_);
-        gc->BindGlobalDescriptorSets(cmd, material_->GetPipelineLayout());
 
         const uint32_t active_cam_row = context_->GetActiveCameraRow();
         const uint64_t addr_global = gc->GetGlobalAddressesAddress();
         const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress();
 
-        scene::PushRootAddresses(cmd,
-                                 device_,
-                                 material_->GetPipelineLayout(),
-                                 addr_global,
-                                 addr_world,
-                                 nullptr,
-                                 state_gpu,
-                                 nullptr,
-                                 nullptr,
-                                 0u,
-                                 nullptr,
-                                 nullptr,
-                                 nullptr,
-                                 active_cam_row);
+        bool pipeline_use_recorded = false;
+        bool pipeline_bound = false;
+        bool has_error = false;
+        ParticleRenderStatus first_error = ParticleRenderStatus::Ok;
+        uint32_t drawn_emitters = 0u;
+        uint32_t drawn_capacity = 0u;
+        const auto record_error = [&](const ParticleRenderStatus status)
+        {
+            if(!has_error)
+            {
+                has_error = true;
+                first_error = status;
+            }
+        };
 
-        cmd->DrawMeshTasksIndirect(indirect_gpu->GetVkDeviceBuffer(), 0u, 1u,
-                                   sizeof(VkDrawMeshTasksIndirectCommandEXT));
-        ++stats_.draw_submitted;
-        stats_.last_status = ParticleRenderStatus::Ok;
-        stats_.source_ready = true;
+        for(int i = 0; i < emitters_.GetCount(); ++i)
+        {
+            EmitterRecord *record = emitters_[i];
+            if(!record || !record->published || !record->simulation)
+                continue;
+            ParticleEmitterComponent *component = FindCurrentComponent(record->identity);
+            if(!component || !component->enabled)
+                continue;
+
+            if(!record->simulation->IsInitialized())
+            {
+                record_error(ParticleRenderStatus::ProducerNotInitialized);
+                continue;
+            }
+
+            const uint32_t groups_x = record->groups_x;
+            const uint32_t capacity = record->capacity;
+            if(groups_x != 1u)
+            {
+                record_error(ParticleRenderStatus::UnsupportedDispatch);
+                continue;
+            }
+
+            ::hgl::render::vulkan::Device *sim_device = record->simulation->GetRenderDevice();
+            if(!sim_device || sim_device != device_)
+            {
+                record_error(ParticleRenderStatus::DeviceMismatch);
+                continue;
+            }
+
+            const uint64_t total_groups = static_cast<uint64_t>(groups_x) * capacity;
+            if(limit_x == 0u || limit_y == 0u || limit_z == 0u || limit_total == 0u
+             || groups_x > limit_x || capacity == 0u || capacity > limit_y
+             || 1u > limit_z || total_groups > limit_total)
+            {
+                MLogErrorF(ECSRender,"[ParticleRenderPipeline] 单次 mesh 派发超限：groups_x={} capacity={} limit=({},{},{}) total_limit={}",
+                          groups_x, capacity, limit_x, limit_y, limit_z,
+                          static_cast<unsigned long long>(limit_total));
+                record_error(ParticleRenderStatus::UnsupportedDispatch);
+                continue;
+            }
+
+            ::hgl::render::vulkan::Buffer *state_buffer = record->simulation->GetRenderStateBuffer();
+            ::hgl::render::vulkan::Buffer *indirect_buffer = record->simulation->GetRenderIndirectBuffer();
+            ::hgl::render::vulkan::GPUBuffer *state_gpu = state_buffer ? state_buffer->GetGPUBuffer() : nullptr;
+            ::hgl::render::vulkan::GPUBuffer *indirect_gpu = indirect_buffer ? indirect_buffer->GetGPUBuffer() : nullptr;
+            if(!state_gpu || !indirect_gpu)
+            {
+                record_error(ParticleRenderStatus::ProducerNotInitialized);
+                continue;
+            }
+
+            if(!pipeline_use_recorded)
+            {
+                if(!detail::RecordPipelineReadUse(cmd, pipeline_handle_, "particle-pipeline"))
+                {
+                    record_error(ParticleRenderStatus::PipelineUnavailable);
+                    break;
+                }
+                pipeline_use_recorded = true;
+            }
+
+            if(!detail::RecordBufferReadUse(cmd, state_buffer->GetResourceIdentity(), "Particle:state")
+             || !detail::RecordBufferReadUse(cmd, indirect_buffer->GetResourceIdentity(), "Particle:indirect"))
+            {
+                record_error(ParticleRenderStatus::PipelineUnavailable);
+                continue;
+            }
+
+            if(!pipeline_bound)
+            {
+                cmd->BindPipeline(pipeline_);
+                cmd->ApplyPipelineState(pipeline_config_);
+                gc->BindGlobalDescriptorSets(cmd, material_->GetPipelineLayout());
+                pipeline_bound = true;
+            }
+
+            scene::PushRootAddresses(cmd,
+                                     device_,
+                                     material_->GetPipelineLayout(),
+                                     addr_global,
+                                     addr_world,
+                                     nullptr,
+                                     state_gpu,
+                                     nullptr,
+                                     nullptr,
+                                     0u,
+                                     nullptr,
+                                     nullptr,
+                                     nullptr,
+                                     active_cam_row);
+
+            cmd->DrawMeshTasksIndirect(indirect_gpu->GetVkDeviceBuffer(), 0u, 1u,
+                                       sizeof(VkDrawMeshTasksIndirectCommandEXT));
+            ++record->draw_submitted;
+            record->was_drawn = true;
+            ++stats_.draw_submitted;
+            ++drawn_emitters;
+            if(capacity > UINT32_MAX - drawn_capacity)
+                drawn_capacity = UINT32_MAX;
+            else
+                drawn_capacity += capacity;
+        }
+
+        stats_.drawn_emitters = drawn_emitters;
+        stats_.source_ready = drawn_emitters > 0u;
+        if(drawn_emitters > 0u)
+            stats_.last_status = ParticleRenderStatus::Ok;
+        else if(has_error)
+            stats_.last_status = first_error;
+        else
+            stats_.last_status = ParticleRenderStatus::NoSource;
+
         if (profile_runtime)
         {
             profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
-                                           stats_.capacity, reinterpret_cast<uint64_t>(this));
+                                           drawn_capacity, reinterpret_cast<uint64_t>(this));
             profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
                                            stats_.draw_submitted, reinterpret_cast<uint64_t>(this));
         }
@@ -378,9 +937,13 @@ namespace hgl::ecs
 
     void ParticleRenderPipeline::Shutdown()
     {
-        const bool has_resources = initialized_ || material_ || pipeline_ || simulation_;
+        const bool has_resources = initialized_ || material_ || pipeline_ || device_
+            || !emitters_.IsEmpty() || !retired_.IsEmpty();
         if(!has_resources)
             return;
+
+        if(context_)
+            context_->GetRetirementQueue().CancelOwner(this);
 
         if(device_ && !device_->WaitIdle())
         {
@@ -388,6 +951,29 @@ namespace hgl::ecs
             MLogErrorF(ECSRender,"[ParticleRenderPipeline] Shutdown 推迟：GPU 完成未被证明，资源保留");
             return;
         }
+
+        for(int i = 0; i < retired_.GetCount(); ++i)
+        {
+            RetiredEmitter *item = retired_[i];
+            if(item && item->simulation)
+            {
+                item->simulation->Shutdown(false);
+                item->simulation = nullptr;
+            }
+        }
+        retired_.Clear();
+
+        for(int i = 0; i < emitters_.GetCount(); ++i)
+        {
+            EmitterRecord *record = emitters_[i];
+            if(record && record->simulation)
+            {
+                record->simulation->Shutdown(false);
+                record->simulation = nullptr;
+            }
+        }
+        emitters_.Clear();
+        scheduler_.Clear();
 
         if(material_)
         {
@@ -398,7 +984,6 @@ namespace hgl::ecs
             material_ = nullptr;
         }
 
-        simulation_ = nullptr;
         stats_ = ParticleRenderStats{};
         pipeline_ = nullptr;
         pipeline_render_pass_ = nullptr;
@@ -406,5 +991,8 @@ namespace hgl::ecs
         device_ = nullptr;
         initialized_ = false;
         shutdown_deferred_ = false;
+        retired_completed_ = 0u;
+        tick_count_ = 0u;
+        steps_submitted_ = 0u;
     }
 }

@@ -5,6 +5,25 @@
 
 namespace hgl::ecs
 {
+    ParticleSimulationSystem::ParticleSimulationSystem(const AnsiString &name)
+        : System(name)
+    {
+        SetExecutionPhase(ExecutionPhase::TickTransform);
+        SetRenderElementType("Particle");
+    }
+
+    void ParticleSimulationSystem::Update(float delta_time)
+    {
+        auto *context = dynamic_cast<ECSContext *>(GetCoreContext());
+        if(!context)
+            return;
+
+        ParticleRenderPipeline *pipeline = dynamic_cast<ParticleRenderPipeline *>(
+            context->PipelineRegistry().Get(ParticleRenderPipeline::kName));
+        if(pipeline)
+            pipeline->AdvanceWorldTick(delta_time);
+    }
+
     ParticleBuildSystem::ParticleBuildSystem(const AnsiString &name)
         : BuildSystem(name.ToStdString())
     {

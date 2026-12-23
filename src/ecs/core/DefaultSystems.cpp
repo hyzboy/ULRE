@@ -159,6 +159,7 @@ namespace
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Line),      hgl::ecs::InstallLineGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Hierarchy2D), hgl::ecs::InstallHierarchy2DGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::SplineMesh), hgl::ecs::InstallSplineMeshGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Particle), hgl::ecs::InstallParticleGroup);
 
         registered = true;
     }
@@ -232,14 +233,7 @@ namespace hgl::ecs
         EnsureSystem<ecs::DynamicMeshBuildSystem>(ctx);
         EnsureSystem<ecs::DynamicMeshRenderSystem>(ctx);
 
-        // GPU 粒子直连最小路径：未 BindSimulation 时不创建材质/PSO。
-        if (!ctx->PipelineRegistry().Get(ecs::ParticleRenderPipeline::kName))
-        {
-            AutoDelete<ecs::ParticleRenderPipeline> pipeline(new ecs::ParticleRenderPipeline(ctx));
-            ctx->PipelineRegistry().Register(ecs::ParticleRenderPipeline::kName, pipeline.Finish());
-        }
-        EnsureSystem<ecs::ParticleBuildSystem>(ctx);
-        EnsureSystem<ecs::ParticleRenderSystem>(ctx);
+        // GPU 粒子发射器路径随 ParticleEmitter 组件按需安装（Particle 系统组）。
 
         // Debug/Editor 专用线框形状：无 Entity/Component，世界级管理器 + 两薄代理系统；
         // 不设 RenderElementType（不挂组件驱动组，始终启用），空集零 GPU 初始化。

@@ -1,15 +1,14 @@
-// GPUInstanceDynamicParticles —— GPU compute 粒子模拟 + GPU 粒子直连渲染演示。
-// 每步在 GPU 上 Spawn/Update/Compact（含基础影响器与 AgeCurves），渲染管线直接消费
-// Compact 后的 state A 与 GPU 生成的间接命令 {1, alive, 1}；正式绘制零 CPU 读回、
-// 不经过 InstanceBatch、不逐粒子重建实例。首版使用不透明固定像素速度对齐 quad。
+// GPUInstanceDynamicParticles —— 正式粒子发射器组件 + 世界 Tick 模拟 + GPU 直连渲染演示。
+// ParticleEmitterComponent 只保存 CPU 描述；ParticleSimulationSystem 按世界 Tick 推进，
+// RenderBuild 同步组件发布，渲染管线直接消费每个发射器 Compact 后的 state A 与间接命令。
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/app/WorkManager.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/components/ParticleEmitterComponent.h>
 #include<hgl/ecs/support/particle/ParticleRenderPipeline.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
-#include<hgl/scene/particle/ParticleSimulation.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include "../Shared/ExampleAppBase.h"
@@ -29,10 +28,9 @@ using namespace hgl::ecs;
 class GPUInstanceDynamicParticlesApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *ecs_context = nullptr;
-    ParticleRenderPipeline *pipeline = nullptr;
-    GPUParticleSimulation simulation;
-    uint32_t sim_step = 0u;
-    bool sim_ok = false;
+    Entity *emitter_entity = nullptr;
+    ParticleEmitterComponent *emitter = nullptr;
+    bool startup_failed = false;
 
     static constexpr uint32_t kCapacity = 192u;
     static constexpr float kFixedDt = 1.0f / 30.0f;
@@ -122,13 +120,7 @@ public:
             example_perf_frames = 90u;
     }
 
-    ~GPUInstanceDynamicParticlesApp() override
-    {
-        // 生产者资源的只读视图必须先于 Simulation::Shutdown 解绑。
-        if (pipeline)
-            pipeline->UnbindSimulation();
-        simulation.Shutdown();
-    }
+    ~GPUInstanceDynamicParticlesApp() override = default;
 
     bool OnInit() override
     {
@@ -137,59 +129,75 @@ public:
         if (!ecs_context || !InitCamera())
             return false;
 
-        pipeline = dynamic_cast<ParticleRenderPipeline *>(
-            ecs_context->PipelineRegistry().Get(ParticleRenderPipeline::kName));
-        if (!pipeline)
+        emitter_entity = ecs_context->CreateEntity<Entity>("ParticleEmitter");
+        if (!emitter_entity)
         {
-            GLogError(u8"[GCDP] ParticleRenderPipeline 未注册");
+            GLogError(u8"[GCDP] 无法创建粒子发射器实体");
+            startup_failed = true;
             return false;
         }
 
-        GraphicsContext *gc = GetGraphicsContext();
-        if (!gc || !simulation.Initialize(gc, kCapacity, 1u))
+        emitter = emitter_entity->AddComponent<ParticleEmitterComponent>();
+        if (!emitter)
         {
-            GLogError(u8"[GCDP] GPUParticleSimulation 初始化失败");
+            GLogError(u8"[GCDP] 无法挂载 ParticleEmitterComponent");
+            startup_failed = true;
             return false;
         }
 
-        if (!pipeline->BindSimulation(&simulation))
+        emitter->SetCapacity(kCapacity);
+        emitter->SetSeed(0u);
+        emitter->SetBurst(96u);
+        emitter->SetRate(60.0f);
+        emitter->SetFixedDt(kFixedDt);
+        emitter->SetMaxSubsteps(2u);
+        emitter->SetModulePlan(MakePlan());
+
+        if (!ecs_context->PipelineRegistry().Get(ParticleRenderPipeline::kName))
         {
-            GLogError(u8"[GCDP] ParticleRenderPipeline 绑定粒子源失败");
+            GLogError(u8"[GCDP] ParticleRenderPipeline 未按需安装");
+            startup_failed = true;
             return false;
         }
-        sim_ok = true;
+
         return true;
     }
 
-    void OnPreTick(double delta_time) override
+    void OnTick(double double_delta_time) override
     {
-        (void)delta_time;
-        if (!sim_ok || !pipeline)
+        (void)double_delta_time;
+        if (startup_failed || !ecs_context || !emitter)
             return;
 
-        const ParticleModulePlan plan = MakePlan();
-        const uint32_t spawn = sim_step == 0u ? 96u : 2u;
-        if (!simulation.Step(kFixedDt, spawn, sim_step, plan))
+        ParticleRenderPipeline *pipeline = dynamic_cast<ParticleRenderPipeline *>(
+            ecs_context->PipelineRegistry().Get(ParticleRenderPipeline::kName));
+        if (!pipeline)
         {
-            sim_ok = false;
-            GLogError(u8"[GCDP] GPU 模拟步 %u 失败", sim_step);
+            GLogError(u8"[GCDP] ParticleRenderPipeline 缺失");
+            RequestExit(1);
             return;
         }
-        ++sim_step;
 
-        // 正式绘制直接由 ParticleRenderPipeline 消费 GPU 状态与间接命令；
-        // CPU 不读回活跃数，不维护实例行副本。
-        if ((sim_step % 30u) == 0u)
-            GLogInfo(u8"[GCDP] step=%u (GPU-resident direct particle render)", sim_step);
-    }
-
-    void OnTick(double delta_time) override
-    {
-        (void)delta_time;
-        if (!sim_ok)
+        ParticleRenderStats stats{};
+        pipeline->GetStats(stats);
+        if (emitter->status == ParticleEmitterStatus::Failed
+         || emitter->status == ParticleEmitterStatus::InvalidConfig
+         || stats.last_status == ParticleRenderStatus::UnsupportedDispatch
+         || stats.last_status == ParticleRenderStatus::SimulationFailed)
         {
-            GLogError(u8"[GCDP] 模拟失败，提前退出");
+            GLogError(u8"[GCDP] 粒子路径失败：emitter_status=%u pipeline_status=%s step=%u",
+                      static_cast<uint32_t>(emitter->status),
+                      GetParticleRenderStatusName(stats.last_status),
+                      emitter->published_step_id);
+            RequestExit(1);
+            return;
         }
+
+        if ((GetCurrentFrame() % 30u) == 0u)
+            GLogInfo(u8"[GCDP] frame=%u step=%u published=%u steps_submitted=%llu (GPU-resident direct particle render)",
+                     GetCurrentFrame(), emitter->published_step_id,
+                     stats.published_emitters,
+                     static_cast<unsigned long long>(stats.steps_submitted));
     }
 };
 
