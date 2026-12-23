@@ -6,6 +6,7 @@
 #include <hgl/ecs/render/vulkan/TextGroupInstaller.h>
 #include <hgl/ecs/render/vulkan/LineGroupInstaller.h>
 #include <hgl/ecs/render/vulkan/Hierarchy2DGroupInstaller.h>
+#include <hgl/ecs/render/vulkan/SplineMeshGroupInstaller.h>
 #include <hgl/ecs/core/system/SystemGroup.h>
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
@@ -159,6 +160,7 @@ namespace
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Text),      hgl::ecs::InstallTextGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Line),      hgl::ecs::InstallLineGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Hierarchy2D), hgl::ecs::InstallHierarchy2DGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::SplineMesh), hgl::ecs::InstallSplineMeshGroup);
 
         registered = true;
     }

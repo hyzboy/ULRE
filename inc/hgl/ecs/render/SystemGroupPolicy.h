@@ -19,6 +19,7 @@ namespace hgl::ecs
         Line,           ///< 线条
         Text,           ///< 文本
         Hierarchy2D,    ///< 2D 层级（Transform2D / Layer2D / Sprite2D 驱动）
+        SplineMesh,     ///< 实时曲线变形（SplineMesh / InstancedSplineMesh 驱动）
 
         Count
     };
@@ -49,6 +50,7 @@ namespace hgl::ecs
         "Line",
         "Text",
         "Hierarchy2D",
+        "SplineMesh",
     };
 
     constexpr const char *SystemGroupName(const SystemGroupID group) noexcept
@@ -100,6 +102,8 @@ namespace hgl::ecs
         { ComponentType::Transform2D,  SystemGroupID::Hierarchy2D },
         { ComponentType::Layer2D,      SystemGroupID::Hierarchy2D },
         { ComponentType::Sprite2D,     SystemGroupID::Hierarchy2D },
+        { ComponentType::SplineMesh,           SystemGroupID::SplineMesh },
+        { ComponentType::InstancedSplineMesh,  SystemGroupID::SplineMesh },
     };
 
     constexpr SystemGroupID GetComponentGroup(const ComponentType type) noexcept

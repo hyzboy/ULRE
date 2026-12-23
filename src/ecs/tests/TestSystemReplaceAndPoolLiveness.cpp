@@ -439,12 +439,14 @@ int main()
             || static_cast<uint32_t>(SystemGroupID::Line) != 2
             || static_cast<uint32_t>(SystemGroupID::Text) != 3
             || static_cast<uint32_t>(SystemGroupID::Hierarchy2D) != 4
-            || kSystemGroupCount != 5
+            || static_cast<uint32_t>(SystemGroupID::SplineMesh) != 5
+            || kSystemGroupCount != 6
             || std::string(kSystemGroupNames[0]) != ""
             || std::string(kSystemGroupNames[1]) != "Primitive"
             || std::string(kSystemGroupNames[2]) != "Line"
             || std::string(kSystemGroupNames[3]) != "Text"
-            || std::string(kSystemGroupNames[4]) != "Hierarchy2D")
+            || std::string(kSystemGroupNames[4]) != "Hierarchy2D"
+            || std::string(kSystemGroupNames[5]) != "SplineMesh")
         {
             GLogError(u8"D2: system group IDs or names changed");
             return 4;
@@ -454,6 +456,7 @@ int main()
             || SystemGroupFromName("Line") != SystemGroupID::Line
             || SystemGroupFromName("Text") != SystemGroupID::Text
             || SystemGroupFromName("Hierarchy2D") != SystemGroupID::Hierarchy2D
+            || SystemGroupFromName("SplineMesh") != SystemGroupID::SplineMesh
             || SystemGroupFromName("Unknown") != SystemGroupID::None
             || SystemGroupFromName("") != SystemGroupID::None
             || SystemGroupFromName(nullptr) != SystemGroupID::None)
@@ -469,6 +472,8 @@ int main()
             || GetComponentGroup(ComponentType::Transform2D) != SystemGroupID::Hierarchy2D
             || GetComponentGroup(ComponentType::Layer2D) != SystemGroupID::Hierarchy2D
             || GetComponentGroup(ComponentType::Sprite2D) != SystemGroupID::Hierarchy2D
+            || GetComponentGroup(ComponentType::SplineMesh) != SystemGroupID::SplineMesh
+            || GetComponentGroup(ComponentType::InstancedSplineMesh) != SystemGroupID::SplineMesh
             || GetComponentGroup(ComponentType::None) != SystemGroupID::None
             || GetComponentGroup(ComponentType::Transform) != SystemGroupID::None
             || GetComponentGroup(ComponentType::Camera) != SystemGroupID::None
