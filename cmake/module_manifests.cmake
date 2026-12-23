@@ -498,6 +498,7 @@ set(ULRE_SCENE_CORE_FILES
     "inc/hgl/scene/ssbo/ClusterWorkItem.h"
     "inc/hgl/scene/ssbo/DgfBlockRow.h"
     "inc/hgl/scene/ssbo/GlobalSSBOTypes.h"
+    "inc/hgl/scene/ssbo/SplineRows.h"
     "inc/hgl/scene/ssbo/InstanceCustomData.h"
     "inc/hgl/scene/ssbo/InstanceTransform.h"
     "inc/hgl/scene/ssbo/LitMaterialData.h"

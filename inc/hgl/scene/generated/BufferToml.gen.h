@@ -478,6 +478,14 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsigned(*v, out.addr_bone_matrix_pool)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "addr_spline_curve_pool"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_spline_curve_pool)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_spline_section_pool"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_spline_section_pool)) return false;
+        }
         return true;
     }
 
@@ -1493,6 +1501,8 @@ namespace hgl::scene::generated
         t["addr_cluster_geometry_base_pool"] = detail::FromInteger(in.addr_cluster_geometry_base_pool);
         t["addr_viewport"] = detail::FromInteger(in.addr_viewport);
         t["addr_bone_matrix_pool"] = detail::FromInteger(in.addr_bone_matrix_pool);
+        t["addr_spline_curve_pool"] = detail::FromInteger(in.addr_spline_curve_pool);
+        t["addr_spline_section_pool"] = detail::FromInteger(in.addr_spline_section_pool);
         return toml::value(std::move(t));
     }
 

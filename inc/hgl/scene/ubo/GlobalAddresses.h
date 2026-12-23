@@ -57,6 +57,8 @@ uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与
         // ⇒ **本表不得再出现世界私有地址**（归属契约门 S.global-addresses-field-ownership）。
         uint64_t addr_viewport = 0;
         uint64_t addr_bone_matrix_pool = 0;       // Phase 3：GPU 蒙皮矩阵池基址（行 = bone_palette_offset + joint）
+        uint64_t addr_spline_curve_pool = 0;      // 设备共享 Spline 描述池：行 0 哨兵，其余按批引用。
+        uint64_t addr_spline_section_pool = 0;    // 设备共享 Spline 局部段池：描述行指向已证有效连续区间。
     };
 
     /// 全局地址表单份：稳定池地址共享，不再按帧槽复制。
@@ -64,7 +66,7 @@ uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与
 
     /// 槽步长：**上界**，不是 sizeof —— 表内每个槽占这么多字节，槽地址 = 基址 + 槽号*步长。
     /// 取整到 16B 对齐（buffer_reference_align=16）；留出余量，后续往表里加字段不用改步长。
-    /// 从 0 到 1 精简：去掉 Meshlet 描述符/包围体与叶 ID 三个冗余池地址后为 152B；
+    /// 追加 Spline 双池地址后为 184B（新字段位于 168/176）；
     /// 保持 192 步长（16B 对齐并留扩展余量）。
     inline constexpr uint32_t kGlobalAddressesSlotStride = 192;
 

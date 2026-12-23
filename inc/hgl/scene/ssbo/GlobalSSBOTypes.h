@@ -7,6 +7,7 @@
 #include <hgl/serialize/EnumMeta.h>
 #include <hgl/CoreType.h>
 #include <hgl/scene/ssbo/SSBOTypes.h>
+#include <hgl/scene/ssbo/SplineRows.h>
 
 namespace hgl::scene
 {
@@ -138,6 +139,8 @@ HGL_ENUM_BEGIN(hgl::render::GlobalSSBOType)
     HGL_ENUM_ITEM(ClusterDgfBlockPool,   "AMD DGF 128B 几何块行")
     HGL_ENUM_ITEM(ClusterGeometryBasePool,"Cluster DAG geometry 基址行（一号双表，行号 = geometry_id）")
     HGL_ENUM_ITEM(BoneMatrixPool,        "GPU 蒙皮矩阵池（64 B/行 = 列主序 mat4）")
+    HGL_ENUM_ITEM(SplineCurvePool,       "Spline 曲线描述池（16 B/行，行 0 哨兵）")
+    HGL_ENUM_ITEM(SplineSectionPool,     "Spline 局部分段池（128 B/行，连续段区间）")
 HGL_ENUM_END(hgl::render::GlobalSSBOType)
 
 static_assert(::hgl::serialize::EnumMeta<::hgl::render::GlobalSSBOType>::Count == ::hgl::render::GlobalSSBOTypeCount,

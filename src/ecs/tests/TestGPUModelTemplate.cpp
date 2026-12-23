@@ -149,8 +149,12 @@ namespace
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity
                 != hgl::ecs::GPUCullSystem::kArenaRows
-            || sizeof(GlobalAddresses) != 168
-            // 新增 DGF 块池与 GPU 蒙皮矩阵池地址后为 168B。
+            || sizeof(GlobalAddresses) != 184
+            || offsetof(GlobalAddresses, addr_spline_curve_pool) != 168
+            || offsetof(GlobalAddresses, addr_spline_section_pool) != 176
+            || sizeof(ssbo::SplineCurveRow) != 16
+            || sizeof(ssbo::SplineSectionRow) != 128
+            // 追加两个 Spline 设备池地址后为 184B，仍保持原字段与 192B 槽步长。
             // 运行期口径与 GlobalAddresses.h 的字段顺序一致：任何人插字段都要在这里同步。
             || offsetof(GlobalAddresses, addr_meshlet_vertex_pool) != 80
             || offsetof(GlobalAddresses, addr_meshlet_triangle_pool) != 88

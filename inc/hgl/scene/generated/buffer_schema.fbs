@@ -91,7 +91,7 @@ table AmbientEnvInfo
   sh: Float4Array9;
 }
 
-// inc/hgl/graph/contracts/ViewportInfo.h → ViewportInfo
+// inc/hgl/render/contracts/ViewportInfo.h → ViewportInfo
 table ViewportInfo
 {
   ortho_matrix: Float16;
@@ -142,6 +142,8 @@ table GlobalAddresses
   addr_cluster_geometry_base_pool: ulong;
   addr_viewport: ulong;
   addr_bone_matrix_pool: ulong;
+  addr_spline_curve_pool: ulong;
+  addr_spline_section_pool: ulong;
 }
 
 // inc/hgl/scene/ubo/WorldAddresses.h → WorldAddresses

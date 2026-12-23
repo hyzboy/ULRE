@@ -30,8 +30,10 @@ namespace hgl::render
         ClusterDgfBlockPool,
         ClusterGeometryBasePool,
         BoneMatrixPool,
+        SplineCurvePool,
+        SplineSectionPool,
 
-        ENUM_CLASS_RANGE(MeshDrawParams, BoneMatrixPool)
+        ENUM_CLASS_RANGE(MeshDrawParams, SplineSectionPool)
     };
 
     constexpr uint32_t GlobalSSBOTypeCount = static_cast<uint32_t>(GlobalSSBOType::RANGE_SIZE);

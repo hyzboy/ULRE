@@ -70,6 +70,9 @@ namespace
         { ::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool,"ClusterGeometryBasePool",sizeof(ssbo::ClusterGeometryBaseRow),16384u, 0u },
         // Phase 3：蒙皮矩阵池（64 B/行，单个列主序 mat4）。reserve_rows = 1 ⇒ 行 0 为无效哨兵。
         { ::hgl::scene::GlobalSSBOType::BoneMatrixPool,         "BoneMatrixPool",         sizeof(ssbo::BoneMatrixRow),       16384u, 1u },
+        // Fixed compile-time budgets include the reserved row: 4096 usable curves, 262144 usable section rows.
+        { ::hgl::scene::GlobalSSBOType::SplineCurvePool,        "SplineCurvePool",        sizeof(ssbo::SplineCurveRow),        4097u, 1u },
+        { ::hgl::scene::GlobalSSBOType::SplineSectionPool,      "SplineSectionPool",      sizeof(ssbo::SplineSectionRow),    262145u, 1u },
     };
 
     /// 配置表覆盖性（遍历全枚举，不手列清单）：聚合数组缺一项**不会编译报错**（值初始化），
@@ -488,6 +491,8 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     global_addresses_global.addr_cluster_dgf_block_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool);
     global_addresses_global.addr_cluster_geometry_base_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool);
     global_addresses_global.addr_bone_matrix_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::BoneMatrixPool);
+    global_addresses_global.addr_spline_curve_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::SplineCurvePool);
+    global_addresses_global.addr_spline_section_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::SplineSectionPool);
 
     // 每帧槽字段（sky / viewport / shadow）在各自 buffer 就绪后由 Set*Address 填；先整表清 0。
     global_addresses_slots[0] = GlobalAddressesSlot{};
