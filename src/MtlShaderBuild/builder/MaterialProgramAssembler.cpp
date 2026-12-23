@@ -174,9 +174,9 @@ namespace hgl::mtl
                        GetPassProfileName(resolved_request.profile_id),
                        GetPassProfileValidationErrorName(diagnostic.error),
                        GetShaderModuleSlotRoleName(diagnostic.role),
-                       diagnostic.module_name.c_str(),
-                       diagnostic.include_path.c_str(),
-                       diagnostic.expected_include_path.c_str());
+                       diagnostic.module_name.IsEmpty() ? "" : diagnostic.module_name.c_str(),
+                       diagnostic.include_path.IsEmpty() ? "" : diagnostic.include_path.c_str(),
+                       diagnostic.expected_include_path.IsEmpty() ? "" : diagnostic.expected_include_path.c_str());
                     return false;
                 }
                 plan.resolved_template_hash =
