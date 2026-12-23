@@ -2041,8 +2041,9 @@ namespace hgl::ecs
 
     uint64_t InstanceRenderPipeline::GetShadowCasterRevision()
     {
-        // Sync entity card proxies before CSM evaluates static cache invalidation
-        // so newly added/moved/disabled static entity proxies update on the same frame.
+        // Sync component batches and entity card proxies before CSM evaluates
+        // static cache invalidation so changes are visible on the same frame.
+        SyncComponents();
         entity_card_proxy_sync_.Sync(this, context_);
 
         auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
@@ -2553,6 +2554,7 @@ namespace hgl::ecs
         record.host_transform_valid = false;
         record.resolved_texture_uri = AnsiString();
         record.resolved_texture = hgl::TextureHandle{};
+        record.published_texture = hgl::TextureHandle{};
     }
 
     void InstanceRenderPipeline::RevokeComponentBatch(ComponentBatchRecord &record)
@@ -2726,6 +2728,7 @@ namespace hgl::ecs
                 out_retryable = true;
                 return false;
             }
+            record.resolved_texture = component.texture_handle;
             desired_texture = component.texture_handle;
         }
 
@@ -2779,12 +2782,125 @@ namespace hgl::ecs
             }
         }
 
-        // Candidate publication: keep the previous complete version intact until
-        // the candidate is fully built and configured.
         InstancePrimitiveType primitive = InstancePrimitiveType::Square;
         if (component.primitive == InstanceBatchPrimitive::Circle) primitive = InstancePrimitiveType::Circle;
         else if (component.primitive == InstanceBatchPrimitive::Cube) primitive = InstancePrimitiveType::Cube;
 
+        InstanceCoverageMode coverage = InstanceCoverageMode::Opaque;
+        if (component.coverage == InstanceBatchCoverage::AlphaTest) coverage = InstanceCoverageMode::AlphaTest;
+        else if (component.coverage == InstanceBatchCoverage::Dither) coverage = InstanceCoverageMode::Dither;
+        else if (component.coverage == InstanceBatchCoverage::AlphaBlend) coverage = InstanceCoverageMode::AlphaBlend;
+
+        const bool shadow_proxy_allows_cast =
+            proxy.selection != scene::render::CardShadowSelection::Disabled
+            && proxy.selection != scene::render::CardShadowSelection::SunFacingCard;
+        const bool ordinary_cast = SupportsShadowCasting(component.config)
+            && component.coverage != InstanceBatchCoverage::AlphaBlend
+            && shadow_proxy_allows_cast;
+        const bool reference_cast = component.cast_shadow
+            && SupportsReferenceViewShadowCasting(component.config)
+            && component.coverage != InstanceBatchCoverage::AlphaBlend
+            && shadow_proxy_allows_cast;
+
+        // In-place update when only rows/properties change on the same slot.
+        if (record.batch_index != UINT32_MAX && GetBatch(record.batch_index)
+         && record.batch_index < static_cast<uint32_t>(batches_.GetCount())
+         && batches_[record.batch_index]->owner_world == context_
+         && record.published_texture == desired_texture
+         && record.published_capacity >= count)
+        {
+            const scene::InstanceBatch *existing_batch = GetBatch(record.batch_index);
+            const scene::ssbo::InstanceTransformBatchConfig existing_cfg = existing_batch->GetConfig();
+            const bool same_cfg =
+                existing_cfg.orientation == component.config.orientation
+                && existing_cfg.size == component.config.size
+                && existing_cfg.mobility == component.config.mobility
+                && existing_cfg.reference_extent[0] == component.config.reference_extent[0]
+                && existing_cfg.reference_extent[1] == component.config.reference_extent[1];
+            const bool same_primitive = GetBatchPrimitive(record.batch_index) == primitive;
+            const bool old_alpha = GetBatchCoverage(record.batch_index) == InstanceCoverageMode::AlphaBlend;
+            const bool new_alpha = component.coverage == InstanceBatchCoverage::AlphaBlend;
+            if (same_cfg && same_primitive && old_alpha == new_alpha
+             && existing_batch->GetCapacity() >= needed)
+            {
+                if (record.published_count != count)
+                {
+                    ClearBatch(record.batch_index);
+                    for (uint32_t i = 0u; i < count; ++i)
+                        if (AddBatchInstance(record.batch_index, component_rows_scratch_[static_cast<int>(i)])
+                            == scene::InstanceBatch::InvalidInstanceIndex)
+                        {
+                            out_status = "in-place row upload failed";
+                            out_retryable = true;
+                            return false;
+                        }
+                }
+                else
+                {
+                    for (uint32_t i = 0u; i < count; ++i)
+                        if (!SetBatchInstance(record.batch_index, i, component_rows_scratch_[static_cast<int>(i)]))
+                        {
+                            out_status = "in-place row update failed";
+                            out_retryable = true;
+                            return false;
+                        }
+                }
+                if (!SetBatchCoverage(record.batch_index, coverage))
+                {
+                    out_status = "in-place coverage rejected";
+                    out_retryable = false;
+                    return false;
+                }
+                if (!SetBatchCastShadow(record.batch_index, reference_cast))
+                {
+                    out_status = "in-place shadow cast rejected";
+                    out_retryable = false;
+                    return false;
+                }
+                if (!SetBatchShadowReceive(record.batch_index, component.receive_shadow))
+                {
+                    out_status = "in-place shadow receive rejected";
+                    out_retryable = false;
+                    return false;
+                }
+                if ((proxy.selection != scene::render::CardShadowSelection::Inherit
+                  || proxy.exclude_self || proxy.texture.IsValid())
+                 && !SetBatchCardShadowProxy(record.batch_index, proxy))
+                {
+                    out_status = "in-place card shadow proxy rejected";
+                    out_retryable = false;
+                    return false;
+                }
+                if (component.card_shadow_only || component.shadow_exclude_self)
+                {
+                    BatchShadowState &shadow = EnsureShadowState(*batches_[record.batch_index]);
+                    if (component.card_shadow_only)
+                    {
+                        shadow.shadow_only = true;
+                        shadow.entity_card_owner = component.entity_card_owner;
+                    }
+                    if (component.shadow_exclude_self)
+                        shadow.shadow_exclude_self = true;
+                }
+                SetBatchEnabled(record.batch_index, true);
+                record.published_revision = component.requested_revision;
+                record.published_count = count;
+                record.published_capacity = needed;
+                record.host_transform_version = host_version;
+                record.presented = true;
+                record.cast_shadow_active = ordinary_cast || reference_cast;
+                record.permanent_failed = false;
+                record.permanent_failed_revision = 0u;
+                out_status = "ok";
+                if (component.cast_shadow && !record.cast_shadow_active)
+                    out_status += " (cast shadow rejected by qualification)";
+                out_retryable = true;
+                return true;
+            }
+        }
+
+        // Candidate publication: keep the previous complete version intact until
+        // the candidate is fully built and configured.
         const uint32_t candidate = CreateBatch(component.config, needed, "ECS.InstanceBatch", false, primitive);
         if (candidate == UINT32_MAX)
         {
@@ -2795,6 +2911,17 @@ namespace hgl::ecs
         batches_[candidate]->owner_world = context_;
         batches_[candidate]->source_identity = record.identity;
         batches_[candidate]->producer_kind = 1u;
+        if (component.card_shadow_only || component.shadow_exclude_self)
+        {
+            BatchShadowState &shadow = EnsureShadowState(*batches_[candidate]);
+            if (component.card_shadow_only)
+            {
+                shadow.shadow_only = true;
+                shadow.entity_card_owner = component.entity_card_owner;
+            }
+            if (component.shadow_exclude_self)
+                shadow.shadow_exclude_self = true;
+        }
 
         auto abandon_candidate = [&]() {
             if (GetBatch(candidate))
@@ -2822,10 +2949,6 @@ namespace hgl::ecs
             return false;
         }
 
-        InstanceCoverageMode coverage = InstanceCoverageMode::Opaque;
-        if (component.coverage == InstanceBatchCoverage::AlphaTest) coverage = InstanceCoverageMode::AlphaTest;
-        else if (component.coverage == InstanceBatchCoverage::Dither) coverage = InstanceCoverageMode::Dither;
-        else if (component.coverage == InstanceBatchCoverage::AlphaBlend) coverage = InstanceCoverageMode::AlphaBlend;
         if (!SetBatchCoverage(candidate, coverage))
         {
             abandon_candidate();
@@ -2834,18 +2957,6 @@ namespace hgl::ecs
             return false;
         }
 
-        // FixedPixelSize never casts; World is the only qualified size. World+World
-        // casts through the ordinary shadow path without explicit opt-in.
-        const bool shadow_proxy_allows_cast =
-            proxy.selection != scene::render::CardShadowSelection::Disabled
-            && proxy.selection != scene::render::CardShadowSelection::SunFacingCard;
-        const bool ordinary_cast = SupportsShadowCasting(component.config)
-            && component.coverage != InstanceBatchCoverage::AlphaBlend
-            && shadow_proxy_allows_cast;
-        const bool reference_cast = component.cast_shadow
-            && SupportsReferenceViewShadowCasting(component.config)
-            && component.coverage != InstanceBatchCoverage::AlphaBlend
-            && shadow_proxy_allows_cast;
         if (reference_cast && !SetBatchCastShadow(candidate, true))
         {
             abandon_candidate();
@@ -2880,6 +2991,7 @@ namespace hgl::ecs
         record.published_revision = component.requested_revision;
         record.published_count = count;
         record.published_capacity = needed;
+        record.published_texture = desired_texture;
         record.presented = true;
         record.cast_shadow_active = ordinary_cast || reference_cast;
         record.permanent_failed = false;
@@ -2889,6 +3001,28 @@ namespace hgl::ecs
             out_status += " (cast shadow rejected by qualification)";
         out_retryable = true;
         return true;
+    }
+
+    bool InstanceRenderPipeline::QueryPublishedInstanceShadowOwner(
+        const EntityID entity, const uint32_t instance_index,
+        scene::render::ShadowOwnerId &out_owner) const
+    {
+        out_owner = scene::render::kInvalidShadowOwnerId;
+        for (int i = 0; i < component_batches_.GetCount(); ++i)
+        {
+            const ComponentBatchRecord *record = component_batches_[i];
+            if (!record || record->identity.entity != entity || record->batch_index == UINT32_MAX)
+                continue;
+            const scene::InstanceBatch *batch = GetBatch(record->batch_index);
+            if (!batch)
+                continue;
+            const scene::render::ShadowOwnerId owner = batch->GetInstanceShadowOwner(instance_index);
+            if (owner == scene::render::kInvalidShadowOwnerId)
+                return false;
+            out_owner = owner;
+            return true;
+        }
+        return false;
     }
 
     void InstanceRenderPipeline::SyncComponents()
@@ -2946,7 +3080,13 @@ namespace hgl::ecs
 
             if (!component->enabled)
             {
-                RevokeComponentBatch(*record);
+                if (record->batch_index != UINT32_MAX && GetBatch(record->batch_index))
+                    SetBatchEnabled(record->batch_index, false);
+                record->presented = false;
+                component->published_revision = 0u;
+                component->published_count = 0u;
+                component->published_capacity = 0u;
+                component->cast_shadow_active = false;
                 component->status_reason = "disabled";
                 continue;
             }
@@ -2987,6 +3127,28 @@ namespace hgl::ecs
                     component->submitted = true;
                 }
                 component->status_reason = record->last_status;
+                continue;
+            }
+
+            const bool texture_unchanged =
+                record->resolved_texture_uri == component->texture_asset_uri
+                && (component->texture_asset_uri.IsEmpty()
+                    ? (record->resolved_texture == component->texture_handle)
+                    : record->resolved_texture.IsValid());
+            if (record->batch_index != UINT32_MAX && GetBatch(record->batch_index)
+             && record->published_revision == component->requested_revision
+             && record->host_transform_version == host_version
+             && texture_unchanged)
+            {
+                SetBatchEnabled(record->batch_index, true);
+                record->presented = true;
+                component->published_revision = record->published_revision;
+                component->published_count = record->published_count;
+                component->published_capacity = record->published_capacity;
+                component->cast_shadow_active = record->cast_shadow_active;
+                component->ready = true;
+                component->submitted = true;
+                component->status_reason = record->last_status.IsEmpty() ? AnsiString("ok") : record->last_status;
                 continue;
             }
 

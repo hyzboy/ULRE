@@ -9,6 +9,7 @@
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
@@ -84,6 +85,7 @@ int main()
     auto *light = world->GetSystem<LightSystem>().get();
     auto *pipeline = dynamic_cast<InstanceRenderPipeline *>(
         world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    instance_test::Harness test_batches(pipeline);
     auto *gc = world->Environment().GetGraphicsContext();
     auto *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
     auto *rtm = gc ? gc->GetRenderTargetManager() : nullptr;
@@ -163,10 +165,10 @@ int main()
         cfg.orientation = ssbo::InstanceOrientationMode::AxisLocked;
         cfg.size = ssbo::InstanceSizeMode::World;
         cfg.mobility = ssbo::InstanceBatchMobility::Static;
-        const uint32_t card_batch = pipeline->CreateBatch(
+        const uint32_t card_batch = test_batches.CreateBatch(
             cfg, 4u, "RetireCardBatch", true, InstancePrimitiveType::Square);
-        const InstanceBatch *batch = pipeline->GetBatch(card_batch);
-        ok = Check(batch && pipeline->SetBatchTextureArray(card_batch, array_handle),
+        const InstanceBatch *batch = test_batches.GetBatch(card_batch);
+        ok = Check(batch && test_batches.SetBatchTextureArray(card_batch, array_handle),
                    "card batch setup failed") && ok;
         if (ok)
         {
@@ -177,7 +179,7 @@ int main()
             row.rotation[3] = 1.0f;
             row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
             row.texture_layer = 0u;
-            ok = ok && Check(pipeline->AddBatchInstance(card_batch, row) == 0u, "card instance add failed");
+            ok = ok && Check(test_batches.AddBatchInstance(card_batch, row) == 0u, "card instance add failed");
         }
         CardShadowProxyConfig card_cfg{};
         card_cfg.selection = CardShadowSelection::SunFacingCard;
@@ -187,7 +189,7 @@ int main()
         card_cfg.alpha_cutoff = 0.5f;
         card_cfg.texture = array_handle;
         card_cfg.texture_layer = 0u;
-        ok = ok && Check(pipeline->SetBatchCardShadowProxy(card_batch, card_cfg),
+        ok = ok && Check(test_batches.SetBatchCardShadowProxy(card_batch, card_cfg),
                          "card config rejected");
     }
 

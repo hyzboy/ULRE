@@ -4,6 +4,7 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
@@ -151,6 +152,7 @@ int main()
         auto *camera = world->GetOrCreateCamera(world->CreateEntity<Entity>("AlphaCamera"));
         auto *pipeline = dynamic_cast<InstanceRenderPipeline *>(
             world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    instance_test::Harness test_batches(pipeline);
         auto *tex_mgr = host_graphics ? host_graphics->GetTextureManager() : nullptr;
         ok = Check(camera && pipeline && tex_mgr && app.GetDevice(), "camera/pipeline/device missing");
 
@@ -184,9 +186,9 @@ int main()
             cfg.orientation = ssbo::InstanceOrientationMode::World;
             cfg.size = ssbo::InstanceSizeMode::World;
 
-            const uint32_t alpha_batch = pipeline->CreateBatch(cfg, 2u, "AlphaBlend");
-            const InstanceBatch *alpha_instances = pipeline->GetBatch(alpha_batch);
-            ok = Check(alpha_instances && pipeline->SetBatchTextureArray(alpha_batch, pattern),
+            const uint32_t alpha_batch = test_batches.CreateBatch(cfg, 2u, "AlphaBlend");
+            const InstanceBatch *alpha_instances = test_batches.GetBatch(alpha_batch);
+            ok = Check(alpha_instances && test_batches.SetBatchTextureArray(alpha_batch, pattern),
                        "alpha batch setup failed") && ok;
             ssbo::InstanceTransformRow red;
             red.position[0] = 0.0f; red.position[1] = 0.0f; red.position[2] = 0.0f;
@@ -195,37 +197,37 @@ int main()
             ssbo::InstanceTransformRow blue = red;
             blue.position[1] = 4.0f;
             blue.texture_layer = 1u;
-            ok = Check(alpha_instances && pipeline->AddBatchInstance(alpha_batch, red) == 0u
-                    && pipeline->AddBatchInstance(alpha_batch, blue) == 1u, "alpha instance setup failed") && ok;
-            ok = Check(pipeline->SetBatchCoverage(alpha_batch,
+            ok = Check(alpha_instances && test_batches.AddBatchInstance(alpha_batch, red) == 0u
+                    && test_batches.AddBatchInstance(alpha_batch, blue) == 1u, "alpha instance setup failed") && ok;
+            ok = Check(test_batches.SetBatchCoverage(alpha_batch,
                         InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend),
                        "AlphaBlend coverage rejected for textured batch") && ok;
-            ok = Check(!pipeline->SetBatchShadowReceive(alpha_batch, true),
+            ok = Check(!test_batches.SetBatchShadowReceive(alpha_batch, true),
                        "AlphaBlend accepted shadow receive") && ok;
             scene::render::CardShadowProxyConfig proxy;
             proxy.selection = scene::render::CardShadowSelection::SunFacingCard;
             proxy.width = 1.0f; proxy.height = 1.0f;
             proxy.texture = pattern;
-            ok = Check(!pipeline->SetBatchCardShadowProxy(alpha_batch, proxy),
+            ok = Check(!test_batches.SetBatchCardShadowProxy(alpha_batch, proxy),
                        "AlphaBlend accepted SunFacingCard proxy") && ok;
             scene::render::CardShadowProxyConfig body_proxy = proxy;
             body_proxy.selection = scene::render::CardShadowSelection::Body;
-            ok = Check(!pipeline->SetBatchTextureArray(alpha_batch, TextureHandle{}),
+            ok = Check(!test_batches.SetBatchTextureArray(alpha_batch, TextureHandle{}),
                        "AlphaBlend accepted clearing its bound texture") && ok;
-            pipeline->ClearBatchTextureArray(alpha_batch);
-            ok = Check(!pipeline->SetBatchShadowReceive(alpha_batch, true)
-                    && !pipeline->SetBatchCardShadowProxy(alpha_batch, body_proxy),
+            test_batches.ClearBatchTextureArray(alpha_batch);
+            ok = Check(!test_batches.SetBatchShadowReceive(alpha_batch, true)
+                    && !test_batches.SetBatchCardShadowProxy(alpha_batch, body_proxy),
                        "rejected clear changed AlphaBlend state") && ok;
 
-            const uint32_t opaque_batch = pipeline->CreateBatch(cfg, 1u, "OpaqueOccluder");
-            const InstanceBatch *opaque_instances = pipeline->GetBatch(opaque_batch);
+            const uint32_t opaque_batch = test_batches.CreateBatch(cfg, 1u, "OpaqueOccluder");
+            const InstanceBatch *opaque_instances = test_batches.GetBatch(opaque_batch);
             ssbo::InstanceTransformRow green;
             green.position[0] = 0.0f; green.position[1] = 8.0f; green.position[2] = 0.0f;
             green.scale[0] = green.scale[1] = green.scale[2] = 0.35f;
             green.texture_layer = 2u;
-            ok = Check(opaque_instances && pipeline->SetBatchTextureArray(opaque_batch, pattern)
-                    && pipeline->AddBatchInstance(opaque_batch, green) == 0u, "opaque occluder setup failed") && ok;
-            pipeline->SetBatchEnabled(opaque_batch, false);
+            ok = Check(opaque_instances && test_batches.SetBatchTextureArray(opaque_batch, pattern)
+                    && test_batches.AddBatchInstance(opaque_batch, green) == 0u, "opaque occluder setup failed") && ok;
+            test_batches.SetBatchEnabled(opaque_batch, false);
 
             TargetPassRequest req{};
             req.target = target;
@@ -250,7 +252,7 @@ int main()
             if (!NearRgb(rgb, 0.251f, 0.0f, 0.502f))
                 GLogError("[InstanceAlphaBlendGPU] first rgb=(%.3f,%.3f,%.3f)", rgb[0], rgb[1], rgb[2]);
 
-            pipeline->SetBatchEnabled(opaque_batch, true);
+            test_batches.SetBatchEnabled(opaque_batch, true);
             render();
             ok = Check(ReadPixel(target, 64u, 64u, rgb), "occluded read failed") && ok;
             ok = Check(NearRgb(rgb, 0.0f, 1.0f, 0.0f), "opaque front object was blended/overwritten") && ok;
@@ -260,7 +262,7 @@ int main()
             ok = Check(NearRgb(rgb, 0.251f, 0.0f, 0.502f),
                        "opaque depth did not isolate transparent region") && ok;
 
-            pipeline->SetBatchEnabled(opaque_batch, false);
+            test_batches.SetBatchEnabled(opaque_batch, false);
             camera->position = math::Vector3f(0.0f, -20.0f, 0.0f);
             camera->yaw = 90.0f;
             camera->pitch = 0.0f;
@@ -275,7 +277,7 @@ int main()
 
             // Replacing the texture must keep AlphaBlend active and use the new layers:
             // camera from -Y sees green layer 0 near and magenta layer 1 far.
-            ok = Check(pipeline->SetBatchTextureArray(alpha_batch, replacement_pattern),
+            ok = Check(test_batches.SetBatchTextureArray(alpha_batch, replacement_pattern),
                        "AlphaBlend rejected replacement texture") && ok;
             render();
             ok = Check(ReadPixel(target, 64u, 64u, rgb), "replacement blend read failed") && ok;
@@ -283,29 +285,29 @@ int main()
                        "replacement broke AlphaBlend coverage or retained stale texture") && ok;
             if (!NearRgb(rgb, 0.251f, 0.502f, 0.251f))
                 GLogError("[InstanceAlphaBlendGPU] replacement rgb=(%.3f,%.3f,%.3f)", rgb[0], rgb[1], rgb[2]);
-            ok = Check(!pipeline->SetBatchShadowReceive(alpha_batch, true)
-                    && !pipeline->SetBatchCardShadowProxy(alpha_batch, body_proxy),
+            ok = Check(!test_batches.SetBatchShadowReceive(alpha_batch, true)
+                    && !test_batches.SetBatchCardShadowProxy(alpha_batch, body_proxy),
                        "valid texture replacement reset AlphaBlend coverage") && ok;
 
             // Clearing requires explicit Opaque and receive-off preconditions.
-            ok = Check(pipeline->SetBatchCoverage(alpha_batch,
+            ok = Check(test_batches.SetBatchCoverage(alpha_batch,
                         InstanceRenderPipeline::InstanceCoverageMode::Opaque)
-                    && pipeline->SetBatchShadowReceive(alpha_batch, true),
+                    && test_batches.SetBatchShadowReceive(alpha_batch, true),
                        "opaque receiver setup before clear failed") && ok;
-            ok = Check(!pipeline->SetBatchTextureArray(alpha_batch, TextureHandle{}),
+            ok = Check(!test_batches.SetBatchTextureArray(alpha_batch, TextureHandle{}),
                        "shadow-receiving batch accepted clearing its texture") && ok;
-            pipeline->ClearBatchTextureArray(alpha_batch);
-            ok = Check(pipeline->GetBatchShadowReceive(alpha_batch),
+            test_batches.ClearBatchTextureArray(alpha_batch);
+            ok = Check(test_batches.GetBatchShadowReceive(alpha_batch),
                        "rejected clear reset shadow receive or texture state") && ok;
-            ok = Check(pipeline->SetBatchShadowReceive(alpha_batch, false)
-                    && pipeline->SetBatchTextureArray(alpha_batch, TextureHandle{}),
+            ok = Check(test_batches.SetBatchShadowReceive(alpha_batch, false)
+                    && test_batches.SetBatchTextureArray(alpha_batch, TextureHandle{}),
                        "unreferenced opaque batch rejected clear") && ok;
-            ok = Check(!pipeline->SetBatchCoverage(alpha_batch,
+            ok = Check(!test_batches.SetBatchCoverage(alpha_batch,
                         InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
                        "cleared batch still exposed a bound texture") && ok;
 
-            const uint32_t untextured = pipeline->CreateBatch(cfg, 1u, "UntexturedAlpha");
-            ok = Check(untextured != UINT32_MAX && !pipeline->SetBatchCoverage(untextured,
+            const uint32_t untextured = test_batches.CreateBatch(cfg, 1u, "UntexturedAlpha");
+            ok = Check(untextured != UINT32_MAX && !test_batches.SetBatchCoverage(untextured,
                         InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend),
                        "untextured batch accepted AlphaBlend") && ok;
         }

@@ -4,6 +4,7 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/render/InstanceTransformMath.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
@@ -23,6 +24,8 @@ using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::render::vulkan;
 using namespace hgl::world;
+
+static instance_test::Harness g_test_batches;
 
 namespace
 {
@@ -159,10 +162,10 @@ namespace
                     orientation_names[oi] + "/" + (fixed ? "Fixed" : "World");
         g_current_case = case_name.c_str();
 
-        const uint32_t batch_index = pipeline->CreateBatch(config, 1u, case_name, true, primitive);
+        const uint32_t batch_index = g_test_batches.CreateBatch(config, 1u, case_name, true, primitive);
         if (!Check(batch_index != UINT32_MAX, "CreateBatch failed"))
             return false;
-        const InstanceBatch *batch = pipeline->GetBatch(batch_index);
+        const InstanceBatch *batch = g_test_batches.GetBatch(batch_index);
         if (!Check(batch != nullptr, "instance batch missing"))
             return false;
 
@@ -190,7 +193,7 @@ namespace
             row.rotation[3] = 0.0f;
         }
 
-        if (!Check(pipeline->AddBatchInstance(batch_index, row) == 0u, "AddInstance failed"))
+        if (!Check(g_test_batches.AddBatchInstance(batch_index, row) == 0u, "AddInstance failed"))
             return false;
 
         TargetPassRequest req{};
@@ -239,7 +242,7 @@ namespace
                       expected.min_x, expected.max_x, expected_height);
         }
 
-        pipeline->SetBatchEnabled(batch_index, false);
+        g_test_batches.SetBatchEnabled(batch_index, false);
         return ok;
     }
 
@@ -249,29 +252,29 @@ namespace
         ssbo::InstanceTransformBatchConfig config{};
         config.orientation = ssbo::InstanceOrientationMode::World;
         config.size = ssbo::InstanceSizeMode::World;
-        const uint32_t index = pipeline->CreateBatch(config, 2u, "LifecycleProbe", true);
+        const uint32_t index = g_test_batches.CreateBatch(config, 2u, "LifecycleProbe", true);
         if (!Check(index != UINT32_MAX, "lifecycle CreateBatch failed"))
             return false;
-        const InstanceRenderPipeline::BatchHandle handle = pipeline->GetBatchHandle(index);
+        const InstanceRenderPipeline::BatchHandle handle = g_test_batches.GetBatchHandle(index);
         ssbo::InstanceTransformRow row;
         row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
-        bool ok = Check(handle.IsValid() && pipeline->IsBatchHandleValid(handle),
+        bool ok = Check(handle.IsValid() && g_test_batches.IsBatchHandleValid(handle),
                         "lifecycle initial handle invalid");
-        ok = Check(pipeline->AddBatchInstance(index, row) == 0u, "lifecycle AddInstance failed") && ok;
-        ok = Check(pipeline->DestroyBatch(index), "lifecycle DestroyBatch failed") && ok;
-        ok = Check(pipeline->GetBatch(index) == nullptr, "destroyed batch still visible") && ok;
-        ok = Check(!pipeline->IsBatchHandleValid(handle), "destroyed batch handle still valid") && ok;
-        ok = Check(pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex,
+        ok = Check(g_test_batches.AddBatchInstance(index, row) == 0u, "lifecycle AddInstance failed") && ok;
+        ok = Check(g_test_batches.DestroyBatch(index), "lifecycle DestroyBatch failed") && ok;
+        ok = Check(g_test_batches.GetBatch(index) == nullptr, "destroyed batch still visible") && ok;
+        ok = Check(!g_test_batches.IsBatchHandleValid(handle), "destroyed batch handle still valid") && ok;
+        ok = Check(g_test_batches.AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex,
                    "destroyed batch accepted AddBatchInstance") && ok;
-        ok = Check(!pipeline->DestroyBatch(index), "double DestroyBatch accepted") && ok;
-        const uint32_t reused_index = pipeline->CreateBatch(config, 2u, "LifecycleReuse", true);
+        ok = Check(!g_test_batches.DestroyBatch(index), "double DestroyBatch accepted") && ok;
+        const uint32_t reused_index = g_test_batches.CreateBatch(config, 2u, "LifecycleReuse", true);
         ok = Check(reused_index == index, "destroyed batch slot was not reused") && ok;
-        const InstanceRenderPipeline::BatchHandle reused_handle = pipeline->GetBatchHandle(reused_index);
+        const InstanceRenderPipeline::BatchHandle reused_handle = g_test_batches.GetBatchHandle(reused_index);
         ok = Check(reused_handle.IsValid() && reused_handle.generation != handle.generation
-                && !pipeline->IsBatchHandleValid(handle)
-                && pipeline->IsBatchHandleValid(reused_handle),
+                && !g_test_batches.IsBatchHandleValid(handle)
+                && g_test_batches.IsBatchHandleValid(reused_handle),
                    "reused batch generation did not invalidate old handle") && ok;
-        ok = Check(pipeline->DestroyBatch(reused_index), "reused batch DestroyBatch failed") && ok;
+        ok = Check(g_test_batches.DestroyBatch(reused_index), "reused batch DestroyBatch failed") && ok;
         return ok;
     }
 
@@ -290,11 +293,11 @@ namespace
         initial_config.orientation = ssbo::InstanceOrientationMode::World;
         initial_config.size = ssbo::InstanceSizeMode::World;
 
-        const uint32_t batch_index = pipeline->CreateBatch(
+        const uint32_t batch_index = g_test_batches.CreateBatch(
             initial_config, 1u, g_current_case, true, InstancePrimitiveType::Square);
         if (!Check(batch_index != UINT32_MAX, "reconfigure CreateBatch failed"))
             return false;
-        const InstanceBatch *batch = pipeline->GetBatch(batch_index);
+        const InstanceBatch *batch = g_test_batches.GetBatch(batch_index);
         if (!Check(batch != nullptr, "reconfigure instance batch missing"))
             return false;
 
@@ -305,7 +308,7 @@ namespace
         row.scale[0] = row.scale[1] = row.scale[2] = 0.75f;
         row.pixel_size[0] = 64.0f;
         row.pixel_size[1] = 40.0f;
-        if (!Check(pipeline->AddBatchInstance(batch_index, row) == 0u, "reconfigure initial AddInstance failed"))
+        if (!Check(g_test_batches.AddBatchInstance(batch_index, row) == 0u, "reconfigure initial AddInstance failed"))
             return false;
 
         TargetPassRequest req{};
@@ -327,9 +330,9 @@ namespace
         ssbo::InstanceTransformBatchConfig reconfigured = initial_config;
         reconfigured.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
         reconfigured.size = ssbo::InstanceSizeMode::FixedPixelSize;
-        ok = Check(pipeline->ReleaseBatchGPU(batch_index, "shader mode reconfigure probe")
-                   && pipeline->ConfigureBatch(batch_index, reconfigured, 1u)
-                   && pipeline->AddBatchInstance(batch_index, row) == 0u,
+        ok = Check(g_test_batches.ReleaseBatchGPU(batch_index, "shader mode reconfigure probe")
+                   && g_test_batches.ConfigureBatch(batch_index, reconfigured, 1u)
+                   && g_test_batches.AddBatchInstance(batch_index, row) == 0u,
                    "reconfigure ReleaseGPU/Configure/AddInstance failed");
         if (!ok)
             return false;
@@ -364,7 +367,7 @@ namespace
         ok = Check(std::abs(actual_center_x - expected_center_x) <= kTolerancePx,
                    "reconfigured horizontal center mismatch") && ok;
 
-        pipeline->SetBatchEnabled(batch_index, false);
+        g_test_batches.SetBatchEnabled(batch_index, false);
         return ok;
     }
 }
@@ -404,6 +407,7 @@ int main()
         ok = Check(camera != nullptr, "camera creation failed");
         auto *pipeline = dynamic_cast<InstanceRenderPipeline *>(
             world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    g_test_batches.Bind(pipeline);
         ok = Check(pipeline != nullptr, "instance pipeline missing") && ok;
 
         if (ok)
@@ -487,3 +491,4 @@ int main()
         GLogInfo(u8"=== TestInstanceTransformGPU passed ===");
     return ok ? 0 : 1;
 }
+

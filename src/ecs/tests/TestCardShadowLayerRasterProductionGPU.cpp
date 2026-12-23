@@ -9,6 +9,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
@@ -32,22 +33,7 @@ using namespace hgl::scene;
 using namespace hgl::scene::render;
 using namespace hgl::render::vulkan;
 
-namespace hgl::ecs
-{
-    struct InstanceRenderPipelineTestAccess
-    {
-        static void SetBatchEntityCardOwner(InstanceRenderPipeline *pipeline,
-                                            uint32_t index,
-                                            ShadowOwnerId owner)
-        {
-            if (!pipeline || index >= static_cast<uint32_t>(pipeline->batches_.GetCount()))
-                return;
-            auto &shadow = pipeline->EnsureShadowState(*pipeline->batches_[index]);
-            shadow.shadow_only = true;
-            shadow.entity_card_owner = owner;
-        }
-    };
-}
+
 
 namespace
 {
@@ -191,6 +177,7 @@ int main()
 
     auto *pipeline = dynamic_cast<InstanceRenderPipeline *>(
         world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    instance_test::Harness test_batches(pipeline);
     auto *light = world->GetSystem<LightSystem>().get();
     ok = Check(pipeline && light, "instance pipeline or light system missing") && ok;
 
@@ -268,11 +255,11 @@ int main()
         cfg.orientation = ssbo::InstanceOrientationMode::AxisLocked;
         cfg.size = ssbo::InstanceSizeMode::World;
         cfg.mobility = ssbo::InstanceBatchMobility::Static;
-        const uint32_t index = pipeline->CreateBatch(cfg, 4u, "CardLayerRasterBatch", true,
+        const uint32_t index = test_batches.CreateBatch(cfg, 4u, "CardLayerRasterBatch", true,
                                                      InstancePrimitiveType::Square);
         if (index == UINT32_MAX)
             return UINT32_MAX;
-        if (!pipeline->SetBatchTextureArray(index, array_handle))
+        if (!test_batches.SetBatchTextureArray(index, array_handle))
             return UINT32_MAX;
         CardShadowProxyConfig card;
         card.selection = CardShadowSelection::SunFacingCard;
@@ -282,20 +269,20 @@ int main()
         card.alpha_cutoff = cutoff;
         card.texture = array_handle;
         card.texture_layer = texture_layer;
-        if (!pipeline->SetBatchCardShadowProxy(index, card))
+        if (!test_batches.SetBatchCardShadowProxy(index, card))
             return UINT32_MAX;
         return index;
     };
 
     auto add_instance = [&](uint32_t batch_index, float x, float y, float z, uint32_t texture_layer)
     {
-        const InstanceBatch *b = pipeline->GetBatch(batch_index);
+        const InstanceBatch *b = test_batches.GetBatch(batch_index);
         ssbo::InstanceTransformRow row;
         row.position[0] = x;
         row.position[1] = y;
         row.position[2] = z;
         row.texture_layer = texture_layer;
-        return b && pipeline->AddBatchInstance(batch_index, row) != InstanceBatch::InvalidInstanceIndex;
+        return b && test_batches.AddBatchInstance(batch_index, row) != InstanceBatch::InvalidInstanceIndex;
     };
 
     auto render_layers = [&]() -> bool
@@ -351,8 +338,8 @@ int main()
                    "same-owner batches creation failed") && ok;
         if (ok)
         {
-            InstanceRenderPipelineTestAccess::SetBatchEntityCardOwner(pipeline, far_hole_batch, kSharedOwner);
-            InstanceRenderPipelineTestAccess::SetBatchEntityCardOwner(pipeline, near_hole_batch, kSharedOwner);
+            test_batches.SetBatchEntityCardOwner(far_hole_batch, kSharedOwner);
+            test_batches.SetBatchEntityCardOwner(near_hole_batch, kSharedOwner);
             ok = Check(add_instance(far_hole_batch, 0.0f, 0.0f, 0.0f, 0u)
                     && add_instance(near_hole_batch, 0.0f, 0.5f, 0.0f, 0u),
                        "same-owner instance setup failed") && ok;
@@ -361,8 +348,8 @@ int main()
     LayerData far_only, near_only, both_same;
     if (ok)
     {
-        pipeline->SetBatchEnabled(far_hole_batch, true);
-        pipeline->SetBatchEnabled(near_hole_batch, false);
+        test_batches.SetBatchEnabled(far_hole_batch, true);
+        test_batches.SetBatchEnabled(near_hole_batch, false);
         ok = render_layers() && ReadLayerPair(targets, far_only, l2) && ok;
         ok = Check(CountNonZeroOwners(far_only) > 0u
                 && AllNonZeroOwnersEqual(far_only, kSharedOwner)
@@ -384,15 +371,15 @@ int main()
         else
             ok = Check(false, "far card produced no owner pixels") && ok;
 
-        pipeline->SetBatchEnabled(far_hole_batch, false);
-        pipeline->SetBatchEnabled(near_hole_batch, true);
+        test_batches.SetBatchEnabled(far_hole_batch, false);
+        test_batches.SetBatchEnabled(near_hole_batch, true);
         ok = render_layers() && ReadLayerPair(targets, near_only, l2) && ok;
         ok = Check(CountNonZeroOwners(near_only) == CountNonZeroOwners(far_only)
                 && AllNonZeroOwnersEqual(near_only, kSharedOwner),
                    "near same-owner layer state invalid") && ok;
 
-        pipeline->SetBatchEnabled(far_hole_batch, true);
-        pipeline->SetBatchEnabled(near_hole_batch, true);
+        test_batches.SetBatchEnabled(far_hole_batch, true);
+        test_batches.SetBatchEnabled(near_hole_batch, true);
         ok = render_layers() && ReadLayerPair(targets, both_same, l2) && ok;
         ok = Check(CountNonZeroOwners(both_same) == CountNonZeroOwners(near_only)
                 && AllNonZeroOwnersEqual(both_same, kSharedOwner)
@@ -418,8 +405,8 @@ int main()
             ok = Check(near_only.depths[sample] > far_only.depths[sample],
                        "reversed-Z nearer depth ordering not observed") && ok;
         }
-        pipeline->SetBatchEnabled(far_hole_batch, false);
-        pipeline->SetBatchEnabled(near_hole_batch, false);
+        test_batches.SetBatchEnabled(far_hole_batch, false);
+        test_batches.SetBatchEnabled(near_hole_batch, false);
     }
 
     // 3) Different owners: nearest owner in Layer1, nearest distinct owner in
@@ -444,23 +431,23 @@ int main()
                     && add_instance(order_b_near, 0.0f, 0.5f, 0.0f, 1u)
                     && add_instance(order_b_far, 0.0f, 0.0f, 0.0f, 1u),
                        "different-owner instance setup failed") && ok;
-            a_far_owner = pipeline->GetBatch(order_a_far)->GetInstanceShadowOwner(0u);
-            a_near_owner = pipeline->GetBatch(order_a_near)->GetInstanceShadowOwner(0u);
-            b_near_owner = pipeline->GetBatch(order_b_near)->GetInstanceShadowOwner(0u);
-            b_far_owner = pipeline->GetBatch(order_b_far)->GetInstanceShadowOwner(0u);
+            a_far_owner = test_batches.GetInstanceShadowOwner(order_a_far, 0u);
+            a_near_owner = test_batches.GetInstanceShadowOwner(order_a_near, 0u);
+            b_near_owner = test_batches.GetInstanceShadowOwner(order_b_near, 0u);
+            b_far_owner = test_batches.GetInstanceShadowOwner(order_b_far, 0u);
             ok = Check(a_far_owner && a_near_owner && b_near_owner && b_far_owner
                     && a_far_owner != a_near_owner && b_near_owner != b_far_owner,
                        "instance owners invalid") && ok;
-            pipeline->SetBatchEnabled(order_a_far, false);
-            pipeline->SetBatchEnabled(order_a_near, false);
-            pipeline->SetBatchEnabled(order_b_near, false);
-            pipeline->SetBatchEnabled(order_b_far, false);
+            test_batches.SetBatchEnabled(order_a_far, false);
+            test_batches.SetBatchEnabled(order_a_near, false);
+            test_batches.SetBatchEnabled(order_b_near, false);
+            test_batches.SetBatchEnabled(order_b_far, false);
         }
     }
     if (ok)
     {
-        pipeline->SetBatchEnabled(order_a_far, true);
-        pipeline->SetBatchEnabled(order_a_near, true);
+        test_batches.SetBatchEnabled(order_a_far, true);
+        test_batches.SetBatchEnabled(order_a_near, true);
         ok = render_layers() && ReadLayerPair(targets, order_ab, order_ab_l2) && ok;
         ok = Check(CountNonZeroOwners(order_ab) > 0u
                 && CountNonZeroOwners(order_ab_l2) == CountNonZeroOwners(order_ab)
@@ -477,10 +464,10 @@ int main()
             }
         ok = Check(depths_ok, "order A->B depth layering wrong") && ok;
 
-        pipeline->SetBatchEnabled(order_a_far, false);
-        pipeline->SetBatchEnabled(order_a_near, false);
-        pipeline->SetBatchEnabled(order_b_near, true);
-        pipeline->SetBatchEnabled(order_b_far, true);
+        test_batches.SetBatchEnabled(order_a_far, false);
+        test_batches.SetBatchEnabled(order_a_near, false);
+        test_batches.SetBatchEnabled(order_b_near, true);
+        test_batches.SetBatchEnabled(order_b_far, true);
         ok = render_layers() && ReadLayerPair(targets, order_ba, order_ba_l2) && ok;
         ok = Check(CountNonZeroOwners(order_ba) == CountNonZeroOwners(order_ab)
                 && CountNonZeroOwners(order_ba_l2) == CountNonZeroOwners(order_ba)
@@ -505,8 +492,8 @@ int main()
             }
         }
         ok = Check(masks_equal, "reverse draw order changed occlusion result") && ok;
-        pipeline->SetBatchEnabled(order_b_near, false);
-        pipeline->SetBatchEnabled(order_b_far, false);
+        test_batches.SetBatchEnabled(order_b_near, false);
+        test_batches.SetBatchEnabled(order_b_far, false);
     }
 
     // 4) Equal-depth different owners: both layers must hold distinct owners at
@@ -523,10 +510,10 @@ int main()
             ok = Check(add_instance(equal_first, 0.0f, 0.25f, 0.0f, 1u)
                     && add_instance(equal_second, 0.0f, 0.25f, 0.0f, 1u),
                        "equal-depth instance setup failed") && ok;
-            ShadowOwnerId e1 = pipeline->GetBatch(equal_first)->GetInstanceShadowOwner(0u);
-            ShadowOwnerId e2 = pipeline->GetBatch(equal_second)->GetInstanceShadowOwner(0u);
-            pipeline->SetBatchEnabled(equal_first, true);
-            pipeline->SetBatchEnabled(equal_second, true);
+            ShadowOwnerId e1 = test_batches.GetInstanceShadowOwner(equal_first, 0u);
+            ShadowOwnerId e2 = test_batches.GetInstanceShadowOwner(equal_second, 0u);
+            test_batches.SetBatchEnabled(equal_first, true);
+            test_batches.SetBatchEnabled(equal_second, true);
             ok = render_layers() && ReadLayerPair(targets, l1, l2) && ok;
             ok = Check(CountNonZeroOwners(l1) > 0u
                     && CountNonZeroOwners(l2) == CountNonZeroOwners(l1),
@@ -545,8 +532,8 @@ int main()
             }
             ok = Check(owners_ok && equal_ok,
                        "equal-depth owners/depths not preserved as two layers") && ok;
-            pipeline->SetBatchEnabled(equal_first, false);
-            pipeline->SetBatchEnabled(equal_second, false);
+            test_batches.SetBatchEnabled(equal_first, false);
+            test_batches.SetBatchEnabled(equal_second, false);
         }
     }
 
@@ -560,7 +547,7 @@ int main()
                    "cutoff batch setup failed") && ok;
         if (ok)
         {
-            pipeline->SetBatchEnabled(cutoff_batch, true);
+            test_batches.SetBatchEnabled(cutoff_batch, true);
             ok = render_layers() && ReadLayerPair(targets, l1, l2) && ok;
             ok = Check(CountNonZeroOwners(l1) == 0u && CountNonZeroOwners(l2) == 0u,
                        "alpha 0.4 passed cutoff 0.5") && ok;
@@ -573,12 +560,12 @@ int main()
             card.alpha_cutoff = 0.25f;
             card.texture = array_handle;
             card.texture_layer = 2u;
-            ok = Check(pipeline->SetBatchCardShadowProxy(cutoff_batch, card),
+            ok = Check(test_batches.SetBatchCardShadowProxy(cutoff_batch, card),
                        "cutoff 0.25 config rejected") && ok;
             ok = render_layers() && ReadLayerPair(targets, l1, l2) && ok;
             ok = Check(CountNonZeroOwners(l1) > 0u && CountNonZeroOwners(l2) == 0u,
                        "alpha 0.4 did not pass configured cutoff 0.25") && ok;
-            pipeline->SetBatchEnabled(cutoff_batch, false);
+            test_batches.SetBatchEnabled(cutoff_batch, false);
         }
     }
 

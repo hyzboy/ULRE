@@ -6,6 +6,7 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/module/TextureManager.h>
@@ -114,6 +115,7 @@ int main()
         EnsureCoreEcsSystems(world, world->Environment().GetRenderTarget());
         InstanceRenderPipeline *pipeline = dynamic_cast<InstanceRenderPipeline *>(
             world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    instance_test::Harness test_batches(pipeline);
         auto *graphics = world ? world->Environment().GetGraphicsContext() : nullptr;
         auto *rtm = graphics ? graphics->GetRenderTargetManager() : nullptr;
         auto *camera_system = world ? world->GetSystem<CameraSystem>().get() : nullptr;
@@ -250,29 +252,29 @@ int main()
                 world_cfg.orientation = static_cast<InstanceOrientationMode>(oi);
                 world_cfg.size = InstanceSizeMode::World;
                 world_cfg.mobility = InstanceBatchMobility::Dynamic;
-                world_batches[oi] = pipeline->CreateBatch(world_cfg, 1u, "ReferenceShadow.World",
+                world_batches[oi] = test_batches.CreateBatch(world_cfg, 1u, "ReferenceShadow.World",
                                                            false, InstancePrimitiveType::Cube);
-                const InstanceBatch *world_batch = pipeline->GetBatch(world_batches[oi]);
+                const InstanceBatch *world_batch = test_batches.GetBatch(world_batches[oi]);
                 InstanceTransformBatchConfig fixed_cfg = world_cfg;
                 fixed_cfg.size = InstanceSizeMode::FixedPixelSize;
-                fixed_batches[oi] = pipeline->CreateBatch(fixed_cfg, 1u, "ReferenceShadow.Fixed",
+                fixed_batches[oi] = test_batches.CreateBatch(fixed_cfg, 1u, "ReferenceShadow.Fixed",
                                                            false, InstancePrimitiveType::Cube);
-                const InstanceBatch *fixed_batch = pipeline->GetBatch(fixed_batches[oi]);
+                const InstanceBatch *fixed_batch = test_batches.GetBatch(fixed_batches[oi]);
                 ok = Check(world_batch && fixed_batch
-                        && pipeline->AddBatchInstance(world_batches[oi], row) == 0u
-                        && pipeline->AddBatchInstance(fixed_batches[oi], row) == 0u,
+                        && test_batches.AddBatchInstance(world_batches[oi], row) == 0u
+                        && test_batches.AddBatchInstance(fixed_batches[oi], row) == 0u,
                            "instance batch setup failed") && ok;
             }
             face_index = world_batches[1];
-            face_batch = pipeline->GetBatch(face_index);
-            ok = Check(face_batch && pipeline->SetBatchCastShadow(face_index, true),
+            face_batch = test_batches.GetBatch(face_index);
+            ok = Check(face_batch && test_batches.SetBatchCastShadow(face_index, true),
                        "FaceCamera world-size opt-in failed") && ok;
         }
 
         if (ok)
         {
             update_reference_row();
-            pipeline->SetBatchEnabled(face_index, true);
+            test_batches.SetBatchEnabled(face_index, true);
             ok = Check(render_shadow(reference), "initial valid reference render failed") && ok;
             ok = CountDepth(depth_target, true,
                             "valid FaceCamera reference shadow was not drawn") && ok;
@@ -359,8 +361,8 @@ int main()
         // Return to a perspective reference for orientation eligibility checks.
         if (ok)
         {
-            pipeline->SetBatchEnabled(face_index, false);
-            pipeline->SetBatchCastShadow(face_index, false);
+            test_batches.SetBatchEnabled(face_index, false);
+            test_batches.SetBatchCastShadow(face_index, false);
             reference->custom_matrices = false;
             reference->position = math::Vector3f(0.0f, -8.0f, 1.0f);
             reference->yaw = 90.0f;
@@ -375,21 +377,21 @@ int main()
             for (uint32_t oi = 1u; oi < 5u && ok; ++oi)
             {
                 const uint32_t index = world_batches[oi];
-                pipeline->SetBatchEnabled(index, true);
+                test_batches.SetBatchEnabled(index, true);
                 ok = Check(render_shadow(reference), "orientation default render failed") && ok;
                 ok = CountDepth(depth_target, false,
                                 "view-dependent World-size caster was enabled by default") && ok;
-                ok = Check(pipeline->SetBatchCastShadow(index, true),
+                ok = Check(test_batches.SetBatchCastShadow(index, true),
                            "view-dependent World-size orientation rejected opt-in") && ok;
                 ok = Check(render_shadow(reference), "orientation enabled render failed") && ok;
                 ok = CountDepth(depth_target, true,
                                 "view-dependent World-size orientation wrote no shadow") && ok;
-                ok = Check(pipeline->SetBatchCastShadow(index, false),
+                ok = Check(test_batches.SetBatchCastShadow(index, false),
                            "view-dependent caster did not disable") && ok;
                 ok = Check(render_shadow(reference), "orientation disabled render failed") && ok;
                 ok = CountDepth(depth_target, false,
                                 "disabled view-dependent World-size caster still cast") && ok;
-                pipeline->SetBatchEnabled(index, false);
+                test_batches.SetBatchEnabled(index, false);
             }
 
             // FixedPixelSize never probes or writes shadow depth, for every
@@ -406,22 +408,22 @@ int main()
             {
                 const uint32_t index = fixed_batches[oi];
                 CardShadowProxyConfig actual{};
-                ok = Check(!pipeline->SetBatchCastShadow(index, true),
+                ok = Check(!test_batches.SetBatchCastShadow(index, true),
                            "FixedPixelSize accepted caster opt-in") && ok;
-                ok = Check(!pipeline->SetBatchCardShadowProxy(index, fixed_card)
-                        && pipeline->GetBatchCardShadowProxy(index, actual)
+                ok = Check(!test_batches.SetBatchCardShadowProxy(index, fixed_card)
+                        && test_batches.GetBatchCardShadowProxy(index, actual)
                         && actual.selection == CardShadowSelection::Inherit,
                            "FixedPixelSize accepted SunFacingCard proxy or changed initial config") && ok;
-                ok = Check(pipeline->SetBatchCardShadowProxy(index, disabled_card)
-                        && !pipeline->SetBatchCardShadowProxy(index, fixed_card)
-                        && pipeline->GetBatchCardShadowProxy(index, actual)
+                ok = Check(test_batches.SetBatchCardShadowProxy(index, disabled_card)
+                        && !test_batches.SetBatchCardShadowProxy(index, fixed_card)
+                        && test_batches.GetBatchCardShadowProxy(index, actual)
                         && actual.selection == CardShadowSelection::Disabled,
                            "rejected FixedPixelSize proxy did not retain previous config") && ok;
-                pipeline->SetBatchEnabled(index, true);
+                test_batches.SetBatchEnabled(index, true);
                 ok = Check(render_shadow(reference), "fixed-pixel render failed") && ok;
                 ok = CountDepth(depth_target, false,
                                 "FixedPixelSize billboard wrote shadow depth") && ok;
-                pipeline->SetBatchEnabled(index, false);
+                test_batches.SetBatchEnabled(index, false);
             }
         }
 
@@ -433,9 +435,9 @@ int main()
             card_cfg.orientation = InstanceOrientationMode::AxisLocked;
             card_cfg.size = InstanceSizeMode::World;
             card_cfg.mobility = InstanceBatchMobility::Dynamic;
-            const uint32_t card_index = pipeline->CreateBatch(
+            const uint32_t card_index = test_batches.CreateBatch(
                 card_cfg, 1u, "FixedPixelProxyConfigureProbe", true, InstancePrimitiveType::Square);
-            const InstanceBatch *card_batch = pipeline->GetBatch(card_index);
+            const InstanceBatch *card_batch = test_batches.GetBatch(card_index);
             CardShadowProxyConfig card_proxy{};
             card_proxy.selection = CardShadowSelection::SunFacingCard;
             card_proxy.width = 3.0f;
@@ -447,8 +449,8 @@ int main()
             card_row.scale[0] = card_row.scale[1] = card_row.scale[2] = 1.5f;
             card_row.pixel_size[0] = 56.0f;
             card_row.pixel_size[1] = 38.0f;
-            ok = Check(card_batch && pipeline->AddBatchInstance(card_index, card_row) == 0u
-                    && pipeline->SetBatchCardShadowProxy(card_index, card_proxy),
+            ok = Check(card_batch && test_batches.AddBatchInstance(card_index, card_row) == 0u
+                    && test_batches.SetBatchCardShadowProxy(card_index, card_proxy),
                        "World-size card proxy probe setup failed") && ok;
             if (ok)
             {
@@ -458,14 +460,14 @@ int main()
 
                 InstanceTransformBatchConfig fixed_card_cfg = card_cfg;
                 fixed_card_cfg.size = InstanceSizeMode::FixedPixelSize;
-                ok = Check(!pipeline->ConfigureBatch(card_index, fixed_card_cfg, 1u),
+                ok = Check(!test_batches.ConfigureBatch(card_index, fixed_card_cfg, 1u),
                            "card batch accepted reconfiguration to FixedPixelSize") && ok;
                 ok = Check(card_batch->GetConfig().size == InstanceSizeMode::World,
                            "rejected card batch reconfiguration changed config") && ok;
                 ok = Check(render_shadow(reference), "rejected reconfigure card render failed") && ok;
                 ok = CountDepth(depth_target, true,
                                 "rejected FixedPixelSize card reconfiguration changed shadow depth") && ok;
-                pipeline->SetBatchEnabled(card_index, false);
+                test_batches.SetBatchEnabled(card_index, false);
             }
         }
 
@@ -473,8 +475,8 @@ int main()
         // never borrow the active light camera as a fallback.
         if (ok)
         {
-            pipeline->SetBatchEnabled(face_index, true);
-            ok = Check(pipeline->SetBatchCastShadow(face_index, true),
+            test_batches.SetBatchEnabled(face_index, true);
+            ok = Check(test_batches.SetBatchCastShadow(face_index, true),
                        "reference fallback probe opt-in failed") && ok;
             ok = Check(render_shadow(nullptr), "render without reference failed") && ok;
             ok = CountDepth(depth_target, false,

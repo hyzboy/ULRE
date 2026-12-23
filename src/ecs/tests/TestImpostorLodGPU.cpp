@@ -252,7 +252,7 @@ namespace
         ok = Check(batch.IsValid() && batch.GetBatchIndex() != UINT32_MAX, "batch init failed") && ok;
         const glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f));
         ok = Check(batch.AddInstance(model) == 0u, "add billboard instance") && ok;
-        ok = Check(!pipeline->GetBatchCastShadow(batch.GetBatchIndex()),
+        ok = Check(!batch.IsPipelineBatchCastShadow(batch.GetBatchIndex()),
                    "fixed billboard batch must not cast shadow") && ok;
 
         Entity *model_entity = world->CreateEntity<Entity>("LodOriginalModel");

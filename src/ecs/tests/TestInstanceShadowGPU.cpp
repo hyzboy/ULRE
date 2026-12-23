@@ -4,6 +4,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
@@ -91,6 +92,7 @@ int main()
     MainLightShadowSystem *shadow = nullptr;
     LightSystem *light = nullptr;
     InstanceRenderPipeline *pipeline = nullptr;
+    instance_test::Harness test_batches;
     uint32_t batch_index = UINT32_MAX;
     IRenderTarget *cascade = nullptr;
     CameraComponent *camera = nullptr;
@@ -103,6 +105,7 @@ int main()
         light = world->GetSystem<LightSystem>().get();
         pipeline = dynamic_cast<InstanceRenderPipeline *>(
             world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    test_batches.Bind(pipeline);
         ok = Check(shadow && light && pipeline, "instance shadow systems missing") && ok;
     }
 
@@ -138,12 +141,12 @@ int main()
         config.orientation = ssbo::InstanceOrientationMode::World;
         config.size = ssbo::InstanceSizeMode::World;
         config.mobility = ssbo::InstanceBatchMobility::Static;
-        batch_index = pipeline ? pipeline->CreateBatch(config, 1, "InstanceShadowProbe",
+        batch_index = pipeline ? test_batches.CreateBatch(config, 1, "InstanceShadowProbe",
                                                        true, InstancePrimitiveType::Cube) : UINT32_MAX;
-        const InstanceBatch *batch = pipeline ? pipeline->GetBatch(batch_index) : nullptr;
+        const InstanceBatch *batch = pipeline ? test_batches.GetBatch(batch_index) : nullptr;
         ssbo::InstanceTransformRow instance;
         instance.scale[0] = instance.scale[1] = instance.scale[2] = 1.0f;
-        ok = Check(batch && pipeline->AddBatchInstance(batch_index, instance) != InstanceBatch::InvalidInstanceIndex,
+        ok = Check(batch && test_batches.AddBatchInstance(batch_index, instance) != InstanceBatch::InvalidInstanceIndex,
                    "instance batch creation failed") && ok;
     }
 
@@ -164,13 +167,13 @@ int main()
             frame();
         ok = Check(CountShadowDepth(cascade, 256, 256, true), "initial shadow depth missing") && ok;
 
-        pipeline->SetBatchEnabled(batch_index, false);
+        test_batches.SetBatchEnabled(batch_index, false);
         for (uint32_t i = 0; i < 3; ++i)
             frame();
         ok = Check(CountShadowDepth(cascade, 256, 256, false),
                    "shadow depth remained after disabling static instance") && ok;
 
-        pipeline->SetBatchEnabled(batch_index, true);
+        test_batches.SetBatchEnabled(batch_index, true);
         for (uint32_t i = 0; i < 3; ++i)
             frame();
         ok = Check(CountShadowDepth(cascade, 256, 256, true),
@@ -198,8 +201,8 @@ int main()
                    "shadow depth did not return after disabling culling") && ok;
 
         // Masked texture-array caster: each layer has a different alpha profile.
-        pipeline->SetBatchEnabled(batch_index, false);
-        ok = Check(!pipeline->SetBatchCoverage(batch_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+        test_batches.SetBatchEnabled(batch_index, false);
+        ok = Check(!test_batches.SetBatchCoverage(batch_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
                    "untextured batch accepted masked coverage") && ok;
 
         auto *tex_mgr = app.GetECSContext()->Environment().GetGraphicsContext()->GetTextureManager();
@@ -240,23 +243,23 @@ int main()
             masked_cfg.orientation = ssbo::InstanceOrientationMode::World;
             masked_cfg.size = ssbo::InstanceSizeMode::World;
             masked_cfg.mobility = ssbo::InstanceBatchMobility::Static;
-            masked_index = pipeline->CreateBatch(masked_cfg, 1, "MaskedShadowProbe", true,
+            masked_index = test_batches.CreateBatch(masked_cfg, 1, "MaskedShadowProbe", true,
                                                  InstancePrimitiveType::Cube);
-            masked_batch = pipeline->GetBatch(masked_index);
-            ok = Check(masked_batch && pipeline->SetBatchTextureArray(masked_index, array_handle),
+            masked_batch = test_batches.GetBatch(masked_index);
+            ok = Check(masked_batch && test_batches.SetBatchTextureArray(masked_index, array_handle),
                        "masked instance batch setup failed") && ok;
             ssbo::InstanceTransformRow row;
             row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
             row.texture_layer = 0u;
-            ok = Check(masked_batch && pipeline->AddBatchInstance(masked_index, row) == 0u,
+            ok = Check(masked_batch && test_batches.AddBatchInstance(masked_index, row) == 0u,
                        "masked instance add failed") && ok;
-            ok = Check(pipeline->SetBatchCoverage(masked_index,
+            ok = Check(test_batches.SetBatchCoverage(masked_index,
                         InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
                        "alpha-test coverage rejected") && ok;
-            ok = Check(!pipeline->SetBatchTextureArray(masked_index, TextureHandle{}),
+            ok = Check(!test_batches.SetBatchTextureArray(masked_index, TextureHandle{}),
                        "alpha-tested batch accepted clearing its texture") && ok;
-            pipeline->ClearBatchTextureArray(masked_index);
-            ok = Check(pipeline->SetBatchTextureArray(masked_index, array_handle),
+            test_batches.ClearBatchTextureArray(masked_index);
+            ok = Check(test_batches.SetBatchTextureArray(masked_index, array_handle),
                        "alpha-tested batch could not replace texture") && ok;
         }
 
@@ -269,7 +272,7 @@ int main()
 
             ssbo::InstanceTransformRow opaqueRow = *masked_batch->GetInstance(0);
             opaqueRow.texture_layer = 1u;
-            ok = Check(pipeline->SetBatchInstance(masked_index, 0u, opaqueRow), "opaque layer switch failed") && ok;
+            ok = Check(test_batches.SetBatchInstance(masked_index, 0u, opaqueRow), "opaque layer switch failed") && ok;
             for (uint32_t i = 0; i < 3; ++i)
                 frame();
             ok = Check(CountShadowDepth(cascade, 256, 256, true),
@@ -280,11 +283,11 @@ int main()
             ok = Check(ReadShadowDepthCount(cascade, 256, 256, opaque_pixels), "opaque count failed") && ok;
             ssbo::InstanceTransformRow clearRow = *masked_batch->GetInstance(0);
             clearRow.texture_layer = 0u;
-            ok = Check(pipeline->SetBatchCoverage(masked_index,
+            ok = Check(test_batches.SetBatchCoverage(masked_index,
                         InstanceRenderPipeline::InstanceCoverageMode::Dither)
-                    && pipeline->SetBatchTextureArray(masked_index, array_handle),
+                    && test_batches.SetBatchTextureArray(masked_index, array_handle),
                        "dither coverage or texture replacement failed") && ok;
-            ok = Check(pipeline->SetBatchInstance(masked_index, 0u, clearRow), "dither layer switch failed") && ok;
+            ok = Check(test_batches.SetBatchInstance(masked_index, 0u, clearRow), "dither layer switch failed") && ok;
             for (uint32_t i = 0; i < 3; ++i)
                 frame();
             ok = Check(ReadShadowDepthCount(cascade, 256, 256, dither_pixels), "dither count failed") && ok;
@@ -328,16 +331,16 @@ int main()
             c1_cfg.orientation = ssbo::InstanceOrientationMode::World;
             c1_cfg.size = ssbo::InstanceSizeMode::World;
             c1_cfg.mobility = ssbo::InstanceBatchMobility::Static;
-            c1_index = pipeline->CreateBatch(c1_cfg, 1, "StaticCascadeOneProbe", true,
+            c1_index = test_batches.CreateBatch(c1_cfg, 1, "StaticCascadeOneProbe", true,
                                              InstancePrimitiveType::Cube);
-            c1_batch = pipeline->GetBatch(c1_index);
+            c1_batch = test_batches.GetBatch(c1_index);
             ssbo::InstanceTransformRow row;
             row.position[0] = 15.0f;
             row.scale[0] = row.scale[1] = row.scale[2] = 1.5f;
             row.texture_layer = 1u;
-            ok = Check(c1_batch && pipeline->AddBatchInstance(c1_index, row) == 0u
-                    && pipeline->SetBatchTextureArray(c1_index, array_handle)
-                    && pipeline->SetBatchCoverage(c1_index,
+            ok = Check(c1_batch && test_batches.AddBatchInstance(c1_index, row) == 0u
+                    && test_batches.SetBatchTextureArray(c1_index, array_handle)
+                    && test_batches.SetBatchCoverage(c1_index,
                            InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
                        "cascade 1 static probe setup failed") && ok;
         }
@@ -385,7 +388,7 @@ int main()
 
                 ssbo::InstanceTransformRow row = *c1_batch->GetInstance(0);
                 row.texture_layer = 0u;
-                ok = Check(pipeline->SetBatchInstance(c1_index, 0u, row), "static layer switch failed") && ok;
+                ok = Check(test_batches.SetBatchInstance(c1_index, 0u, row), "static layer switch failed") && ok;
                 for (uint32_t i = 0; i < 2; ++i)
                     frame();
                 ok = Check(controller->GetInvalidateCallCount() == inv_ready + 1u
@@ -409,7 +412,7 @@ int main()
                         && CountShadowDepth(cascade1, 256, 256, false),
                            "rewritten transparent layer left stale cascade 1 depth") && ok;
 
-                ok = Check(pipeline->SetBatchCoverage(c1_index, InstanceRenderPipeline::InstanceCoverageMode::Opaque),
+                ok = Check(test_batches.SetBatchCoverage(c1_index, InstanceRenderPipeline::InstanceCoverageMode::Opaque),
                            "static coverage switch failed") && ok;
                 for (uint32_t i = 0; i < 2; ++i)
                     frame();
@@ -418,8 +421,8 @@ int main()
                            "coverage switch did not update static cascade") && ok;
 
                 row.texture_layer = 1u;
-                ok = Check(pipeline->SetBatchInstance(c1_index, 0u, row)
-                        && pipeline->SetBatchCoverage(c1_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+                ok = Check(test_batches.SetBatchInstance(c1_index, 0u, row)
+                        && test_batches.SetBatchCoverage(c1_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
                            "static probe restore failed") && ok;
                 for (uint32_t i = 0; i < 2; ++i)
                     frame();
@@ -436,13 +439,13 @@ int main()
             dyn_cfg.orientation = ssbo::InstanceOrientationMode::World;
             dyn_cfg.size = ssbo::InstanceSizeMode::World;
             dyn_cfg.mobility = ssbo::InstanceBatchMobility::Dynamic;
-            const uint32_t dyn_index = pipeline->CreateBatch(dyn_cfg, 1, "DynamicShadowIsolationProbe",
+            const uint32_t dyn_index = test_batches.CreateBatch(dyn_cfg, 1, "DynamicShadowIsolationProbe",
                                                               true, InstancePrimitiveType::Cube);
-            const InstanceBatch *dyn_batch = pipeline->GetBatch(dyn_index);
+            const InstanceBatch *dyn_batch = test_batches.GetBatch(dyn_index);
             ssbo::InstanceTransformRow dyn_row;
             dyn_row.position[0] = 4.0f;
             dyn_row.scale[0] = dyn_row.scale[1] = dyn_row.scale[2] = 1.0f;
-            ok = Check(dyn_batch && pipeline->AddBatchInstance(dyn_index, dyn_row) == 0u,
+            ok = Check(dyn_batch && test_batches.AddBatchInstance(dyn_index, dyn_row) == 0u,
                        "dynamic shadow isolation batch setup failed") && ok;
             for (uint32_t i = 0; i < 3; ++i)
                 frame();
@@ -461,7 +464,7 @@ int main()
                 ssbo::InstanceTransformRow moving = *dyn_batch->GetInstance(0);
                 moving.position[0] = 4.0f + static_cast<float>(step) * 0.75f;
                 moving.position[2] = static_cast<float>(step % 2u) * 0.5f;
-                ok = Check(pipeline->SetBatchInstance(dyn_index, 0u, moving), "dynamic instance edit failed") && ok;
+                ok = Check(test_batches.SetBatchInstance(dyn_index, 0u, moving), "dynamic instance edit failed") && ok;
                 frame();
                 ok = Check(controller->GetInvalidateCallCount() == inv_base
                         && controller->GetFullUpdateCallCount(1) == full_base
@@ -472,7 +475,7 @@ int main()
             ok = Check(controller->GetHitUpdateCallCount(1) > hit_base,
                        "static cascade did not reuse its cache after dynamic edits") && ok;
 
-            pipeline->SetBatchEnabled(dyn_index, false);
+            test_batches.SetBatchEnabled(dyn_index, false);
             for (uint32_t i = 0; i < 2; ++i)
                 frame();
             ok = Check(controller->GetInvalidateCallCount() == inv_base
@@ -481,7 +484,7 @@ int main()
                     && dyn_pixels == static_pixels,
                        "disabling dynamic batch invalidated static cascade") && ok;
 
-            pipeline->SetBatchEnabled(dyn_index, true);
+            test_batches.SetBatchEnabled(dyn_index, true);
             for (uint32_t i = 0; i < 2; ++i)
                 frame();
             ok = Check(controller->GetInvalidateCallCount() == inv_base
@@ -517,26 +520,26 @@ int main()
         // for orientation while the active shadow camera still projects the depth.
         if (ok && cascade && camera)
         {
-            for (uint32_t i = 0u; i < pipeline->GetBatchCount(); ++i)
-                pipeline->SetBatchEnabled(i, false);
+            for (uint32_t i = 0u; i < test_batches.GetBatchCount(); ++i)
+                test_batches.SetBatchEnabled(i, false);
 
             ssbo::InstanceTransformBatchConfig view_cfg;
             view_cfg.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
             view_cfg.size = ssbo::InstanceSizeMode::World;
             view_cfg.mobility = ssbo::InstanceBatchMobility::Dynamic;
-            const uint32_t view_index = pipeline->CreateBatch(view_cfg, 1u, "ReferenceViewBillboardProbe",
+            const uint32_t view_index = test_batches.CreateBatch(view_cfg, 1u, "ReferenceViewBillboardProbe",
                                                                true, InstancePrimitiveType::Cube);
-            const InstanceBatch *view_batch = pipeline->GetBatch(view_index);
+            const InstanceBatch *view_batch = test_batches.GetBatch(view_index);
             ssbo::InstanceTransformRow view_row;
             view_row.position[0] = -3.0f;
             view_row.position[2] = 1.0f;
             view_row.scale[0] = 1.8f;
             view_row.scale[1] = 0.45f;
             view_row.scale[2] = 0.9f;
-            ok = Check(view_batch && pipeline->AddBatchInstance(view_index, view_row) == 0u
-                    && pipeline->GetBatchCastShadow(view_index) == false
-                    && pipeline->SetBatchCastShadow(view_index, true)
-                    && pipeline->GetBatchCastShadow(view_index),
+            ok = Check(view_batch && test_batches.AddBatchInstance(view_index, view_row) == 0u
+                    && test_batches.GetBatchCastShadow(view_index) == false
+                    && test_batches.SetBatchCastShadow(view_index, true)
+                    && test_batches.GetBatchCastShadow(view_index),
                        "view-dependent World-size shadow opt-in failed") && ok;
 
             for (uint32_t i = 0; i < 3; ++i)
@@ -559,16 +562,16 @@ int main()
             ok = Check(view_pixels_a != view_pixels_b,
                        "reference camera rotation did not change billboard shadow silhouette") && ok;
 
-            pipeline->SetBatchEnabled(view_index, false);
+            test_batches.SetBatchEnabled(view_index, false);
             ssbo::InstanceTransformBatchConfig fixed_cfg = view_cfg;
             fixed_cfg.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
             fixed_cfg.size = ssbo::InstanceSizeMode::FixedPixelSize;
-            const uint32_t fixed_index = pipeline->CreateBatch(fixed_cfg, 1u, "FixedPixelNeverCasts",
+            const uint32_t fixed_index = test_batches.CreateBatch(fixed_cfg, 1u, "FixedPixelNeverCasts",
                                                                 true, InstancePrimitiveType::Cube);
-            const InstanceBatch *fixed_batch = pipeline->GetBatch(fixed_index);
-            ok = Check(fixed_batch && pipeline->AddBatchInstance(fixed_index, view_row) == 0u
-                    && !pipeline->SetBatchCastShadow(fixed_index, true)
-                    && !pipeline->GetBatchCastShadow(fixed_index),
+            const InstanceBatch *fixed_batch = test_batches.GetBatch(fixed_index);
+            ok = Check(fixed_batch && test_batches.AddBatchInstance(fixed_index, view_row) == 0u
+                    && !test_batches.SetBatchCastShadow(fixed_index, true)
+                    && !test_batches.GetBatchCastShadow(fixed_index),
                        "FixedPixelSize accepted shadow casting opt-in") && ok;
             for (uint32_t i = 0; i < 3; ++i)
                 frame();
@@ -584,13 +587,13 @@ int main()
             if (view_cascade1 && view_controller)
             {
                 view_cfg.mobility = ssbo::InstanceBatchMobility::Static;
-                const uint32_t static_view_index = pipeline->CreateBatch(
+                const uint32_t static_view_index = test_batches.CreateBatch(
                     view_cfg, 1u, "StaticReferenceViewShadowProbe", true, InstancePrimitiveType::Cube);
-                const InstanceBatch *static_view_batch = pipeline->GetBatch(static_view_index);
+                const InstanceBatch *static_view_batch = test_batches.GetBatch(static_view_index);
                 ssbo::InstanceTransformRow static_row = view_row;
                 static_row.position[0] = 15.0f;
-                ok = Check(static_view_batch && pipeline->AddBatchInstance(static_view_index, static_row) == 0u
-                        && pipeline->SetBatchCastShadow(static_view_index, true),
+                ok = Check(static_view_batch && test_batches.AddBatchInstance(static_view_index, static_row) == 0u
+                        && test_batches.SetBatchCastShadow(static_view_index, true),
                            "static reference-view shadow probe setup failed") && ok;
                 for (uint32_t i = 0; i < 3; ++i)
                     frame();
@@ -615,7 +618,7 @@ int main()
                         && CountShadowDepth(view_cascade1, 256, 256, true),
                            "static reference-view cache did not settle after camera rotation") && ok;
 
-                pipeline->SetBatchEnabled(static_view_index, false);
+                test_batches.SetBatchEnabled(static_view_index, false);
                 for (uint32_t i = 0; i < 2; ++i)
                     frame();
                 ok = Check(view_controller->GetInvalidateCallCount() == inv_view_rotated + 1u
@@ -634,22 +637,22 @@ int main()
                            "masked texture array unavailable for view-dependent coverage") && ok;
                 if (ok)
                 {
-                    ok = Check(pipeline->SetBatchTextureArray(static_view_index, array_handle)
-                            && pipeline->SetBatchCoverage(static_view_index,
+                    ok = Check(test_batches.SetBatchTextureArray(static_view_index, array_handle)
+                            && test_batches.SetBatchCoverage(static_view_index,
                                    InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
                                "view-dependent masked coverage setup failed") && ok;
                     ssbo::InstanceTransformRow masked_row = *static_view_batch->GetInstance(0u);
                     masked_row.texture_layer = 0u;
-                    ok = Check(pipeline->SetBatchInstance(static_view_index, 0u, masked_row),
+                    ok = Check(test_batches.SetBatchInstance(static_view_index, 0u, masked_row),
                                "view-dependent transparent layer switch failed") && ok;
-                    pipeline->SetBatchEnabled(static_view_index, true);
+                    test_batches.SetBatchEnabled(static_view_index, true);
                     for (uint32_t i = 0; i < 3; ++i)
                         frame();
                     ok = Check(CountShadowDepth(view_cascade1, 256, 256, false),
                                "view-dependent AlphaTest transparent layer wrote shadow depth") && ok;
 
                     masked_row.texture_layer = 1u;
-                    ok = Check(pipeline->SetBatchInstance(static_view_index, 0u, masked_row),
+                    ok = Check(test_batches.SetBatchInstance(static_view_index, 0u, masked_row),
                                "view-dependent opaque layer switch failed") && ok;
                     for (uint32_t i = 0; i < 3; ++i)
                         frame();
@@ -660,8 +663,8 @@ int main()
                                "view-dependent AlphaTest opaque layer wrote no shadow depth") && ok;
 
                     masked_row.texture_layer = 0u;
-                    ok = Check(pipeline->SetBatchInstance(static_view_index, 0u, masked_row)
-                            && pipeline->SetBatchCoverage(static_view_index,
+                    ok = Check(test_batches.SetBatchInstance(static_view_index, 0u, masked_row)
+                            && test_batches.SetBatchCoverage(static_view_index,
                                    InstanceRenderPipeline::InstanceCoverageMode::Dither),
                                "view-dependent Dither setup failed") && ok;
                     for (uint32_t i = 0; i < 3; ++i)
@@ -670,13 +673,13 @@ int main()
                             && view_dither_pixels < view_opaque_pixels,
                                "view-dependent Dither did not approximate transparent coverage") && ok;
 
-                    ok = Check(!pipeline->SetBatchCoverage(static_view_index,
+                    ok = Check(!test_batches.SetBatchCoverage(static_view_index,
                                    InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend),
                                "AlphaBlend accepted while explicit view shadow casting was enabled") && ok;
-                    ok = Check(pipeline->SetBatchCastShadow(static_view_index, false)
-                            && pipeline->SetBatchCoverage(static_view_index,
+                    ok = Check(test_batches.SetBatchCastShadow(static_view_index, false)
+                            && test_batches.SetBatchCoverage(static_view_index,
                                    InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend)
-                            && !pipeline->SetBatchCastShadow(static_view_index, true),
+                            && !test_batches.SetBatchCastShadow(static_view_index, true),
                                "AlphaBlend accepted view-dependent shadow casting") && ok;
                     for (uint32_t i = 0; i < 3; ++i)
                         frame();
@@ -693,16 +696,16 @@ int main()
             auto *graphics = app.GetECSContext()->Environment().GetGraphicsContext();
             auto *buffer_mgr = graphics ? graphics->GetBufferManager() : nullptr;
             auto *controller = shadow->GetShadowController();
-            for (uint32_t i = 0u; i < pipeline->GetBatchCount(); ++i)
-                pipeline->SetBatchEnabled(i, false);
+            for (uint32_t i = 0u; i < test_batches.GetBatchCount(); ++i)
+                test_batches.SetBatchEnabled(i, false);
 
             ssbo::InstanceTransformBatchConfig card_cfg;
             card_cfg.orientation = ssbo::InstanceOrientationMode::AxisLocked;
             card_cfg.size = ssbo::InstanceSizeMode::World;
             card_cfg.mobility = ssbo::InstanceBatchMobility::Static;
-            const uint32_t card_index = pipeline->CreateBatch(
+            const uint32_t card_index = test_batches.CreateBatch(
                 card_cfg, 1u, "StaticWorldCardFixedProxyProbe", true, InstancePrimitiveType::Square);
-            const InstanceBatch *card_batch = pipeline->GetBatch(card_index);
+            const InstanceBatch *card_batch = test_batches.GetBatch(card_index);
             scene::render::CardShadowProxyConfig card_proxy{};
             card_proxy.selection = scene::render::CardShadowSelection::SunFacingCard;
             card_proxy.exclude_self = true;
@@ -718,9 +721,9 @@ int main()
             card_row.pixel_size[0] = 56.0f;
             card_row.pixel_size[1] = 38.0f;
             ok = Check(card_batch
-                    && pipeline->SetBatchTextureArray(card_index, array_handle)
-                    && pipeline->SetBatchCardShadowProxy(card_index, card_proxy)
-                    && pipeline->AddBatchInstance(card_index, card_row) == 0u,
+                    && test_batches.SetBatchTextureArray(card_index, array_handle)
+                    && test_batches.SetBatchCardShadowProxy(card_index, card_proxy)
+                    && test_batches.AddBatchInstance(card_index, card_row) == 0u,
                        "static World card proxy setup failed") && ok;
             if (ok && buffer_mgr && controller)
             {
@@ -738,7 +741,7 @@ int main()
 
                 ssbo::InstanceTransformBatchConfig fixed_card_cfg = card_cfg;
                 fixed_card_cfg.size = ssbo::InstanceSizeMode::FixedPixelSize;
-                ok = Check(!pipeline->ConfigureBatch(card_index, fixed_card_cfg, 1u),
+                ok = Check(!test_batches.ConfigureBatch(card_index, fixed_card_cfg, 1u),
                            "cached card batch accepted FixedPixelSize reconfigure") && ok;
                 ok = Check(card_batch->GetConfig().size == ssbo::InstanceSizeMode::World,
                            "rejected card reconfigure changed config") && ok;
@@ -751,7 +754,7 @@ int main()
                            "rejected card reconfigure did not preserve owner layer shadow") && ok;
                 GLogInfo("[InstanceShadowGPU] card proxy layer depth=%u retained=%u",
                          layer_depth, restored_depth);
-                pipeline->SetBatchEnabled(card_index, false);
+                test_batches.SetBatchEnabled(card_index, false);
                 for (uint32_t i = 0u; i < 2u; ++i)
                     frame();
                 ok = Check(shadow->GetCardShadowPartitionPublishedMask() == 0u
@@ -797,34 +800,34 @@ int main()
             alpha_cfg.orientation = ssbo::InstanceOrientationMode::World;
             alpha_cfg.size = ssbo::InstanceSizeMode::World;
             alpha_cfg.mobility = ssbo::InstanceBatchMobility::Static;
-            const uint32_t alpha_index = pipeline->CreateBatch(
+            const uint32_t alpha_index = test_batches.CreateBatch(
                 alpha_cfg, 1u, "WorldAlphaNeverCastsProbe", true, InstancePrimitiveType::Square);
-            const InstanceBatch *alpha_batch = pipeline->GetBatch(alpha_index);
+            const InstanceBatch *alpha_batch = test_batches.GetBatch(alpha_index);
             ssbo::InstanceTransformRow alpha_row;
             alpha_row.position[2] = 1.0f;
             alpha_row.rotation[3] = 1.0f;
             alpha_row.scale[0] = alpha_row.scale[1] = alpha_row.scale[2] = 2.0f;
             alpha_row.texture_layer = 0u;
             ok = Check(alpha_batch
-                    && pipeline->SetBatchTextureArray(alpha_index, array_handle)
-                    && pipeline->SetBatchCoverage(alpha_index,
+                    && test_batches.SetBatchTextureArray(alpha_index, array_handle)
+                    && test_batches.SetBatchCoverage(alpha_index,
                            InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend)
-                    && pipeline->AddBatchInstance(alpha_index, alpha_row) == 0u,
+                    && test_batches.AddBatchInstance(alpha_index, alpha_row) == 0u,
                        "World AlphaBlend shadow exclusion probe setup failed") && ok;
             for (uint32_t i = 0u; i < 2u; ++i)
                 frame();
             ok = Check(CountShadowDepth(cascade, 256, 256, false)
-                    && !pipeline->SetBatchCastShadow(alpha_index, true),
+                    && !test_batches.SetBatchCastShadow(alpha_index, true),
                        "World AlphaBlend wrote shadow depth before replacement") && ok;
 
-            ok = Check(pipeline->SetBatchTextureArray(alpha_index, replacement_handle)
-                    && !pipeline->SetBatchShadowReceive(alpha_index, true),
+            ok = Check(test_batches.SetBatchTextureArray(alpha_index, replacement_handle)
+                    && !test_batches.SetBatchShadowReceive(alpha_index, true),
                        "valid texture replacement reset AlphaBlend shadow state") && ok;
             for (uint32_t i = 0u; i < 2u; ++i)
                 frame();
             ok = Check(CountShadowDepth(cascade, 256, 256, false),
                        "World AlphaBlend wrote shadow depth after replacement") && ok;
-            pipeline->SetBatchEnabled(alpha_index, false);
+            test_batches.SetBatchEnabled(alpha_index, false);
         }
     }
 
@@ -833,3 +836,4 @@ int main()
     ok = Check(app.Close().IsTerminalSuccess(), "application close failed") && ok;
     return ok ? 0 : 1;
 }
+

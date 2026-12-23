@@ -10,6 +10,7 @@
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
@@ -131,6 +132,7 @@ int main()
         MainLightShadowSystem *shadow = nullptr;
         LightSystem *light = nullptr;
         InstanceRenderPipeline *pipeline = nullptr;
+    instance_test::Harness test_batches;
         uint32_t billboard_index = UINT32_MAX;
         const InstanceBatch *billboard_batch = nullptr;
         TextureHandle array_handle{};
@@ -143,6 +145,7 @@ int main()
             light = world->GetSystem<LightSystem>().get();
             pipeline = dynamic_cast<InstanceRenderPipeline *>(
                 world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    test_batches.Bind(pipeline);
             ok = Check(shadow && light && pipeline, "shadow systems or instance pipeline missing");
         }
 
@@ -245,21 +248,21 @@ int main()
             config.orientation = ssbo::InstanceOrientationMode::World;
             config.size = ssbo::InstanceSizeMode::World;
             config.mobility = ssbo::InstanceBatchMobility::Static;
-            billboard_index = pipeline->CreateBatch(config, 4u, "ShadowReceiveBillboard", true,
+            billboard_index = test_batches.CreateBatch(config, 4u, "ShadowReceiveBillboard", true,
                                                      InstancePrimitiveType::Square);
-            billboard_batch = pipeline->GetBatch(billboard_index);
+            billboard_batch = test_batches.GetBatch(billboard_index);
             ok = Check(billboard_batch != nullptr, "billboard batch creation failed") && ok;
-            ok = Check(!pipeline->SetBatchShadowReceive(billboard_index, true),
+            ok = Check(!test_batches.SetBatchShadowReceive(billboard_index, true),
                        "shadow receive accepted without texture") && ok;
-            ok = Check(!pipeline->SetBatchShadowReceive(9999u, true),
+            ok = Check(!test_batches.SetBatchShadowReceive(9999u, true),
                        "invalid batch accepted shadow receive") && ok;
-            ok = Check(pipeline->SetBatchTextureArray(billboard_index, array_handle),
+            ok = Check(test_batches.SetBatchTextureArray(billboard_index, array_handle),
                        "billboard texture bind failed") && ok;
-            ok = Check(!pipeline->GetBatchShadowReceive(billboard_index),
+            ok = Check(!test_batches.GetBatchShadowReceive(billboard_index),
                        "shadow receive must default to disabled") && ok;
             scene::render::CardShadowProxyConfig no_cast;
             no_cast.selection = scene::render::CardShadowSelection::Disabled;
-            ok = Check(pipeline->SetBatchCardShadowProxy(billboard_index, no_cast),
+            ok = Check(test_batches.SetBatchCardShadowProxy(billboard_index, no_cast),
                        "billboard cast disable failed") && ok;
 
             // Tiny first row is culled to exercise compaction of the surviving row.
@@ -277,8 +280,8 @@ int main()
             main_row.rotation[3] = 0.0f;
             main_row.scale[0] = main_row.scale[1] = main_row.scale[2] = 2.2f;
             main_row.texture_layer = 1u;
-            ok = Check(pipeline->AddBatchInstance(billboard_index, tiny) == 0u
-                    && pipeline->AddBatchInstance(billboard_index, main_row) == 1u,
+            ok = Check(test_batches.AddBatchInstance(billboard_index, tiny) == 0u
+                    && test_batches.AddBatchInstance(billboard_index, main_row) == 1u,
                        "billboard instance setup failed") && ok;
         }
 
@@ -304,8 +307,8 @@ int main()
             ok = Check(sample(default_mean, "default") && default_mean > 0.35f,
                        "default unlit billboard color missing") && ok;
 
-            ok = Check(pipeline->SetBatchShadowReceive(billboard_index, true)
-                    && pipeline->GetBatchShadowReceive(billboard_index),
+            ok = Check(test_batches.SetBatchShadowReceive(billboard_index, true)
+                    && test_batches.GetBatchShadowReceive(billboard_index),
                        "enable shadow receive failed") && ok;
 
             InstanceRenderPipeline::SmallObjectCullingConfig cull;
@@ -324,10 +327,10 @@ int main()
             ok = Check(receive_mean > 0.02f && receive_mean < default_mean * 0.35f,
                        "shadow-receiving billboard was not darkened by production CSM") && ok;
 
-            ok = Check(!pipeline->SetBatchTextureArray(billboard_index, TextureHandle{}),
+            ok = Check(!test_batches.SetBatchTextureArray(billboard_index, TextureHandle{}),
                        "shadow-receiving billboard accepted clearing its texture") && ok;
-            pipeline->ClearBatchTextureArray(billboard_index);
-            ok = Check(pipeline->GetBatchShadowReceive(billboard_index),
+            test_batches.ClearBatchTextureArray(billboard_index);
+            ok = Check(test_batches.GetBatchShadowReceive(billboard_index),
                        "rejected clear reset shadow receive or texture") && ok;
             float retained_receive_mean = 0.0f;
             for (uint32_t i = 0u; i < 2u; ++i)
@@ -338,16 +341,16 @@ int main()
 
             // Alpha-test coverage must survive valid texture replacement and
             // still discard transparent texels in the receiving variant.
-            ok = Check(pipeline->SetBatchCoverage(billboard_index,
+            ok = Check(test_batches.SetBatchCoverage(billboard_index,
                         InstanceRenderPipeline::InstanceCoverageMode::AlphaTest)
-                    && pipeline->SetBatchTextureArray(billboard_index, array_handle)
-                    && pipeline->GetBatchShadowReceive(billboard_index),
+                    && test_batches.SetBatchTextureArray(billboard_index, array_handle)
+                    && test_batches.GetBatchShadowReceive(billboard_index),
                        "alpha-test coverage or shadow receive was lost on texture replacement") && ok;
-            ok = Check(!pipeline->SetBatchTextureArray(billboard_index, TextureHandle{}),
+            ok = Check(!test_batches.SetBatchTextureArray(billboard_index, TextureHandle{}),
                        "shadow-receiving alpha-tested billboard accepted clear") && ok;
             ssbo::InstanceTransformRow row = *billboard_batch->GetInstance(1u);
             row.texture_layer = 0u;
-            ok = Check(pipeline->SetBatchInstance(billboard_index, 1u, row),
+            ok = Check(test_batches.SetBatchInstance(billboard_index, 1u, row),
                        "transparent layer switch failed") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
@@ -355,13 +358,13 @@ int main()
                        "alpha-tested transparent billboard was not discarded") && ok;
 
             row.texture_layer = 1u;
-            ok = Check(pipeline->SetBatchInstance(billboard_index, 1u, row),
+            ok = Check(test_batches.SetBatchInstance(billboard_index, 1u, row),
                        "opaque layer restore failed") && ok;
-            ok = Check(pipeline->SetBatchCoverage(billboard_index,
+            ok = Check(test_batches.SetBatchCoverage(billboard_index,
                         InstanceRenderPipeline::InstanceCoverageMode::Opaque),
                        "coverage restore failed") && ok;
 
-            ok = Check(pipeline->SetBatchShadowReceive(billboard_index, false),
+            ok = Check(test_batches.SetBatchShadowReceive(billboard_index, false),
                        "disable shadow receive failed") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();

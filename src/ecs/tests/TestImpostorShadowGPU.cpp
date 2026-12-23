@@ -211,9 +211,9 @@ int main()
         ok = Check(billboard.SetCastShadow(true) && billboard.GetCastShadow()
                 && (shadow_batch = billboard.GetShadowBatchIndex()) != UINT32_MAX
                 && shadow_batch != billboard.GetBatchIndex()
-                && pipeline->GetBatchImpostorShadow(shadow_batch)
-                && pipeline->GetBatchShadowProjectionOnly(shadow_batch)
-                && !pipeline->GetBatchCastShadow(billboard.GetBatchIndex()),
+                && billboard.IsPipelineBatchImpostorShadow(shadow_batch)
+                && billboard.IsPipelineBatchShadowProjectionOnly(shadow_batch)
+                && !billboard.IsPipelineBatchCastShadow(billboard.GetBatchIndex()),
                    "world-size impostor accepts explicit shadow projection through a shadow-only batch") && ok;
 
         IRenderTarget *cascade = shadow ? shadow->GetCascadeRenderTarget(0) : nullptr;
@@ -352,10 +352,10 @@ int main()
             ok = Check(cascade_setup
                     && slot0_batch != UINT32_MAX && slot1_batch != UINT32_MAX
                     && slot0_batch != slot1_batch
-                    && pipeline->GetBatchImpostorShadow(slot0_batch)
-                    && pipeline->GetBatchImpostorShadow(slot1_batch)
-                    && pipeline->GetBatchShadowProjectionOnly(slot0_batch)
-                    && pipeline->GetBatchShadowProjectionOnly(slot1_batch)
+                    && cascade_billboard.IsPipelineBatchImpostorShadow(slot0_batch)
+                    && cascade_billboard.IsPipelineBatchImpostorShadow(slot1_batch)
+                    && cascade_billboard.IsPipelineBatchShadowProjectionOnly(slot0_batch)
+                    && cascade_billboard.IsPipelineBatchShadowProjectionOnly(slot1_batch)
                     && slot0_state && !slot0_state->fallback_to_model
                     && slot0_state->quad.selection.layer == 1u
                     && slot1_state && !slot1_state->fallback_to_model

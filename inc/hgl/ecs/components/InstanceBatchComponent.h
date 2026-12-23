@@ -24,6 +24,9 @@ namespace hgl::ecs
         bool enabled = true;
         bool cast_shadow = false;
         bool receive_shadow = false;
+        bool shadow_exclude_self = false;
+        bool card_shadow_only = false;
+        scene::render::ShadowOwnerId entity_card_owner = scene::render::kInvalidShadowOwnerId;
         scene::render::CardShadowProxyConfig card_shadow_proxy;
 
         ValueArray<scene::ssbo::InstanceTransformRow> rows;
@@ -56,7 +59,7 @@ namespace hgl::ecs
             }
         }
         void SetCapacity(const uint32_t value) { if (capacity != value) { capacity = value; MarkDirty(); } }
-        void SetEnabled(const bool value) { if (enabled != value) { enabled = value; MarkDirty(); } }
+        void SetEnabled(const bool value) { if (enabled != value) enabled = value; }
         void SetShadow(const bool cast, const bool receive)
         {
             if (cast_shadow != cast || receive_shadow != receive)
@@ -70,6 +73,23 @@ namespace hgl::ecs
         {
             card_shadow_proxy = value;
             MarkDirty();
+        }
+        void SetShadowExcludeSelf(const bool value)
+        {
+            if (shadow_exclude_self != value)
+            {
+                shadow_exclude_self = value;
+                MarkDirty();
+            }
+        }
+        void SetEntityCardShadowOwner(const scene::render::ShadowOwnerId owner)
+        {
+            if (entity_card_owner != owner || !card_shadow_only)
+            {
+                entity_card_owner = owner;
+                card_shadow_only = true;
+                MarkDirty();
+            }
         }
         void SetRows(const scene::ssbo::InstanceTransformRow *source, const uint32_t count)
         {

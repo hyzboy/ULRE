@@ -4,6 +4,7 @@
 #include<hgl/ecs/core/DefaultSystems.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
@@ -422,14 +423,15 @@ int main()
             cam->matrix_dirty=true; cam->is_main_camera=true;
             auto *pipe=dynamic_cast<InstanceRenderPipeline *>(
                 host_raw->GetWorld()->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    instance_test::Harness test_batches(pipe);
             ok=Check(pipe!=nullptr,"instance pipeline missing") && ok;
             if(pipe)
             {
                 ssbo::InstanceTransformBatchConfig cfg;
                 cfg.orientation=ssbo::InstanceOrientationMode::ScreenParallel;
-                uint32_t bi=pipe->CreateBatch(cfg,1,"MFO");
+                uint32_t bi=test_batches.CreateBatch(cfg,1,"MFO");
                 ssbo::InstanceTransformRow row;
-                ok=Check(pipe->GetBatch(bi) && pipe->AddBatchInstance(bi,row)!=InstanceBatch::InvalidInstanceIndex,
+                ok=Check(test_batches.GetBatch(bi) && test_batches.AddBatchInstance(bi,row)!=InstanceBatch::InvalidInstanceIndex,
                          "instance batch failed") && ok;
             }
         }

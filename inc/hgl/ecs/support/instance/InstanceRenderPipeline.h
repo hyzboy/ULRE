@@ -397,6 +397,7 @@ namespace hgl::ecs
             uint64_t published_host_transform_version = 0ull;
             AnsiString resolved_texture_uri;
             hgl::TextureHandle resolved_texture{};
+            hgl::TextureHandle published_texture{};
             uint32_t permanent_failed_revision = 0u;
             uint64_t host_transform_version = 0ull;
             bool host_transform_valid = false;
@@ -443,6 +444,8 @@ namespace hgl::ecs
                                       hgl::ResourceHolderShare<TextureAssetTag> &out_share);
         void InvalidateBatchDerivedState(BatchRecord &record);
 
+
+
     public:
 
         friend struct InstanceRenderPipelineTestAccess;
@@ -463,12 +466,13 @@ namespace hgl::ecs
         void Render(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
-        /// Add a batch. Returns batch index in [0, kMaxInstanceBatches) or UINT32_MAX on failure.
+        // Internal batch storage API. Public callers use InstanceBatchComponent;
+        // internal systems authorize through InstanceBatchInternalAccess.
         uint32_t CreateBatch(const scene::ssbo::InstanceTransformBatchConfig &config,
                              uint32_t capacity,
-                             const char *debug_name = nullptr,
-                             bool enabled = true,
-                             InstancePrimitiveType primitive = InstancePrimitiveType::Square);
+                             const char *debug_name,
+                             bool enabled,
+                             InstancePrimitiveType primitive);
 
         const scene::InstanceBatch *GetBatch(uint32_t index) const;
         InstancePrimitiveType GetBatchPrimitive(uint32_t index) const;
@@ -490,7 +494,7 @@ namespace hgl::ecs
         bool SetBatchInstance(uint32_t index, uint32_t instance_index,
                               const scene::ssbo::InstanceTransformRow &row);
         void ClearBatch(uint32_t index);
-        bool ReleaseBatchGPU(uint32_t index, const char *reason = nullptr);
+        bool ReleaseBatchGPU(uint32_t index, const char *reason);
 
         /// Bind one shared Texture2DArray to the batch. Per-instance rows carry
         /// only the layer index (`texture_layer`); layer/pipeline is not split.
@@ -557,9 +561,7 @@ namespace hgl::ecs
         bool HasBatchGpuIndirectSource(uint32_t index) const;
         /// Records compute→indirect/shader-read barriers outside the dynamic
         /// rendering scope for live managed GPU indirect batches of the current pass.
-        bool RecordGpuIndirectBeforeRendering(::hgl::render::vulkan::RenderCmdBuffer *cmd);
-        bool RenderChecked(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
-        bool RenderManaged(::hgl::render::vulkan::RenderCmdBuffer *cmd);
+
         /// Diagnostic-only one-shot injection for late proxy record failures.
         /// Tests use it after qualification to verify the frame is not submitted.
         void InjectNextGpuIndirectRecordFault(GpuIndirectRecordFault fault)
@@ -577,6 +579,10 @@ namespace hgl::ecs
         bool SetBatchCardShadowProxy(uint32_t index, const scene::render::CardShadowProxyConfig &config);
         bool GetBatchCardShadowProxy(uint32_t index, scene::render::CardShadowProxyConfig &out) const;
 
+
+        bool RecordGpuIndirectBeforeRendering(::hgl::render::vulkan::RenderCmdBuffer *cmd);
+        bool RenderChecked(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        bool RenderManaged(::hgl::render::vulkan::RenderCmdBuffer *cmd);
         /// Dedicated card-layer pass input: bindless handle and texture of Layer1's
         /// rgba32f owner attachment, consumed by the Layer2 fragment shader.
         /// handle 0 / null texture disables Layer2 output.
@@ -613,6 +619,11 @@ namespace hgl::ecs
                                     bool &identities_valid) const;
 
         uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }
+
+        /// Read-only diagnostic observation by entity: no batch index or write access.
+        bool QueryPublishedInstanceShadowOwner(EntityID entity,
+                                               uint32_t instance_index,
+                                               scene::render::ShadowOwnerId &out_owner) const;
 
         /// Supported shadow-caster subset for the current opaque World baseline.
         static bool SupportsShadowCasting(const scene::ssbo::InstanceTransformBatchConfig &config) noexcept

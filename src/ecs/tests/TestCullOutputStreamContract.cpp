@@ -107,7 +107,6 @@ int main()
 
     bool billboard_shadow_eligibility_ok = true;
     {
-        hgl::ecs::InstanceRenderPipeline pipeline(nullptr);
         using namespace hgl::scene::ssbo;
         for (uint32_t size_index = 0u; size_index < 2u; ++size_index)
         {
@@ -118,15 +117,16 @@ int main()
                 InstanceTransformBatchConfig cfg;
                 cfg.orientation = static_cast<InstanceOrientationMode>(orientation_index);
                 cfg.size = size_mode;
-                const uint32_t index = pipeline.CreateBatch(cfg, 1u, "shadow-eligibility-contract");
-                if (index == UINT32_MAX)
+                if (ValidateInstanceTransformBatch(cfg) != InstanceTransformModeStatus::Ok)
                 {
                     billboard_shadow_eligibility_ok = false;
                     continue;
                 }
                 const bool view_world = orientation_index != 0u && size_mode == InstanceSizeMode::World;
-                if (pipeline.SetBatchCastShadow(index, true) != view_world
-                 || pipeline.GetBatchCastShadow(index) != view_world)
+                if (hgl::ecs::InstanceRenderPipeline::SupportsReferenceViewShadowCasting(cfg)
+                    != view_world
+                 || hgl::ecs::InstanceRenderPipeline::SupportsShadowCasting(cfg)
+                    != (orientation_index == 0u && size_mode == InstanceSizeMode::World))
                     billboard_shadow_eligibility_ok = false;
             }
         }

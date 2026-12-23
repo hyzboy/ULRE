@@ -4,6 +4,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
@@ -74,6 +75,7 @@ int main()
     {
         auto *graphics = app.GetECSContext()->Environment().GetGraphicsContext();
         InstanceRenderPipeline *pipeline = nullptr;
+    instance_test::Harness test_batches;
         uint32_t batch_index = UINT32_MAX;
         OffscreenWorldDesc desc;
         desc.width = 128;
@@ -114,15 +116,16 @@ int main()
 
                 pipeline = dynamic_cast<InstanceRenderPipeline *>(
                     world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    test_batches.Bind(pipeline);
                 ok = Check(pipeline != nullptr, "instance pipeline missing");
                 if (ok)
                 {
                     ssbo::InstanceTransformBatchConfig config;
                     config.orientation = ssbo::InstanceOrientationMode::ScreenParallel;
-                    batch_index = pipeline->CreateBatch(config, 1, "ColorOnlyProbe");
-                    const InstanceBatch *batch = pipeline->GetBatch(batch_index);
+                    batch_index = test_batches.CreateBatch(config, 1, "ColorOnlyProbe");
+                    const InstanceBatch *batch = test_batches.GetBatch(batch_index);
                     ssbo::InstanceTransformRow row;
-                    ok = Check(batch && pipeline->AddBatchInstance(batch_index, row) != InstanceBatch::InvalidInstanceIndex,
+                    ok = Check(batch && test_batches.AddBatchInstance(batch_index, row) != InstanceBatch::InvalidInstanceIndex,
                                "instance batch creation failed");
                 }
             }
@@ -136,10 +139,10 @@ int main()
         }
         if (ok)
         {
-            pipeline->SetBatchEnabled(batch_index, false);
+            test_batches.SetBatchEnabled(batch_index, false);
             offscreen->Render(0.016f);
             ok = CheckImage(offscreen->GetRenderTarget(), 128, 128, false);
-            pipeline->SetBatchEnabled(batch_index, true);
+            test_batches.SetBatchEnabled(batch_index, true);
         }
         if (ok)
         {

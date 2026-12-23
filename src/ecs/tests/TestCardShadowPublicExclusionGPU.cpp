@@ -11,6 +11,7 @@
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
@@ -200,6 +201,7 @@ int main()
         MainLightShadowSystem *shadow = nullptr;
         LightSystem *light = nullptr;
         InstanceRenderPipeline *pipeline = nullptr;
+    instance_test::Harness test_batches;
         auto *tex_mgr = graphics ? graphics->GetTextureManager() : nullptr;
         auto *ssbo_registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
 
@@ -211,6 +213,7 @@ int main()
             light = world->GetSystem<LightSystem>().get();
             pipeline = dynamic_cast<InstanceRenderPipeline *>(
                 world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    test_batches.Bind(pipeline);
             ok = Check(shadow && light && pipeline && tex_mgr && ssbo_registry,
                        "core systems missing");
         }
@@ -550,19 +553,19 @@ int main()
             bill_cfg.size = ssbo::InstanceSizeMode::World;
             bill_cfg.mobility = ssbo::InstanceBatchMobility::Static;
             const uint32_t bill_batch = ok
-                ? pipeline->CreateBatch(bill_cfg, 2u, "P5PublicBillboard", true, InstancePrimitiveType::Square)
+                ? test_batches.CreateBatch(bill_cfg, 2u, "P5PublicBillboard", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
-            const InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
-            ok = Check(bill_inst && pipeline->SetBatchTextureArray(bill_batch, bill_handle)
-                    && pipeline->SetBatchShadowReceive(bill_batch, true),
+            const InstanceBatch *bill_inst = test_batches.GetBatch(bill_batch);
+            ok = Check(bill_inst && test_batches.SetBatchTextureArray(bill_batch, bill_handle)
+                    && test_batches.SetBatchShadowReceive(bill_batch, true),
                        "billboard receiver setup failed") && ok;
 
             // Capability/contract failure must be reported by the public API.
             const uint32_t no_tex_batch = ok
-                ? pipeline->CreateBatch(bill_cfg, 1u, "P5NoTextureReceiver", true, InstancePrimitiveType::Square)
+                ? test_batches.CreateBatch(bill_cfg, 1u, "P5NoTextureReceiver", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
             ok = Check(no_tex_batch != UINT32_MAX
-                    && !pipeline->SetBatchShadowReceive(no_tex_batch, true),
+                    && !test_batches.SetBatchShadowReceive(no_tex_batch, true),
                        "untextured shadow receiver unexpectedly accepted") && ok;
 
             const glm::vec3 bill_pos(0.0f, -2.0f, 1.2f);
@@ -599,8 +602,8 @@ int main()
                 row.rotation[3] = rot.w;
                 row.scale[0] = row.scale[1] = row.scale[2] = 2.0f;
                 row.texture_layer = 0u;
-                ok = Check(pipeline->SetBatchCardShadowProxy(bill_batch, bill_disabled)
-                        && pipeline->AddBatchInstance(bill_batch, row) == 0u,
+                ok = Check(test_batches.SetBatchCardShadowProxy(bill_batch, bill_disabled)
+                        && test_batches.AddBatchInstance(bill_batch, row) == 0u,
                            "billboard instance add failed") && ok;
             }
 
@@ -608,7 +611,7 @@ int main()
             ok = Check(sample(bill_lit) && bill_lit > 0.05f,
                        "billboard baseline color missing") && ok;
 
-            ok = Check(pipeline->SetBatchCardShadowProxy(bill_batch, bill_card),
+            ok = Check(test_batches.SetBatchCardShadowProxy(bill_batch, bill_card),
                        "public billboard SunFacingCard rejected") && ok;
             for (uint32_t i = 0u; i < 4u; ++i) frame();
             ok = Check(sample(bill_self) && bill_self < bill_lit * 0.95f,
@@ -616,7 +619,7 @@ int main()
 
             CardShadowProxyConfig bill_excluded = bill_card;
             bill_excluded.exclude_self = true;
-            ok = Check(pipeline->SetBatchCardShadowProxy(bill_batch, bill_excluded),
+            ok = Check(test_batches.SetBatchCardShadowProxy(bill_batch, bill_excluded),
                        "public billboard exclude_self=true rejected") && ok;
             for (uint32_t i = 0u; i < 4u; ++i) frame();
             ok = Check(sample(bill_excl) && bill_excl > bill_self * 1.08f,
@@ -631,17 +634,17 @@ int main()
             other_cfg.size = ssbo::InstanceSizeMode::World;
             other_cfg.mobility = ssbo::InstanceBatchMobility::Static;
             const uint32_t other_batch = ok
-                ? pipeline->CreateBatch(other_cfg, 1u, "P5OtherBillboardCard", true, InstancePrimitiveType::Square)
+                ? test_batches.CreateBatch(other_cfg, 1u, "P5OtherBillboardCard", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
-            const InstanceBatch *other_inst = pipeline->GetBatch(other_batch);
+            const InstanceBatch *other_inst = test_batches.GetBatch(other_batch);
             CardShadowProxyConfig other_card = bill_card;
             other_card.exclude_self = false;
             const glm::vec3 offscreen_pos(100.0f, 0.0f, 0.0f);
             other_card.anchor_local[0] = card_world.x - offscreen_pos.x;
             other_card.anchor_local[1] = card_world.y - offscreen_pos.y;
             other_card.anchor_local[2] = card_world.z - offscreen_pos.z;
-            ok = Check(other_inst && pipeline->SetBatchTextureArray(other_batch, array_handle)
-                    && pipeline->SetBatchCardShadowProxy(other_batch, other_card),
+            ok = Check(other_inst && test_batches.SetBatchTextureArray(other_batch, array_handle)
+                    && test_batches.SetBatchCardShadowProxy(other_batch, other_card),
                        "other public card batch setup failed") && ok;
             if (ok)
             {
@@ -652,15 +655,15 @@ int main()
                 row.rotation[3] = 1.0f;
                 row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
                 row.texture_layer = 0u;
-                ok = Check(pipeline->AddBatchInstance(other_batch, row) == 0u,
+                ok = Check(test_batches.AddBatchInstance(other_batch, row) == 0u,
                            "other public card instance add failed") && ok;
             }
             for (uint32_t i = 0u; i < 4u; ++i) frame();
             ok = Check(sample(bill_other) && bill_other < bill_excl * 0.95f,
                        "other-owner public card failed to shadow excluded billboard") && ok;
 
-            pipeline->SetBatchEnabled(other_batch, false);
-            ok = Check(pipeline->SetBatchCardShadowProxy(bill_batch, bill_card),
+            test_batches.SetBatchEnabled(other_batch, false);
+            ok = Check(test_batches.SetBatchCardShadowProxy(bill_batch, bill_card),
                        "restore billboard card config failed") && ok;
             for (uint32_t i = 0u; i < 4u; ++i) frame();
             ok = Check(sample(bill_restored) && bill_restored < bill_excl * 0.95f,

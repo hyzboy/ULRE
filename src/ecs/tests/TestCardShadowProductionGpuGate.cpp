@@ -11,6 +11,7 @@
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
@@ -49,31 +50,7 @@ using namespace hgl::scene::render;
 using namespace hgl::render::vulkan;
 using namespace hgl::world;
 
-namespace hgl::ecs
-{
-    struct InstanceRenderPipelineTestAccess
-    {
-        static void SetBatchShadowExcludeSelf(InstanceRenderPipeline *pipeline,
-                                              uint32_t index,
-                                              bool enabled)
-        {
-            if (!pipeline || index >= static_cast<uint32_t>(pipeline->batches_.GetCount()))
-                return;
-            pipeline->EnsureShadowState(*pipeline->batches_[index]).shadow_exclude_self = enabled;
-        }
 
-        static void SetBatchShadowOnlyEntityOwner(InstanceRenderPipeline *pipeline,
-                                                  uint32_t index,
-                                                  scene::render::ShadowOwnerId owner)
-        {
-            if (!pipeline || index >= static_cast<uint32_t>(pipeline->batches_.GetCount()))
-                return;
-            auto &shadow = pipeline->EnsureShadowState(*pipeline->batches_[index]);
-            shadow.shadow_only = true;
-            shadow.entity_card_owner = owner;
-        }
-    };
-}
 
 namespace
 {
@@ -225,6 +202,7 @@ int main()
         MainLightShadowSystem *shadow = nullptr;
         LightSystem *light = nullptr;
         InstanceRenderPipeline *pipeline = nullptr;
+    instance_test::Harness test_batches;
         auto *tex_mgr = graphics ? graphics->GetTextureManager() : nullptr;
         auto *ssbo_registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
 
@@ -236,6 +214,7 @@ int main()
             light = world->GetSystem<LightSystem>().get();
             pipeline = dynamic_cast<InstanceRenderPipeline *>(
                 world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    test_batches.Bind(pipeline);
             ok = Check(shadow && light && pipeline && tex_mgr && ssbo_registry,
                        "core systems missing");
         }
@@ -596,18 +575,18 @@ int main()
             bill_cfg.size = ssbo::InstanceSizeMode::World;
             bill_cfg.mobility = ssbo::InstanceBatchMobility::Static;
             const uint32_t bill_batch = ok
-                ? pipeline->CreateBatch(bill_cfg, 2u, "P3DReceivingBillboard", true, InstancePrimitiveType::Square)
+                ? test_batches.CreateBatch(bill_cfg, 2u, "P3DReceivingBillboard", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
-            const InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
-            ok = Check(bill_inst && pipeline->SetBatchTextureArray(bill_batch, bill_handle)
-                    && pipeline->SetBatchShadowReceive(bill_batch, true),
+            const InstanceBatch *bill_inst = test_batches.GetBatch(bill_batch);
+            ok = Check(bill_inst && test_batches.SetBatchTextureArray(bill_batch, bill_handle)
+                    && test_batches.SetBatchShadowReceive(bill_batch, true),
                        "billboard batch setup failed") && ok;
             const glm::vec3 bill_pos(0.0f, -2.0f, 1.2f);
             if (ok)
             {
                 CardShadowProxyConfig no_cast{};
                 no_cast.selection = CardShadowSelection::Disabled;
-                ok = Check(pipeline->SetBatchCardShadowProxy(bill_batch, no_cast),
+                ok = Check(test_batches.SetBatchCardShadowProxy(bill_batch, no_cast),
                            "billboard cast disable failed") && ok;
                 // Face the fixed camera.
                 const glm::vec3 cam_pos(0.0f, -5.0f, 3.0f);
@@ -623,7 +602,7 @@ int main()
                 row.rotation[3] = rot.w;
                 row.scale[0] = row.scale[1] = row.scale[2] = 2.0f;
                 row.texture_layer = 0u;
-                ok = Check(pipeline->AddBatchInstance(bill_batch, row) == 0u, "billboard instance add failed") && ok;
+                ok = Check(test_batches.AddBatchInstance(bill_batch, row) == 0u, "billboard instance add failed") && ok;
             }
 
             // Shadow-only card caster owning the billboard's instance identity.
@@ -632,15 +611,15 @@ int main()
             caster_cfg.size = ssbo::InstanceSizeMode::World;
             caster_cfg.mobility = ssbo::InstanceBatchMobility::Static;
             const uint32_t self_card_batch = ok
-                ? pipeline->CreateBatch(caster_cfg, 1u, "P3DBillboardSelfCard", true, InstancePrimitiveType::Square)
+                ? test_batches.CreateBatch(caster_cfg, 1u, "P3DBillboardSelfCard", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
-            const InstanceBatch *self_card_inst = pipeline->GetBatch(self_card_batch);
+            const InstanceBatch *self_card_inst = test_batches.GetBatch(self_card_batch);
             CardShadowProxyConfig bill_card = card_cfg;
             bill_card.anchor_local[0] = bill_card.anchor_local[1] = bill_card.anchor_local[2] = 0.0f;
             bill_card.width = 2.0f;
             bill_card.height = 2.0f;
-            ok = Check(self_card_inst && pipeline->SetBatchTextureArray(self_card_batch, array_handle)
-                    && pipeline->SetBatchCardShadowProxy(self_card_batch, bill_card),
+            ok = Check(self_card_inst && test_batches.SetBatchTextureArray(self_card_batch, array_handle)
+                    && test_batches.SetBatchCardShadowProxy(self_card_batch, bill_card),
                        "billboard self card setup failed") && ok;
             if (ok)
             {
@@ -653,34 +632,33 @@ int main()
                 row.rotation[3] = 1.0f;
                 row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
                 row.texture_layer = 0u;
-                ok = Check(pipeline->AddBatchInstance(self_card_batch, row) == 0u,
+                ok = Check(test_batches.AddBatchInstance(self_card_batch, row) == 0u,
                            "billboard self card instance failed") && ok;
-                const scene::render::ShadowOwnerId bill_owner = bill_inst
-                    ? bill_inst->GetInstanceShadowOwner(0u) : scene::render::kInvalidShadowOwnerId;
+                const scene::render::ShadowOwnerId bill_owner = test_batches.GetInstanceShadowOwner(bill_batch, 0u);
                 ok = Check(bill_owner != scene::render::kInvalidShadowOwnerId,
                            "billboard owner invalid") && ok;
-                InstanceRenderPipelineTestAccess::SetBatchShadowOnlyEntityOwner(
-                    pipeline, self_card_batch, bill_owner);
-                pipeline->SetBatchEnabled(self_card_batch, false);
+                test_batches.SetBatchEntityCardOwner(
+                    self_card_batch, bill_owner);
+                test_batches.SetBatchEnabled(self_card_batch, false);
             }
 
             for (uint32_t i = 0u; i < 4u; ++i) frame();
             ok = Check(sample(bill_lit) && bill_lit > 0.05f,
                        "billboard baseline color missing") && ok;
 
-            pipeline->SetBatchEnabled(self_card_batch, true);
+            test_batches.SetBatchEnabled(self_card_batch, true);
             for (uint32_t i = 0u; i < 4u; ++i) frame();
             ok = Check(sample(bill_self_shadow) && bill_self_shadow < bill_lit * 0.95f,
                        "billboard own card shadow did not darken it") && ok;
 
-            InstanceRenderPipelineTestAccess::SetBatchShadowExcludeSelf(pipeline, bill_batch, true);
+            test_batches.SetBatchShadowExcludeSelf(bill_batch, true);
             for (uint32_t i = 0u; i < 4u; ++i) frame();
             ok = Check(sample(bill_excluded) && bill_excluded > bill_self_shadow * 1.08f,
                        "billboard internal self exclusion did not clear own card shadow") && ok;
 
             // Change caster owner to a different identity -> exclusion must not clear it.
-            InstanceRenderPipelineTestAccess::SetBatchShadowOnlyEntityOwner(
-                pipeline, self_card_batch, 0x4000000000000099ull);
+            test_batches.SetBatchEntityCardOwner(
+                self_card_batch, 0x4000000000000099ull);
             // Direct test-entry owner mutation bypasses entity identity revision.
             shadow->InvalidateMainLightStaticShadowCache();
             for (uint32_t i = 0u; i < 4u; ++i) frame();

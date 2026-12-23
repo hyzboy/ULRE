@@ -4,6 +4,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>
@@ -115,14 +116,15 @@ int main()
 
                 auto *pipeline=dynamic_cast<InstanceRenderPipeline *>(
                     world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    instance_test::Harness test_batches(pipeline);
                 ok=Check(pipeline!=nullptr,"instance pipeline missing") && ok;
                 if(ok)
                 {
                     ssbo::InstanceTransformBatchConfig cfg;
                     cfg.orientation=ssbo::InstanceOrientationMode::ScreenParallel;
-                    uint32_t batch=pipeline->CreateBatch(cfg,1,"MultiviewBatch");
+                    uint32_t batch=test_batches.CreateBatch(cfg,1,"MultiviewBatch");
                     ssbo::InstanceTransformRow row;
-                    ok=Check(pipeline->GetBatch(batch) && pipeline->AddBatchInstance(batch,row)!=InstanceBatch::InvalidInstanceIndex,
+                    ok=Check(test_batches.GetBatch(batch) && test_batches.AddBatchInstance(batch,row)!=InstanceBatch::InvalidInstanceIndex,
                              "instance batch creation failed") && ok;
                     if(ok)
                     {
@@ -150,14 +152,14 @@ int main()
                         ok=Check(refB==h1,"later view A overwrote view B RT") && ok;
 
                         // 批次启用/禁用：禁用后画面变化，恢复后回到参考摘要，且不影响另一视图。
-                        pipeline->SetBatchEnabled(batch,false);
+                        test_batches.SetBatchEnabled(batch,false);
                         ok=world->RenderTo(a) && ok;
                         uint64_t hDisabled=0; uint32_t cDisabled=0;
                         ok=Capture(rt0.get(),64,64,hDisabled,cDisabled) && ok;
                         ok=Check(hDisabled!=refA,"disabling instance batch did not change view A") && ok;
                         ok=Capture(rt1.get(),96,80,h1,c1) && ok;
                         ok=Check(h1==refB,"batch disable changed another view's RT") && ok;
-                        pipeline->SetBatchEnabled(batch,true);
+                        test_batches.SetBatchEnabled(batch,true);
                         ok=world->RenderTo(a) && ok;
                         uint64_t hRestored=0; uint32_t cRestored=0;
                         ok=Capture(rt0.get(),64,64,hRestored,cRestored) && ok;

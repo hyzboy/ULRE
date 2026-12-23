@@ -53,6 +53,10 @@ namespace hgl::ecs
 
         bool IsValid() const;
         uint32_t GetBatchIndex() const;
+        /// Read-only shadow presentation state of a pipeline batch owned by this adapter.
+        bool IsPipelineBatchCastShadow(uint32_t batch_index) const;
+        bool IsPipelineBatchImpostorShadow(uint32_t batch_index) const;
+        bool IsPipelineBatchShadowProjectionOnly(uint32_t batch_index) const;
         SharedPtr<scene::impostor::ImpostorSnapshot> GetSnapshot() const { return snapshot_; }
         scene::impostor::ImpostorStatusReason GetLastReason() const { return last_reason_; }
 

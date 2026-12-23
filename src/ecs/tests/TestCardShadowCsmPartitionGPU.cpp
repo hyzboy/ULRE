@@ -9,6 +9,7 @@
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
@@ -168,6 +169,7 @@ int main()
     auto *light = world->GetSystem<LightSystem>().get();
     auto *pipeline = dynamic_cast<InstanceRenderPipeline *>(
         world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    instance_test::Harness test_batches(pipeline);
     auto *gc = world->Environment().GetGraphicsContext();
     auto *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
     ok = Check(shadow && light && pipeline && gc && tex_mgr, "core systems missing") && ok;
@@ -249,10 +251,10 @@ int main()
         cfg.orientation = ssbo::InstanceOrientationMode::AxisLocked;
         cfg.size = ssbo::InstanceSizeMode::World;
         cfg.mobility = ssbo::InstanceBatchMobility::Static;
-        card_batch = pipeline->CreateBatch(cfg, 4u, "CsmPartitionCardBatch", true,
+        card_batch = test_batches.CreateBatch(cfg, 4u, "CsmPartitionCardBatch", true,
                                            InstancePrimitiveType::Square);
-        const InstanceBatch *batch = pipeline->GetBatch(card_batch);
-        ok = Check(batch && pipeline->SetBatchTextureArray(card_batch, array_handle),
+        const InstanceBatch *batch = test_batches.GetBatch(card_batch);
+        ok = Check(batch && test_batches.SetBatchTextureArray(card_batch, array_handle),
                    "card batch setup failed") && ok;
         if (ok)
         {
@@ -265,8 +267,8 @@ int main()
             near_row.texture_layer = 0u;
             ssbo::InstanceTransformRow far_row = near_row;
             far_row.position[1] = 5.0f;
-            ok = Check(pipeline->AddBatchInstance(card_batch, near_row) == 0u
-                    && pipeline->AddBatchInstance(card_batch, far_row) == 1u,
+            ok = Check(test_batches.AddBatchInstance(card_batch, near_row) == 0u
+                    && test_batches.AddBatchInstance(card_batch, far_row) == 1u,
                        "card instances add failed") && ok;
         }
 
@@ -277,14 +279,14 @@ int main()
         card_cfg.alpha_cutoff = 0.5f;
         card_cfg.texture = array_handle;
         card_cfg.texture_layer = 0u;
-        ok = Check(pipeline->SetBatchCardShadowProxy(card_batch, card_cfg),
+        ok = Check(test_batches.SetBatchCardShadowProxy(card_batch, card_cfg),
                    "public card config rejected") && ok;
 
         CardShadowProxyConfig accepted_cfg = card_cfg;
         accepted_cfg.exclude_self = true;
-        ok = Check(pipeline->SetBatchCardShadowProxy(card_batch, accepted_cfg),
+        ok = Check(test_batches.SetBatchCardShadowProxy(card_batch, accepted_cfg),
                    "public exclude_self=true must be accepted") && ok;
-        ok = Check(pipeline->SetBatchCardShadowProxy(card_batch, card_cfg),
+        ok = Check(test_batches.SetBatchCardShadowProxy(card_batch, card_cfg),
                    "restore public card config failed") && ok;
     }
 
@@ -384,7 +386,7 @@ int main()
 
         // No card casters: no card layer dispatch, all-zero handles, ordinary
         // legacy graph stays complete.
-        pipeline->SetBatchEnabled(card_batch, false);
+        test_batches.SetBatchEnabled(card_batch, false);
         frame();
         ok = Check(shadow->GetCardShadowPartitionPublishedMask() == 0u
                 && shadow->GetCardShadowPartitionFallbackMask() == 0u
@@ -398,7 +400,7 @@ int main()
                         && Vec4Equal(si->cascades[c].card_owner_tex, math::Vector4u(0)),
                            "no-card path left card handles") && ok;
         }
-        pipeline->SetBatchEnabled(card_batch, true);
+        test_batches.SetBatchEnabled(card_batch, true);
         frame();
         ok = Check(shadow->GetCardShadowPartitionPublishedMask() == 3u,
                    "re-enabled card did not republish") && ok;

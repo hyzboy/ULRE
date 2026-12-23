@@ -4,6 +4,7 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "../support/instance/InstanceBatchInternalAccess.h"
 #include<hgl/ecs/support/instance/ModelBatchSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -2200,14 +2201,14 @@ int main()
                                     e1_cfg.orientation = scene::ssbo::InstanceOrientationMode::World;
                                     e1_cfg.size = scene::ssbo::InstanceSizeMode::World;
                                     const uint32_t e1_batch = (ok && pipeline && e1_handle.IsValid() && e1_cull)
-                                        ? pipeline->CreateBatch(e1_cfg, 1u, "E1ProxyIndirectDiagnostic",
+                                        ? InstanceBatchInternalAccess::CreateBatch(pipeline, e1_cfg, 1u, "E1ProxyIndirectDiagnostic",
                                                                 true, InstancePrimitiveType::Square)
                                         : UINT32_MAX;
                                     ok = Check(e1_batch != UINT32_MAX
-                                            && pipeline->SetBatchTextureArray(e1_batch, e1_handle)
-                                            && pipeline->SetBatchCoverage(
+                                            && InstanceBatchInternalAccess::SetBatchTextureArray(pipeline, e1_batch, e1_handle)
+                                            && InstanceBatchInternalAccess::SetBatchCoverage(pipeline, 
                                                 e1_batch, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest)
-                                            && pipeline->BindBatchGpuIndirectSource(
+                                            && InstanceBatchInternalAccess::BindBatchGpuIndirectSource(pipeline, 
                                                 e1_batch, e1_cull, 0u,
                                                 static_cast<uint32_t>(batch_eid.index)),
                                                "E1 managed GPU indirect source bind") && ok;
@@ -2323,14 +2324,14 @@ int main()
 
                                         // E3: graphics preparation failure (disabled batch) must
                                         // withhold drawable qualification and keep the real model.
-                                        pipeline->SetBatchEnabled(e1_batch, false);
+                                        InstanceBatchInternalAccess::SetBatchEnabled(pipeline, e1_batch, false);
                                         Readback prep_fail_rb;
                                         ok = ok && RenderOnceAndRead(world, camera, target, prep_fail_rb);
                                         const uint32_t prep_fail_red = count_red(prep_fail_rb);
                                         const uint32_t prep_fail_lit = CountLit(prep_fail_rb);
                                         ok = Check(prep_fail_red == 0u && prep_fail_lit > 0u,
                                                "E3 graphics preparation failure preserves real model") && ok;
-                                        pipeline->SetBatchEnabled(e1_batch, true);
+                                        InstanceBatchInternalAccess::SetBatchEnabled(pipeline, e1_batch, true);
                                         Readback prep_ok_rb;
                                         ok = ok && RenderOnceAndRead(world, camera, target, prep_ok_rb);
                                         GLogInfo("[ImpostorGpuBatchGPU] e3 prep fail red=%u lit=%u restore_red=%u",
@@ -2351,7 +2352,7 @@ int main()
                                                     return false;
                                                 InstanceRenderPipeline::PreparedProxyDraw sealed{};
                                                 GPUCullSystem::ModelBatchGpuDrawSource source_before{};
-                                                const bool sealed_before = pipeline->GetPreparedProxyDraw(e1_batch, sealed)
+                                                const bool sealed_before = InstanceBatchInternalAccess::GetPreparedProxyDraw(pipeline, e1_batch, sealed)
                                                     && sealed.valid
                                                     && e1_cull->GetModelBatchGpuDrawSource(
                                                         0u, static_cast<uint32_t>(batch_eid.index), source_before);
@@ -2364,14 +2365,14 @@ int main()
                                                 e5_req.use_target_clear = false;
                                                 e5_req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
                                                 camera->matrix_dirty = true;
-                                                pipeline->InjectNextGpuIndirectRecordFault(fault);
+                                                InstanceBatchInternalAccess::InjectNextGpuIndirectRecordFault(pipeline, fault);
                                                 const bool failed_frame_ok = BeginHostFrame(world) && world->RenderTo(e5_req);
                                                 GPUCullSystem::ModelBatchGpuDrawSource source_after{};
                                                 InstanceRenderPipeline::PreparedProxyDraw cleared{};
                                                 const bool revoked =
                                                     !e1_cull->GetModelBatchGpuDrawSource(
                                                         0u, static_cast<uint32_t>(batch_eid.index), source_after)
-                                                    && !pipeline->GetPreparedProxyDraw(e1_batch, cleared);
+                                                    && !InstanceBatchInternalAccess::GetPreparedProxyDraw(pipeline, e1_batch, cleared);
                                                 const ::hgl::render::vulkan::GpuSubmissionToken token_after =
                                                     target->GetLastQueueSubmission();
                                                 const bool no_submit =
@@ -2405,12 +2406,12 @@ int main()
                                                    "E5 diagnostic proxy resumes after fallback hold") && ok;
                                         }
 
-                                        ok = Check(!pipeline->BindBatchGpuIndirectSource(
+                                        ok = Check(!InstanceBatchInternalAccess::BindBatchGpuIndirectSource(pipeline, 
                                                 e1_batch, e1_cull, GPUCullSystem::kArenaPasses + 1u,
                                                 static_cast<uint32_t>(batch_eid.index))
-                                                && !pipeline->BindBatchGpuIndirectSource(
+                                                && !InstanceBatchInternalAccess::BindBatchGpuIndirectSource(pipeline, 
                                                 e1_batch, e1_cull, 0u, scene::kModelExpansionBatchDescCount)
-                                                && !pipeline->BindBatchGpuIndirectSource(
+                                                && !InstanceBatchInternalAccess::BindBatchGpuIndirectSource(pipeline, 
                                                 1000000u, e1_cull, 0u,
                                                 static_cast<uint32_t>(batch_eid.index)),
                                                "C6a invalid pass/entity/batch GPU binds rejected") && ok;
@@ -2428,7 +2429,7 @@ int main()
 
                                         // Old binding generation: clear/rebind must produce a new
                                         // source generation before another diagnostic frame.
-                                        pipeline->ClearBatchGpuIndirectSource(e1_batch);
+                                        InstanceBatchInternalAccess::ClearBatchGpuIndirectSource(pipeline, e1_batch);
                                         Readback cleared_rb;
                                         ok = ok && RenderOnceAndRead(world, camera, target, cleared_rb);
                                         const uint32_t cleared_red = count_red(cleared_rb);
@@ -2444,7 +2445,7 @@ int main()
                                                 && cleared_lit > 0u,
                                                "E2 far proxy skips real model; E2/C6a cleared qualification restores model") && ok;
 
-                                        ok = Check(pipeline->BindBatchGpuIndirectSource(
+                                        ok = Check(InstanceBatchInternalAccess::BindBatchGpuIndirectSource(pipeline, 
                                                 e1_batch, e1_cull, 1u,
                                                 static_cast<uint32_t>(batch_eid.index)),
                                                "C6a bind alternate pass source") && ok;
@@ -2455,7 +2456,7 @@ int main()
                                         ok = Check(wrong_pass_red == 0u,
                                                "C6a color pass rejects shadow-pass GPU source") && ok;
 
-                                        ok = Check(pipeline->BindBatchGpuIndirectSource(
+                                        ok = Check(InstanceBatchInternalAccess::BindBatchGpuIndirectSource(pipeline, 
                                                 e1_batch, e1_cull, 0u,
                                                 static_cast<uint32_t>(batch_eid.index)),
                                                "C6a rebind color GPU source") && ok;
@@ -2483,8 +2484,8 @@ int main()
                                         ok = Check(failed_submit_rejected && recovered_red > 64u,
                                                "C6a failed submission revokes current GPU source and next frame rebuilds") && ok;
 
-                                        pipeline->ClearBatchGpuIndirectSource(e1_batch);
-                                        ok = Check(pipeline->DestroyBatch(e1_batch),
+                                        InstanceBatchInternalAccess::ClearBatchGpuIndirectSource(pipeline, e1_batch);
+                                        ok = Check(InstanceBatchInternalAccess::DestroyBatch(pipeline, e1_batch),
                                                    "E1 diagnostic batch cleanup") && ok;
                                     }
                                 }

@@ -6,6 +6,7 @@
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include "InstanceTestSupport.h"
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
@@ -91,6 +92,7 @@ int main()
     MainLightShadowSystem *shadow = nullptr;
     LightSystem *light = nullptr;
     InstanceRenderPipeline *pipeline = nullptr;
+    instance_test::Harness test_batches;
     if (Check(world != nullptr, "world missing"))
     {
         EnsureCoreEcsSystems(world, world->Environment().GetRenderTarget());
@@ -99,6 +101,7 @@ int main()
         light = world->GetSystem<LightSystem>().get();
         pipeline = dynamic_cast<InstanceRenderPipeline *>(
             world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+    test_batches.Bind(pipeline);
         ok = Check(shadow && light && pipeline, "card shadow systems missing") && ok;
     }
 
@@ -175,17 +178,17 @@ int main()
         config.orientation = ssbo::InstanceOrientationMode::AxisLocked;
         config.size = ssbo::InstanceSizeMode::World;
         config.mobility = ssbo::InstanceBatchMobility::Static;
-        batch_index = pipeline->CreateBatch(config, 2u, "CardShadowProbe", true,
+        batch_index = test_batches.CreateBatch(config, 2u, "CardShadowProbe", true,
                                             InstancePrimitiveType::Square);
-        batch = pipeline->GetBatch(batch_index);
-        ok = Check(batch && pipeline->SetBatchTextureArray(batch_index, array_handle),
+        batch = test_batches.GetBatch(batch_index);
+        ok = Check(batch && test_batches.SetBatchTextureArray(batch_index, array_handle),
                    "card batch setup failed") && ok;
         ssbo::InstanceTransformRow instance;
         instance.position[2] = 2.0f;
         // Deliberately huge body scale: the card must use its configured width/height.
         instance.scale[0] = instance.scale[1] = instance.scale[2] = 50.0f;
         instance.texture_layer = 1u;
-        ok = Check(batch && pipeline->AddBatchInstance(batch_index, instance) == 0u, "card instance add failed") && ok;
+        ok = Check(batch && test_batches.AddBatchInstance(batch_index, instance) == 0u, "card instance add failed") && ok;
 
         card.selection = scene::render::CardShadowSelection::SunFacingCard;
         card.exclude_self = true;
@@ -194,10 +197,10 @@ int main()
         card.height = 4.0f;
         card.alpha_cutoff = 0.5f;
         card.texture = array_handle;
-        ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card),
+        ok = Check(test_batches.SetBatchCardShadowProxy(batch_index, card),
                    "public exclude_self=true must be accepted") && ok;
         card.exclude_self = false;
-        ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card), "card config rejected") && ok;
+        ok = Check(test_batches.SetBatchCardShadowProxy(batch_index, card), "card config rejected") && ok;
     }
 
     auto frame = [&]() {
@@ -217,28 +220,28 @@ int main()
 
             ssbo::InstanceTransformRow row = *batch->GetInstance(0u);
             row.texture_layer = 0u;
-            ok = Check(pipeline->SetBatchInstance(batch_index, 0u, row), "transparent layer switch failed") && ok;
+            ok = Check(test_batches.SetBatchInstance(batch_index, 0u, row), "transparent layer switch failed") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             ok = ExpectShadow(cascade, false, "transparent card layer wrote shadow depth") && ok;
 
             row.texture_layer = 1u;
-            ok = Check(pipeline->SetBatchInstance(batch_index, 0u, row), "opaque layer switch failed") && ok;
+            ok = Check(test_batches.SetBatchInstance(batch_index, 0u, row), "opaque layer switch failed") && ok;
             card.selection = scene::render::CardShadowSelection::Disabled;
-            ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card), "disable card failed") && ok;
+            ok = Check(test_batches.SetBatchCardShadowProxy(batch_index, card), "disable card failed") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             ok = ExpectShadow(cascade, false, "disabled card left stale shadow depth") && ok;
 
             card.selection = scene::render::CardShadowSelection::SunFacingCard;
-            ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card), "re-enable card failed") && ok;
+            ok = Check(test_batches.SetBatchCardShadowProxy(batch_index, card), "re-enable card failed") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             ok = ExpectShadow(cascade, true, "re-enabled card did not write shadow depth") && ok;
 
             // Entity-owned card proxy path: no per-instance API call, only the
             // scene element's ShadowProxy selection and world transform.
-            pipeline->SetBatchEnabled(batch_index, false);
+            test_batches.SetBatchEnabled(batch_index, false);
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             ok = ExpectShadow(cascade, false, "instance card remained after disable") && ok;
@@ -314,13 +317,13 @@ int main()
             cube_cfg.orientation = ssbo::InstanceOrientationMode::World;
             cube_cfg.size = ssbo::InstanceSizeMode::World;
             cube_cfg.mobility = ssbo::InstanceBatchMobility::Static;
-            const uint32_t cube_batch_idx = pipeline->CreateBatch(
+            const uint32_t cube_batch_idx = test_batches.CreateBatch(
                 cube_cfg, 1u, "CubeCardShadowProbe", true, InstancePrimitiveType::Cube);
-            const InstanceBatch *cube_batch = pipeline->GetBatch(cube_batch_idx);
+            const InstanceBatch *cube_batch = test_batches.GetBatch(cube_batch_idx);
             ssbo::InstanceTransformRow cube_row;
             cube_row.position[2] = 2.0f;
             cube_row.texture_layer = 1u;
-            ok = Check(cube_batch && pipeline->AddBatchInstance(cube_batch_idx, cube_row) == 0u,
+            ok = Check(cube_batch && test_batches.AddBatchInstance(cube_batch_idx, cube_row) == 0u,
                        "cube batch instance add failed") && ok;
             scene::render::CardShadowProxyConfig cube_card;
             cube_card.selection = scene::render::CardShadowSelection::SunFacingCard;
@@ -331,12 +334,12 @@ int main()
             cube_card.alpha_cutoff = 0.25f;
             cube_card.texture = array_handle;
             cube_card.texture_layer = 1u;
-            ok = Check(pipeline->SetBatchCardShadowProxy(cube_batch_idx, cube_card),
+            ok = Check(test_batches.SetBatchCardShadowProxy(cube_batch_idx, cube_card),
                        "cube card config rejected") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             ok = ExpectShadow(cascade, true, "cube batch card proxy did not write shadow depth") && ok;
-            pipeline->SetBatchEnabled(cube_batch_idx, false);
+            test_batches.SetBatchEnabled(cube_batch_idx, false);
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
 
