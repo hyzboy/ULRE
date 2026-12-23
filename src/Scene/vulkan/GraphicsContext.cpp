@@ -153,6 +153,10 @@ namespace hgl::scene
         if (rt_manager)
             released += rt_manager->PumpRenderTargetRetirement(&oracle);
 
+        // sc-proof：共享子区间台账按用途证据独立泵动（不依赖任何世界/相机/绘制）。
+        // 世界销毁只归还强句柄；条目在这里收敛，隔离条目计数上报、永不回收。
+        shared_range_proof_.Collect();
+
         return released > 0 ? static_cast<uint32>(released) : 0;
     }
 
@@ -546,6 +550,12 @@ namespace hgl::scene
 
         resource_domain_manager = module_manager->GetOrCreate<SSBOBufferRegistry>();
         if (!resource_domain_manager)
+            return false;
+
+        // sc-proof：设备级共享子区间提交证明台账（值成员）。不拥有 VkBuffer，
+        // 只登记逻辑身份与用途证据；世界缓存此后只拿强句柄。
+        if (!shared_range_proof_.Init(device, ::hgl::render::vulkan::SharedRangeProofConfig{},
+                                      AnsiString("SharedRangeProof")))
             return false;
 
         global_ssbo_registry = module_manager->GetOrCreate<GlobalSSBOBufferRegistry>();
@@ -1218,6 +1228,10 @@ namespace hgl::scene
         if (global_ssbo_registry)
             global_ssbo_registry->CloseAdmissions(false);
 
+        // sc-proof：共享子区间台账同样借关闭闸位停止新绑定；已录制用途的收敛
+        // 留给下面的退休阶段按证据处理。
+        shared_range_proof_.BeginClose();
+
         // ── 阶段 StopProducers：幂等停掉全部异步生产源（读盘底座 / 车道 / CPU 池）。
         report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
 
@@ -1379,6 +1393,27 @@ namespace hgl::scene
                 MLogInfoF(SceneRender,"[CLOSE] GlobalSSBO 行池：回收 pin 行 {} 个，退休拒绝累计 {} 次",
                          recycled, refused);
             }
+        }
+
+        // sc-proof：共享子区间台账终局收敛。能走到这里说明上面的 Quiesce 已证明
+        // 设备级静默（或按设备丢失策略终结）⇒ proof_all 放行全部已闭入条目。
+        // 仍有世界侧强句柄在世 ⇒ 世界还没归还责任，保留台账并阻塞关闭（可重试）。
+        if (!shared_range_proof_.Shutdown(true))
+        {
+            const ::hgl::render::vulkan::SharedRangeProofStats proof_stats = shared_range_proof_.GetStats();
+
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
+            report.reason = AnsiString("shared-range proof ledger not drained: active=") +
+                            AnsiString::numberOf(proof_stats.active_ranges) +
+                            AnsiString(" quarantined=") + AnsiString::numberOf(proof_stats.quarantined_ranges);
+
+            close_report_ = report;
+            in_close_     = false;
+
+            MLogWarningF(SceneRender,"GraphicsContext::Close：共享子区间台账未排空（{}），未销毁任何模块（可重试）",
+                        report.reason.c_str());
+            return close_report_;
         }
 
         for (auto callback : shutdown_callbacks_)

@@ -208,6 +208,8 @@ namespace hgl
     struct BufferTag {};
     /** 缓冲子区间（BufferRangePool 分配的生命周期单元）身份标签。 */
     struct BufferRangeTag {};
+    /** 共享缓冲子区间（外部拥有 Buffer 的连续行区间，设备级证明设施）身份标签。 */
+    struct SharedRangeTag {};
     struct SamplerTag {};
     struct RenderTargetTag {};
     struct ShaderProgramTag {};
@@ -245,6 +247,7 @@ namespace hgl
     template<> struct ResourceKindOf<RenderPassTag>      { static constexpr ResourceKind value = ResourceKind::RenderPass; };
     template<> struct ResourceKindOf<BufferTag>          { static constexpr ResourceKind value = ResourceKind::Buffer; };
     template<> struct ResourceKindOf<BufferRangeTag>     { static constexpr ResourceKind value = ResourceKind::Buffer; };
+    template<> struct ResourceKindOf<SharedRangeTag>     { static constexpr ResourceKind value = ResourceKind::Buffer; };
     template<> struct ResourceKindOf<SamplerTag>         { static constexpr ResourceKind value = ResourceKind::Sampler; };
     template<> struct ResourceKindOf<RenderTargetTag>    { static constexpr ResourceKind value = ResourceKind::RenderTarget; };
     template<> struct ResourceKindOf<ShaderProgramTag>   { static constexpr ResourceKind value = ResourceKind::ShaderProgram; };
@@ -436,6 +439,7 @@ namespace hgl
     using RenderPassHandle      = ResourceHandle<RenderPassTag>;
     using BufferHandle          = ResourceHandle<BufferTag>;
     using BufferRangeHandleId   = ResourceHandle<BufferRangeTag>;
+    using SharedRangeHandleId   = ResourceHandle<SharedRangeTag>;
     using BufferObjectHandle    = ResourceHandle<BufferObjectTag>;
     using SamplerHandle         = ResourceHandle<SamplerTag>;
     using RenderTargetHandle    = ResourceHandle<RenderTargetTag>;

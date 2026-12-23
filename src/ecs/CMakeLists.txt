@@ -344,6 +344,8 @@ add_ulre_unit_test(TestResourceDomainResolve tests/TestResourceDomainResolve.cpp
 # 槽位耗尽与扩容稳定（R1-4）：耗尽必须显式拒绝，扩容不得让句柄失效。
 add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
 add_ulre_unit_test(TestArenaRangePool tests/TestArenaRangePool.cpp LIBS ULRE.Render.Vulkan)
+# sc-proof：共享子区间提交证明台账（状态机/预算 fail-closed/强句柄语义，纯 CPU）。
+add_ulre_unit_test(TestSharedRangeProof tests/TestSharedRangeProof.cpp LIBS ULRE.Render.Vulkan)
 add_ulre_unit_test(TestRangeAllocator tests/TestRangeAllocator.cpp LIBS ULRE.Render.Vulkan)
 add_ulre_unit_test(TestRangeCore tests/TestRangeCore.cpp)
 
@@ -833,6 +835,8 @@ add_ecs_test(TestGeometryIBOWindow tests/TestGeometryIBOWindow.cpp)
 # p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
 add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
 add_ecs_test(TestBufferRangePoolGPU tests/TestBufferRangePoolGPU.cpp)
+# sc-proof：共享子区间提交证明台账真机验收（已录制未提交/在飞提交/Unknown 隔离/双队列 token）。
+add_ecs_test(TestSharedRangeProofGPU tests/TestSharedRangeProofGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
 add_ecs_test(TestProductionBoundaryGuardGPU tests/TestProductionBoundaryGuardGPU.cpp)
 # rh11-geometry-holds：几何经 BufferManager 路径装配时的 BDA 保活份额真机验收。
@@ -2253,6 +2257,14 @@ if(BUILD_TESTING)
         TestBufferRangePoolGPU
         PROPERTIES LABELS "ecs;buffer;gpu;lifecycle" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
+    add_test(
+        NAME TestSharedRangeProofGPU
+        COMMAND TestSharedRangeProofGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSharedRangeProofGPU
+        PROPERTIES LABELS "ecs;buffer;gpu;lifecycle" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
     # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）
     add_test(
         NAME TestProductionBoundaryGuardGPU
@@ -2890,6 +2902,13 @@ if(BUILD_TESTING)
         COMMAND TestArenaRangePool)
     set_tests_properties(
         TestArenaRangePool
+        PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
+
+    add_test(
+        NAME TestSharedRangeProof
+        COMMAND TestSharedRangeProof)
+    set_tests_properties(
+        TestSharedRangeProof
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
 
     add_test(

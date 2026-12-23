@@ -39,6 +39,7 @@
 #include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/render/vulkan/GeometryBufferAllocator.h>
+#include <hgl/render/vulkan/buffer/SharedRangeProofRegistry.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/render/vulkan/ResourceRetirementRing.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
@@ -269,6 +270,14 @@ namespace hgl::scene
          */
         ::hgl::render::vulkan::DeferredRetirementQueue buffer_retirement_;
         ::hgl::render::vulkan::ResourceRetirementRing<BufferTag, ::hgl::render::vulkan::BufferOwner> buffer_retire_ring_;
+
+        /**
+         * 共享子区间提交证明台账（sc-proof）。设备级：世界缓存只持强句柄，
+         * 世界销毁只归还句柄，条目由本台账按用途证据独立泵动回收。
+         * 不拥有任何 VkBuffer；物理 Buffer 的退休仍归拥有者。
+         */
+        ::hgl::render::vulkan::SharedRangeProofRegistry shared_range_proof_;
+
         /// G5: lazily created after managers exist; one on-demand coordination
         /// service per GraphicsContext (registry + job manager), never per pass/world.
         AutoDelete<impostor::ImpostorDemandCoordinator> impostor_coordinator_;
@@ -499,6 +508,9 @@ namespace hgl::scene
         /// IBO 退休环 / 记录簿（本上下文拥有，寿命短于句柄表）。
         ::hgl::render::vulkan::ResourceRetirementRing<BufferTag, ::hgl::render::vulkan::BufferOwner> *GetBufferRetireRing() { return &buffer_retire_ring_; }
         ::hgl::render::vulkan::DeferredRetirementQueue *GetBufferRetirementQueue() { return &buffer_retirement_; }
+
+        /// 共享子区间提交证明台账（sc-proof；设备级，世界只持强句柄）。
+        ::hgl::render::vulkan::SharedRangeProofRegistry *GetSharedRangeProofRegistry() { return &shared_range_proof_; }
 
         /**
          * 泵一次缓冲退休：完成预言机按**设备提交跟踪器**现场装配
