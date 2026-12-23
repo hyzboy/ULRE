@@ -123,6 +123,7 @@ namespace hgl::ecs
         }
         if (spec.model_uri.IsEmpty())
             spec.model_uri = model_uri;
+        out.full_bake = spec.strategy == scene::impostor::ImpostorGenerationStrategy::Full;
         spec.strategy = scene::impostor::ImpostorGenerationStrategy::OnDemand;
 
         out.generate = scene::impostor::ImpostorJobRequest();
@@ -432,16 +433,18 @@ namespace hgl::ecs
         uint32_t words[scene::impostor::kImpostorDemandWordCount] = {};
         bool any_missing = false;
         const bool has_snapshot = group.snapshot && group.snapshot->IsValid();
-        if (!has_snapshot)
+        if (!has_snapshot || group.key.full_bake)
         {
-            // 尚无任何可发布快照：请求布局内视角，预算由协调器/作业管理器限制。
+            // 尚无快照或声明 Full 烘焙：请求尚未就绪的全部布局视角。
             for (uint32_t layer = 0u; layer < group.key.layer_count; ++layer)
             {
                 if (layer >= scene::impostor::kImpostorDemandMaxLayers)
                     break;
+                if (has_snapshot && group.snapshot->IsViewReady(layer))
+                    continue;
                 words[layer >> 5u] |= 1u << (layer & 31u);
+                any_missing = true;
             }
-            any_missing = true;
         }
         else
         {
@@ -784,10 +787,18 @@ namespace hgl::ecs
             component->ready_view_count = (asset->snapshot && asset->snapshot->IsValid())
                 ? asset->snapshot->GetReadyViewCount() : 0u;
             if (asset->key.kind == ImpostorSourceKind::Generated)
+            {
                 component->total_view_count = asset->key.layer_count;
+                component->ready_channel_count = 0u;
+                component->required_channel_count = 0u;
+            }
             else
+            {
                 component->total_view_count = (asset->snapshot && asset->snapshot->IsValid())
                     ? static_cast<uint32_t>(asset->snapshot->layout.views.GetCount()) : 0u;
+                component->ready_channel_count = asset->loader ? asset->loader->GetReadyChannelCount() : 0u;
+                component->required_channel_count = asset->loader ? asset->loader->GetRequiredChannelCount() : 0u;
+            }
             if (!world_->Spatial().IsEntityVisible(entity))
             {
                 component->visible = false;
@@ -930,6 +941,35 @@ namespace hgl::ecs
         for (int i = 0; i < bindings_.GetCount(); ++i)
             if (bindings_[i]->identity.entity == entity && ResolveComponent(bindings_[i]->identity))
                 return bindings_[i]->batch_group ? bindings_[i]->batch_group->batch : nullptr;
+        return nullptr;
+    }
+
+    SharedPtr<scene::impostor::ImpostorSnapshot> ImpostorComponentSystem::GetSnapshot(
+        const EntityID entity) const
+    {
+        for (int i = 0; i < bindings_.GetCount(); ++i)
+            if (bindings_[i]->identity.entity == entity && ResolveComponent(bindings_[i]->identity))
+                return bindings_[i]->asset ? bindings_[i]->asset->snapshot
+                                           : SharedPtr<scene::impostor::ImpostorSnapshot>();
+        return SharedPtr<scene::impostor::ImpostorSnapshot>();
+    }
+
+    const ImpostorBillboardBatch::InstanceState *
+    ImpostorComponentSystem::GetComponentInstanceState(const EntityID entity) const
+    {
+        for (int i = 0; i < bindings_.GetCount(); ++i)
+        {
+            const Binding *binding = bindings_[i];
+            if (!binding || binding->identity.entity != entity
+             || !ResolveComponent(binding->identity))
+                continue;
+            BatchGroup *group = binding->batch_group;
+            if (!group || !group->batch || !group->batch->IsValid()
+             || !binding->active || binding->instance == UINT32_MAX
+             || binding->instance >= group->capacity)
+                return nullptr;
+            return group->batch->GetViewInstanceState(0u, binding->instance);
+        }
         return nullptr;
     }
 

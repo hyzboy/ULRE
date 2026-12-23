@@ -40,6 +40,8 @@
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/components/ModelRefComponent.h>
 #include<hgl/ecs/components/ShadowProxy.h>
+#include<hgl/ecs/components/ImpostorComponent.h>
+#include<hgl/ecs/support/impostor/ImpostorComponentSystem.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/support/instance/ModelBatchSystem.h>
@@ -272,6 +274,8 @@ private:
     AutoDelete<ImpostorLodController> lod_;
     SharedPtr<ImpostorSnapshot> snapshot_;
     uint32_t batch_instance_ = UINT32_MAX;
+    EntityID display_entity_id_{};
+    ImpostorComponent *impostor_component_ = nullptr;
 
     bool forest_mode_ = false;
     bool forest_baked_ = false;
@@ -347,9 +351,26 @@ private:
         batch_instance_ = UINT32_MAX;
     }
 
+    ImpostorComponent *GetImpostorComponent() const
+    {
+        if (!ecs_context_ || !display_entity_id_.IsValid())
+            return nullptr;
+        Entity *owner = ecs_context_->GetEntity(display_entity_id_);
+        return owner ? owner->GetComponent<ImpostorComponent>() : nullptr;
+    }
+
+    ImpostorComponentSystem *GetImpostorComponentSystem() const
+    {
+        if (!ecs_context_)
+            return nullptr;
+        ImpostorComponentBuildSystem *build =
+            ecs_context_->GetSystem<ImpostorComponentBuildSystem>().get();
+        return build ? build->GetComponentSystem() : nullptr;
+    }
+
     void ShutdownResources()
     {
-        if (forest_mode_ && ecs_context_)
+        if (ecs_context_ && (forest_mode_ || mode_ == ShowMode::Live || mode_ == ShowMode::Compare))
             ecs_context_->Runner().SetImpostorDemandLiveEnabled(false);
         if (forest_matrix_buffer_.IsValid())
         {
@@ -849,93 +870,67 @@ private:
             ? static_cast<uint32_t>(layout.views.GetCount()) : 0u;
     }
 
-    bool SubmitLiveJob()
+    bool SetupImpostorComponentDisplay()
     {
-        job_manager_ = new ImpostorJobManager(graphics_);
-        if (!job_manager_)
-            return false;
-        job_manager_->SetBudget(256ull * 1024ull * 1024ull, 1u);
-        ImpostorJobRequest request;
-        request.spec = spec_;
-        request.model_uri = model_uri_;
-        request.views_per_step = views_per_step_;
-        request.max_bytes = 128ull * 1024ull * 1024ull;
-        ImpostorStatusReason reason = ImpostorStatusReason::None;
-        live_job_id_ = (spec_.strategy == ImpostorGenerationStrategy::OnDemand)
-            ? job_manager_->FindOrSubmitOnDemand(request, &reason)
-            : job_manager_->Submit(request, &reason);
-        if (live_job_id_ == 0u)
+        display_entity_id_ = model_entity_id_;
+        if (mode_ != ShowMode::Live)
         {
-            GLogError(u8"[ImpostorShowcase] 实时生成提交失败 reason=%s，保留原模型回退", ReasonName(reason));
-            return false;
+            Entity *display = ecs_context_->CreateEntity<Entity>("ImpostorDisplay");
+            if (!display)
+            {
+                GLogError(u8"[ImpostorShowcase] Impostor 显示实体创建失败");
+                return false;
+            }
+            display_entity_id_ = display->GetEntityID();
+            const TransformID tid = ecs_context_->Spatial().CreateTransform(display_entity_id_, Mobility::Static);
+            if (!IsValidTransformID(tid))
+            {
+                GLogError(u8"[ImpostorShowcase] Impostor 显示实体变换创建失败");
+                return false;
+            }
+            if (TransformAccessor ta = ecs_context_->Spatial().GetTransformByEntity(display_entity_id_);
+                ta.IsValid())
+                ta.SetLocalPosition(glm::vec3(0.78f, 0.0f, 0.0f));
         }
-        GLogInfo(u8"[ImpostorShowcase] 实时生成提交 job=%llu mode=%s depth=%s format=%s dist=%s size=%ux%u layers=%u vps=%u",
-                 static_cast<unsigned long long>(live_job_id_),
-                 GetImpostorMaterialModeName(spec_.mode),
-                 spec_.depth == ImpostorDepthEncoding::Unorm8 ? "Unorm8" : "None",
-                 GetImpostorOutputFormatName(spec_.GetChannelFormat(ImpostorChannel::ShadedColor)),
-                 GetImpostorDistributionName(spec_.views.distribution),
-                 spec_.width, spec_.height, layer_count_,
-                 views_per_step_);
-        return true;
-    }
 
-    bool StartBakedLoad()
-    {
-        stream_context_ = new ECSContext("ImpostorShowcaseTextureStream");
-        if (!stream_context_)
-            return false;
-        stream_context_->Environment().SetGraphicsContext(graphics_);
-        auto stream_owner = stream_context_->RegisterSystem<TextureStreamingSystem>();
-        texture_stream_ = stream_owner.get();
-        loader_ = new ImpostorAssetLoader(graphics_);
-        if (!loader_ || !loader_->Start(baked_uri_))
+        Entity *owner = ecs_context_->GetEntity(display_entity_id_);
+        impostor_component_ = owner ? owner->AddComponent<ImpostorComponent>() : nullptr;
+        if (!impostor_component_)
         {
-            GLogError(u8"[ImpostorShowcase] 预烘焙资产启动失败 uri=%s，保留原模型回退", baked_uri_.c_str());
+            GLogError(u8"[ImpostorShowcase] ImpostorComponent 创建失败");
             return false;
         }
-        GLogInfo(u8"[ImpostorShowcase] 预烘焙加载启动 uri=%s", baked_uri_.c_str());
-        return true;
-    }
+        impostor_component_->outside_policy = outside_policy_;
+        impostor_component_->missing_policy = ImpostorMissingViewPolicy::FallbackToModel;
+        impostor_component_->missing_max_angle_deg = 35.0f;
 
-    bool CreateDisplay(const SharedPtr<ImpostorSnapshot> &snapshot)
-    {
-        ReleaseDisplayObjects();
-        snapshot_ = snapshot;
-        if (!snapshot_ || !snapshot_->IsValid())
+        if (mode_ == ShowMode::Baked)
         {
-            GLogError(u8"[ImpostorShowcase] 快照无效，保留原模型回退");
-            return false;
+            impostor_component_->SetAsset(baked_uri_);
+            GLogInfo(u8"[ImpostorShowcase] 预烘焙加载启动 uri=%s", baked_uri_.c_str());
         }
-        batch_ = new ImpostorBillboardBatch(graphics_, pipeline_, snapshot_, "ImpostorShowcase", 1u);
-        if (!batch_ || !batch_->IsValid())
+        else
         {
-            GLogError(u8"[ImpostorShowcase] Billboard 批次创建失败 reason=%s，保留原模型回退",
-                      ReasonName(batch_ ? batch_->GetLastReason() : ImpostorStatusReason::GpuFailed));
-            ReleaseDisplayObjects();
-            return false;
+            impostor_component_->SetGenerated(model_uri_, spec_);
+            impostor_component_->generate_views_per_step = views_per_step_;
+            ecs_context_->Runner().SetImpostorDemandLiveEnabled(true);
+            GLogInfo(u8"[ImpostorShowcase] 实时生成交由正式 Impostor 组件系统 mode=%s depth=%s format=%s dist=%s size=%ux%u layers=%u vps=%u strategy=%s",
+                     GetImpostorMaterialModeName(spec_.mode),
+                     spec_.depth == ImpostorDepthEncoding::Unorm8 ? "Unorm8" : "None",
+                     GetImpostorOutputFormatName(spec_.GetChannelFormat(ImpostorChannel::ShadedColor)),
+                     GetImpostorDistributionName(spec_.views.distribution),
+                     spec_.width, spec_.height, layer_count_, views_per_step_,
+                     spec_.strategy == ImpostorGenerationStrategy::OnDemand ? "ondemand" : "full");
         }
-        const bool side_by_side = mode_ != ShowMode::Live;
-        billboard_model_ = side_by_side
-            ? glm::translate(glm::mat4(1.0f), glm::vec3(0.78f, 0.0f, 0.0f))
-            : glm::mat4(1.0f);
-        batch_instance_ = batch_->AddInstance(billboard_model_, outside_policy_);
-        if (batch_instance_ == UINT32_MAX)
-        {
-            GLogError(u8"[ImpostorShowcase] Billboard 实例创建失败 reason=%s", ReasonName(batch_->GetLastReason()));
-            ReleaseDisplayObjects();
-            return false;
-        }
+
         if (mode_ == ShowMode::Live)
         {
-            lod_ = new ImpostorLodController(ecs_context_, batch_, batch_instance_, model_entity_id_, lod_config_);
-            if (!lod_ || !lod_->IsValid())
-                GLogWarning(u8"[ImpostorShowcase] LOD 控制器绑定无效，将保持原模型优先");
+            impostor_component_->lod_enabled = true;
+            impostor_component_->lod_model_entity = EntityID{};
+            impostor_component_->lod_enter_screen_ratio = lod_config_.enter_screen_ratio;
+            impostor_component_->lod_exit_screen_ratio = lod_config_.exit_screen_ratio;
+            impostor_component_->lod_enable_dither_crossfade = EnvFlag("IMP_CROSSFADE");
         }
-        GLogInfo(u8"[ImpostorShowcase] Impostor 显示就绪 layers=%d bounds=(%.3f,%.3f,%.3f)-(%.3f,%.3f,%.3f)",
-                 snapshot_->layout.views.GetCount(),
-                 snapshot_->bounds.min.x, snapshot_->bounds.min.y, snapshot_->bounds.min.z,
-                 snapshot_->bounds.max.x, snapshot_->bounds.max.y, snapshot_->bounds.max.z);
         return true;
     }
 
@@ -1079,140 +1074,115 @@ private:
         }
     }
 
-    void UpdateLiveGeneration()
+    void PollImpostorComponent()
     {
-        if (!job_manager_ || live_job_id_ == 0u)
+        ImpostorComponent *component = GetImpostorComponent();
+        ImpostorComponentSystem *system = GetImpostorComponentSystem();
+        if (!component || !system)
             return;
 
-        if (spec_.strategy == ImpostorGenerationStrategy::OnDemand)
+        if (component->load_state != last_load_state_)
         {
-            job_manager_->RequestViewsForScene(
-                live_job_id_, &billboard_camera_, 1u,
-                &billboard_model_, nullptr, 1u, outside_policy_);
+            last_load_state_ = component->load_state;
+            if (component->source_kind == ImpostorSourceKind::Baked)
+            {
+                GLogInfo(u8"[ImpostorShowcase] 预烘焙加载 %s channels=%u/%u reason=%s",
+                         GetImpostorAssetLoadStateName(component->load_state),
+                         component->ready_channel_count, component->required_channel_count,
+                         ReasonName(component->reason));
+            }
         }
-
-        job_manager_->Step();
-        ImpostorJobInfo info;
-        if (!job_manager_->GetJob(live_job_id_, info))
-            return;
-        if (info.status != last_job_status_)
+        if (component->source_kind == ImpostorSourceKind::Generated)
         {
-            last_job_status_ = info.status;
-            GLogInfo(u8"[ImpostorShowcase] 生成状态 %s req=%u ready=%u/%u captures=%llu reason=%s",
-                     GetImpostorStatusName(info.status),
-                     info.requested_views, info.ready_views, info.total_views,
-                     static_cast<unsigned long long>(info.capture_invocations),
-                     ReasonName(info.reason));
+            ImpostorStatus status = ImpostorStatus::Idle;
+            switch (component->load_state)
+            {
+            case ImpostorAssetLoadState::Loading: status = ImpostorStatus::Capturing; break;
+            case ImpostorAssetLoadState::Ready: status = ImpostorStatus::Ready; break;
+            case ImpostorAssetLoadState::Failed: status = ImpostorStatus::Failed; break;
+            case ImpostorAssetLoadState::Cancelled: status = ImpostorStatus::Cancelled; break;
+            default: status = ImpostorStatus::Idle; break;
+            }
+            if (status != last_job_status_)
+            {
+                last_job_status_ = status;
+                GLogInfo(u8"[ImpostorShowcase] 生成状态 %s ready=%u/%u reason=%s",
+                         GetImpostorStatusName(status),
+                         component->ready_view_count, component->total_view_count,
+                         ReasonName(component->reason));
+            }
         }
-        if (info.has_snapshot && (info.status == ImpostorStatus::Ready
-                               || spec_.strategy == ImpostorGenerationStrategy::OnDemand))
-        {
-            const SharedPtr<ImpostorSnapshot> published = job_manager_->GetPublishedSnapshot(spec_.name);
-            if (published && published != snapshot_)
-                CreateDisplay(published);
-        }
-        else if (info.status == ImpostorStatus::Failed || info.status == ImpostorStatus::Cancelled)
-        {
-            GLogError(u8"[ImpostorShowcase] 生成未完成 status=%s reason=%s，继续显示原模型回退",
-                      GetImpostorStatusName(info.status), ReasonName(info.reason));
-        }
-    }
-
-    void UpdateBakedLoad(const double delta_time)
-    {
-        if (!loader_)
-            return;
-        if (texture_stream_)
-            texture_stream_->Update(static_cast<float>(delta_time));
-        const ImpostorAssetLoadState state = loader_->Update();
-        if (state != last_load_state_)
-        {
-            last_load_state_ = state;
-            GLogInfo(u8"[ImpostorShowcase] 预烘焙加载 %s channels=%u/%u reason=%s",
-                     GetImpostorAssetLoadStateName(state),
-                     loader_->GetReadyChannelCount(), loader_->GetRequiredChannelCount(),
-                     ReasonName(loader_->GetReason()));
-        }
-        if (state == ImpostorAssetLoadState::Ready)
-        {
-            const SharedPtr<ImpostorSnapshot> loaded = loader_->GetSnapshot();
-            if (loaded && loaded != snapshot_)
-                CreateDisplay(loaded);
-        }
-        else if (state == ImpostorAssetLoadState::Failed && !load_failed_logged_)
+        if (component->load_state == ImpostorAssetLoadState::Failed && !load_failed_logged_)
         {
             load_failed_logged_ = true;
-            GLogError(u8"[ImpostorShowcase] 预烘焙加载失败：%s，原模型回退",
-                      loader_->GetError().IsEmpty() ? ReasonName(loader_->GetReason())
-                                                   : loader_->GetError().c_str());
+            GLogError(u8"[ImpostorShowcase] %s 加载/生成失败 reason=%s，保留原模型回退",
+                      component->source_kind == ImpostorSourceKind::Baked ? "预烘焙" : "实时生成",
+                      ReasonName(component->reason));
+        }
+        if (component->load_state == ImpostorAssetLoadState::Ready)
+        {
+            const SharedPtr<ImpostorSnapshot> published = system->GetSnapshot(display_entity_id_);
+            if (published && published->IsValid() && published != snapshot_)
+            {
+                snapshot_ = published;
+                GLogInfo(u8"[ImpostorShowcase] Impostor 显示就绪 layers=%d bounds=(%.3f,%.3f,%.3f)-(%.3f,%.3f,%.3f)",
+                         snapshot_->layout.views.GetCount(),
+                         snapshot_->bounds.min.x, snapshot_->bounds.min.y, snapshot_->bounds.min.z,
+                         snapshot_->bounds.max.x, snapshot_->bounds.max.y, snapshot_->bounds.max.z);
+            }
         }
     }
 
-    void UpdateSideBySideBillboard()
+    void UpdateImpostorDiagnostics()
     {
-        if (!batch_ || !batch_->IsValid() || batch_instance_ == UINT32_MAX)
+        ImpostorComponent *component = GetImpostorComponent();
+        ImpostorComponentSystem *system = GetImpostorComponentSystem();
+        if (!component || !system)
             return;
-        if (!batch_->UpdateForCamera(billboard_camera_))
-        {
-            if (!outside_logged_)
-            {
-                outside_logged_ = true;
-                GLogWarning(u8"[ImpostorShowcase] Impostor Billboard 相机更新失败 reason=%s，保持左/右对照布局",
-                            ReasonName(batch_->GetLastReason()));
-            }
-            return;
-        }
-        const ImpostorBillboardBatch::InstanceState *state = batch_->GetInstanceState(batch_instance_);
-        if (!state)
-            return;
-        if (state->quad.draw_billboard)
-        {
-            if (!state->quad.selection.in_domain && !outside_logged_)
-            {
-                outside_logged_ = true;
-                GLogWarning(u8"[ImpostorShowcase] 观察方向超出采样范围：使用最近边缘视角近似（IMP_OUTSIDE=nearest）");
-            }
-            else if (state->quad.selection.in_domain)
-            {
-                outside_logged_ = false;
-            }
-        }
-        else if (!outside_logged_)
-        {
-            outside_logged_ = true;
-            GLogWarning(u8"[ImpostorShowcase] 观察方向超出采样范围且策略为 FallbackToModel，右侧 Billboard 暂时隐藏；"
-                        u8"左侧原始模型保持显示");
-        }
-    }
 
-    void UpdateLod()
-    {
         if (mode_ != ShowMode::Live)
         {
-            UpdateSideBySideBillboard();
+            const ImpostorBillboardBatch::InstanceState *state =
+                system->GetComponentInstanceState(display_entity_id_);
+            if (!state)
+                return;
+            if (state->quad.draw_billboard)
+            {
+                if (!state->quad.selection.in_domain && !outside_logged_)
+                {
+                    outside_logged_ = true;
+                    GLogWarning(u8"[ImpostorShowcase] 观察方向超出采样范围：使用最近边缘视角近似（IMP_OUTSIDE=nearest）");
+                }
+                else if (state->quad.selection.in_domain)
+                    outside_logged_ = false;
+            }
+            else if (!outside_logged_)
+            {
+                outside_logged_ = true;
+                GLogWarning(u8"[ImpostorShowcase] 观察方向超出采样范围且策略为 FallbackToModel，右侧 Billboard 暂时隐藏；"
+                            u8"左侧原始模型保持显示");
+            }
             return;
         }
-        if (!lod_ || !lod_->IsValid())
-            return;
-        lod_->Update(billboard_camera_, camera_projection_ * camera_view_, 1280u, 720u);
-        const ImpostorLodDecision &decision = lod_->GetDecision();
-        if (decision.state != last_lod_state_)
+
+        const ImpostorLodState state = component->lod_impostor_selected
+            ? ImpostorLodState::Impostor : ImpostorLodState::Model;
+        if (state != last_lod_state_)
         {
-            last_lod_state_ = decision.state;
+            last_lod_state_ = state;
             GLogInfo(u8"[ImpostorShowcase] LOD -> %s ratio=%.4f band=%d fallback=%s shadow=%d",
-                     decision.use_impostor ? "Impostor" : "Model",
-                     decision.screen_ratio, decision.in_hysteresis_band ? 1 : 0,
-                     ReasonName(decision.fallback_reason), decision.model_shadow_visible ? 1 : 0);
+                     component->lod_impostor_selected ? "Impostor" : "Model",
+                     component->lod_screen_ratio, component->lod_in_hysteresis_band ? 1 : 0,
+                     ReasonName(component->reason),
+                     component->lod_model_shadow_visible ? 1 : 0);
         }
-        if (decision.outside_domain && !outside_logged_)
+        if (component->lod_outside_domain && !outside_logged_)
         {
             outside_logged_ = true;
             GLogWarning(u8"[ImpostorShowcase] 观察方向超出采样范围：当前策略 FallbackToModel，使用原模型回退");
         }
-        else if (!decision.outside_domain)
-        {
+        else if (!component->lod_outside_domain)
             outside_logged_ = false;
-        }
     }
 
     static void OnSelfCheckDigestComplete(void *user_data, bool passed)
@@ -1252,78 +1222,70 @@ private:
             return SelfCheckReadiness::Waiting;
         }
 
+        ImpostorComponent *component = GetImpostorComponent();
+        ImpostorComponentSystem *system = GetImpostorComponentSystem();
+        if (!component || !system)
+        {
+            reason = "Impostor 正式组件/系统尚未建立";
+            return SelfCheckReadiness::Failed;
+        }
+
         if (mode_ == ShowMode::Baked)
         {
-            if (!loader_)
+            if (component->load_state == ImpostorAssetLoadState::Failed)
             {
-                reason = "预烘焙加载器未启动";
+                reason = AnsiString("预烘焙加载失败 reason=") + ReasonName(component->reason);
                 return SelfCheckReadiness::Failed;
             }
-            if (last_load_state_ == ImpostorAssetLoadState::Failed)
-            {
-                reason = AnsiString("预烘焙加载失败 reason=") + ReasonName(loader_->GetReason());
-                return SelfCheckReadiness::Failed;
-            }
-            if (last_load_state_ != ImpostorAssetLoadState::Ready)
+            if (component->load_state != ImpostorAssetLoadState::Ready)
             {
                 reason = AnsiString("预烘焙加载未完成 state=")
-                    + GetImpostorAssetLoadStateName(last_load_state_)
-                    + " channels=" + AnsiString::numberOf(loader_->GetReadyChannelCount())
-                    + "/" + AnsiString::numberOf(loader_->GetRequiredChannelCount());
+                    + GetImpostorAssetLoadStateName(component->load_state)
+                    + " channels=" + AnsiString::numberOf(component->ready_channel_count)
+                    + "/" + AnsiString::numberOf(component->required_channel_count);
                 return SelfCheckReadiness::Waiting;
             }
         }
         else
         {
-            if (!job_manager_ || live_job_id_ == 0u)
+            if (component->load_state == ImpostorAssetLoadState::Failed
+             || component->load_state == ImpostorAssetLoadState::Cancelled)
             {
-                reason = "实时生成任务未提交";
+                reason = AnsiString("实时生成任务结束 state=")
+                    + GetImpostorAssetLoadStateName(component->load_state)
+                    + " reason=" + ReasonName(component->reason);
                 return SelfCheckReadiness::Failed;
             }
-
-            ImpostorJobInfo info{};
-            if (!job_manager_->GetJob(live_job_id_, info))
-            {
-                reason = "实时生成任务不可查询";
-                return SelfCheckReadiness::Waiting;
-            }
-            if (info.status == ImpostorStatus::Failed || info.status == ImpostorStatus::Cancelled)
-            {
-                reason = AnsiString("实时生成任务结束 status=") + GetImpostorStatusName(info.status)
-                    + " reason=" + ReasonName(info.reason);
-                return SelfCheckReadiness::Failed;
-            }
-            if (info.total_views == 0u || info.total_views != layer_count_)
+            if (component->total_view_count == 0u || component->total_view_count != layer_count_)
             {
                 reason = AnsiString("生成视图数与目标布局不一致 total=")
-                    + AnsiString::numberOf(info.total_views)
+                    + AnsiString::numberOf(component->total_view_count)
                     + " expected=" + AnsiString::numberOf(layer_count_);
                 return SelfCheckReadiness::Failed;
             }
-            if (info.status != ImpostorStatus::Ready
-                && spec_.strategy != ImpostorGenerationStrategy::OnDemand)
+            if (spec_.strategy != ImpostorGenerationStrategy::OnDemand)
             {
-                reason = AnsiString("实时生成尚未完成 status=") + GetImpostorStatusName(info.status)
-                    + " ready=" + AnsiString::numberOf(info.ready_views)
-                    + "/" + AnsiString::numberOf(info.total_views);
-                return SelfCheckReadiness::Waiting;
+                if (component->ready_view_count != layer_count_)
+                {
+                    reason = AnsiString("实时生成尚未完成 ready=")
+                        + AnsiString::numberOf(component->ready_view_count)
+                        + "/" + AnsiString::numberOf(component->total_view_count);
+                    return SelfCheckReadiness::Waiting;
+                }
             }
-            if (spec_.strategy != ImpostorGenerationStrategy::OnDemand
-                && (info.completed_views != info.total_views || info.ready_views != info.total_views))
+            else if (component->load_state != ImpostorAssetLoadState::Ready)
             {
-                reason = AnsiString("实时生成仅部分完成 completed=")
-                    + AnsiString::numberOf(info.completed_views)
-                    + " ready=" + AnsiString::numberOf(info.ready_views)
-                    + "/" + AnsiString::numberOf(info.total_views);
-                return SelfCheckReadiness::Failed;
-            }
-            if (!info.has_snapshot)
-            {
-                reason = "生成任务尚未发布快照";
+                reason = AnsiString("生成任务尚未发布快照 state=")
+                    + GetImpostorAssetLoadStateName(component->load_state)
+                    + " ready=" + AnsiString::numberOf(component->ready_view_count)
+                    + "/" + AnsiString::numberOf(component->total_view_count);
                 return SelfCheckReadiness::Waiting;
             }
         }
 
+        const SharedPtr<ImpostorSnapshot> published = system->GetSnapshot(display_entity_id_);
+        if (published && published->IsValid())
+            snapshot_ = published;
         if (!snapshot_ || !snapshot_->IsValid())
         {
             reason = "快照尚不可用或无效";
@@ -1353,22 +1315,18 @@ private:
             return SelfCheckReadiness::Waiting;
         }
 
-        if (!batch_ || !batch_->IsValid() || batch_instance_ == UINT32_MAX)
+        ImpostorBillboardBatch *batch = system->GetBatch(display_entity_id_);
+        const ImpostorBillboardBatch::InstanceState *state =
+            system->GetComponentInstanceState(display_entity_id_);
+        if (!batch || !batch->IsValid() || !state)
         {
-            reason = "Impostor 显示批次尚未建立";
+            reason = "Impostor 显示批次/实例行尚未建立";
             return SelfCheckReadiness::Waiting;
         }
-        if (static_cast<const ImpostorSnapshot *>(batch_->GetSnapshot())
+        if (static_cast<const ImpostorSnapshot *>(batch->GetSnapshot())
             != static_cast<const ImpostorSnapshot *>(snapshot_))
         {
             reason = "显示批次快照与最新快照不一致";
-            return SelfCheckReadiness::Waiting;
-        }
-
-        const ImpostorBillboardBatch::InstanceState *state = batch_->GetInstanceState(batch_instance_);
-        if (!state)
-        {
-            reason = "Impostor 显示实例行尚未建立";
             return SelfCheckReadiness::Waiting;
         }
         if (!state->quad.draw_billboard)
@@ -1397,13 +1355,12 @@ private:
 
         if (mode_ == ShowMode::Live)
         {
-            if (!lod_ || !lod_->IsValid())
+            if (!component->lod_enabled)
             {
-                reason = "LOD 控制器尚未建立";
+                reason = "LOD 关联尚未启用";
                 return SelfCheckReadiness::Waiting;
             }
-            const ImpostorLodDecision &decision = lod_->GetDecision();
-            if (!decision.use_impostor)
+            if (!component->lod_impostor_selected)
             {
                 reason = "LOD 当前选择原模型，未进入 Impostor 显示路径";
                 return SelfCheckReadiness::Waiting;
@@ -1446,10 +1403,12 @@ private:
         if (selfcheck_ready_frame_ == 0u)
         {
             selfcheck_ready_frame_ = frame;
-            GLogInfo(u8"[IMPSELF] 目标就绪 frame=%u layers=%u ready_views=%u batch=%u instance=%u layer=%u draw_billboard=1",
+            ImpostorComponentSystem *system = GetImpostorComponentSystem();
+            ImpostorBillboardBatch *batch = system ? system->GetBatch(display_entity_id_) : nullptr;
+            GLogInfo(u8"[IMPSELF] 目标就绪 frame=%u layers=%u ready_views=%u batch=%u instance=0 layer=%u draw_billboard=1",
                      frame, layer_count_, selfcheck_ready_views_,
-                     batch_ ? batch_->GetBatchIndex() : UINT32_MAX,
-                     batch_instance_, selfcheck_selected_layer_);
+                     batch ? batch->GetBatchIndex() : UINT32_MAX,
+                     selfcheck_selected_layer_);
         }
 
         if (frame < selfcheck_ready_frame_ + selfcheck_settle_frames_)
@@ -1617,10 +1576,8 @@ public:
             if (!forest_baked_)
                 ecs_context_->Runner().SetImpostorDemandLiveEnabled(true);
         }
-        else if (mode_ == ShowMode::Baked)
-            StartBakedLoad();
-        else
-            SubmitLiveJob();
+        else if (!SetupImpostorComponentDisplay())
+            return false;
 
         const char *mode_name = forest_mode_
             ? (forest_baked_ ? "forest-baked" : "forest-ondemand")
@@ -1653,12 +1610,11 @@ public:
         UpdateCamera(delta_time, static_cast<float>(example_frame_seen));
         if (forest_mode_)
             UpdateForestBatch();
-        else if (mode_ == ShowMode::Baked)
-            UpdateBakedLoad(delta_time);
         else
-            UpdateLiveGeneration();
-        if (!forest_mode_)
-            UpdateLod();
+        {
+            PollImpostorComponent();
+            UpdateImpostorDiagnostics();
+        }
         if (export_requested_ && !export_done_ && snapshot_ && !forest_mode_)
             PerformExport();
     }

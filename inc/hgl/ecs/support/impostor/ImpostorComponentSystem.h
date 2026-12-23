@@ -47,6 +47,10 @@ namespace hgl::ecs
         void Clear();
         uint32_t GetBindingCount() const;
         ImpostorBillboardBatch *GetBatch(const EntityID entity) const;
+        /// 只读诊断/导出用的已发布快照引用；不创建批次，不暴露写入口。
+        SharedPtr<scene::impostor::ImpostorSnapshot> GetSnapshot(const EntityID entity) const;
+        /// 只读诊断：当前绑定实例的视图状态（未显示/未绑定时为空）。
+        const ImpostorBillboardBatch::InstanceState *GetComponentInstanceState(const EntityID entity) const;
         /// 同一资产的实体共享一个 loader/snapshot/batch 组。
         uint32_t GetSharedAssetGroupCount() const { return static_cast<uint32_t>(groups_.GetCount()); }
 
@@ -59,6 +63,7 @@ namespace hgl::ecs
             scene::impostor::ImpostorJobRequest generate;
             uint64_t generate_index_key = 0u;
             uint32_t layer_count = 0u;
+            bool full_bake = false;
 
             bool Matches(const SourceKey &other) const
             {
@@ -66,7 +71,8 @@ namespace hgl::ecs
                     return false;
                 if (kind == ImpostorSourceKind::Baked)
                     return uri == other.uri;
-                return generate_index_key == other.generate_index_key
+                return full_bake == other.full_bake
+                    && generate_index_key == other.generate_index_key
                     && scene::impostor::ImpostorJobManager::IsSameSourceRequest(generate, other.generate);
             }
         };

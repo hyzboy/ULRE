@@ -52,6 +52,8 @@ namespace hgl::ecs
         bool visible = false;
         uint32_t ready_view_count = 0u;
         uint32_t total_view_count = 0u;
+        uint32_t ready_channel_count = 0u;
+        uint32_t required_channel_count = 0u;
         bool lod_impostor_selected = false;
         bool lod_model_color_visible = true;
         bool lod_model_shadow_visible = true;
@@ -78,6 +80,8 @@ namespace hgl::ecs
             visible = false;
             ready_view_count = 0u;
             total_view_count = 0u;
+            ready_channel_count = 0u;
+            required_channel_count = 0u;
             ResetLodRuntime();
         }
 
