@@ -29,11 +29,27 @@ namespace hgl::ecs
     void ImpostorComponentSystem::Initialize(ECSContext *world, scene::GraphicsContext *graphics,
                                               InstanceRenderPipeline *pipeline)
     {
-        if (!bindings_.IsEmpty())
+        if (world_ == world && graphics_ == graphics && pipeline_ == pipeline)
+            return;
+        if (!bindings_.IsEmpty() || !groups_.IsEmpty())
             Clear();
         world_ = world;
         graphics_ = graphics;
         pipeline_ = pipeline;
+    }
+
+    ImpostorComponent *ImpostorComponentSystem::ResolveComponent(const ComponentRow::Identity &identity) const
+    {
+        if (!world_ || !world_->IsComponentIdentityCurrent<ImpostorComponent>(identity))
+            return nullptr;
+        const Entity *entity = world_->GetEntity(identity.entity);
+        if (!entity)
+            return nullptr;
+        ImpostorComponent *component = world_->GetComponentByRow<ImpostorComponent>(
+            entity->GetComponentRow(ComponentType::Impostor));
+        if (!component || component->GetIdentity(ComponentType::Impostor) != identity)
+            return nullptr;
+        return component;
     }
 
     ImpostorComponentSystem::AssetGroup *ImpostorComponentSystem::FindGroup(const AnsiString &uri) const
@@ -118,17 +134,11 @@ namespace hgl::ecs
         ValueArray<ImpostorComponent *> components;
         world_->GetComponents<ImpostorComponent>(components);
 
-        // 移除已不存在或已失效的组件/实体绑定，回收其批内槽位。
+        // 移除已失效的组件身份绑定，回收其批内槽位；从不回写已移除的行。
         for (int i = bindings_.GetCount() - 1; i >= 0; --i)
         {
             Binding *b = bindings_[i];
-            bool alive = false;
-            for (int ci = 0; ci < components.GetCount(); ++ci)
-                if (components[ci] && static_cast<ImpostorComponent *>(b->component) == components[ci]
-                 && components[ci]->GetOwnerID() == b->entity
-                 && world_->GetEntity(b->entity))
-                { alive = true; break; }
-            if (!alive)
+            if (!ResolveComponent(b->identity))
             {
                 ReleaseBindingSlot(*b);
                 bindings_.DeleteAt(i);
@@ -140,20 +150,19 @@ namespace hgl::ecs
             ImpostorComponent *component = components[ci];
             if (!component || !component->GetOwner())
                 continue;
-            const EntityID eid = component->GetOwnerID();
-            if (!eid.IsValid() || !world_->GetEntity(eid))
+            const ComponentRow::Identity identity = component->GetIdentity(ComponentType::Impostor);
+            if (!identity.IsValid() || !ResolveComponent(identity))
                 continue;
             Binding *binding = nullptr;
             for (int i = 0; i < bindings_.GetCount(); ++i)
-                if (static_cast<ImpostorComponent *>(bindings_[i]->component) == component)
+                if (bindings_[i]->identity == identity)
                 { binding = bindings_[i]; break; }
             if (!binding)
             {
                 binding = bindings_.Create();
                 if (!binding)
                     continue;
-                binding->entity = eid;
-                binding->component = component;
+                binding->identity = identity;
             }
             if (binding->uri != component->asset_uri)
             {
@@ -271,8 +280,9 @@ namespace hgl::ecs
         for (int i = 0; i < bindings_.GetCount(); ++i)
         {
             Binding &b = *bindings_[i];
-            ImpostorComponent *component = static_cast<ImpostorComponent *>(b.component);
-            if (!component || !component->GetOwner() || component->GetOwnerID() != b.entity)
+            const EntityID entity = b.identity.entity;
+            ImpostorComponent *component = ResolveComponent(b.identity);
+            if (!component)
                 continue;
             if (!component->enabled || !graphics_ || !pipeline_)
             {
@@ -298,7 +308,7 @@ namespace hgl::ecs
                 continue;
             }
 
-            const TransformAccessor ta = world_->Spatial().GetTransformByEntity(b.entity);
+            const TransformAccessor ta = world_->Spatial().GetTransformByEntity(entity);
             const glm::mat4 world_matrix = ta.IsValid() ? ta.GetWorldMatrix() : glm::mat4(1.0f);
             // 实体变换作用于资产放置锚点；模型局部 bounds/framing 围绕原始局部原点。
             const glm::mat4 model_matrix = world_matrix
@@ -323,9 +333,8 @@ namespace hgl::ecs
         for (int i = 0; i < bindings_.GetCount(); ++i)
         {
             Binding &b = *bindings_[i];
-            ImpostorComponent *component = static_cast<ImpostorComponent *>(b.component);
-            if (!component || !component->GetOwner() || component->GetOwnerID() != b.entity
-             || !component->enabled)
+            ImpostorComponent *component = ResolveComponent(b.identity);
+            if (!component || !component->enabled)
                 continue;
             AssetGroup *group = b.group;
             if (!group || !group->loader || !group->batch || !group->batch->IsValid()
@@ -349,10 +358,10 @@ namespace hgl::ecs
     {
         for (int i = 0; i < bindings_.GetCount(); ++i)
         {
-            if (static_cast<ImpostorComponent *>(bindings_[i]->component))
+            if (ImpostorComponent *component = ResolveComponent(bindings_[i]->identity))
             {
-                bindings_[i]->component->visible = false;
-                bindings_[i]->component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
+                component->visible = false;
+                component->load_state = scene::impostor::ImpostorAssetLoadState::Idle;
             }
         }
         bindings_.ClearAndDeallocate();
@@ -367,7 +376,7 @@ namespace hgl::ecs
     ImpostorBillboardBatch *ImpostorComponentSystem::GetBatch(const EntityID entity) const
     {
         for (int i = 0; i < bindings_.GetCount(); ++i)
-            if (bindings_[i]->entity == entity)
+            if (bindings_[i]->identity.entity == entity && ResolveComponent(bindings_[i]->identity))
                 return bindings_[i]->group ? bindings_[i]->group->batch : nullptr;
         return nullptr;
     }

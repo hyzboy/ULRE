@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
+#include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/support/pipeline/RenderPipelineSystem.h>
 #include<hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
@@ -23,7 +24,8 @@ namespace hgl::ecs
                                 InstanceRenderPipeline *pipeline);
         ~ImpostorComponentSystem();
 
-        /// 绑定世界/图形/管线；须在首次 Refresh/Update 前调用。不得在存在绑定期间切换。
+        /// 绑定世界/图形/管线；须在首次 Refresh/Update 前调用。相同目标重复调用为幂等，
+        /// 不破坏已有绑定与加载状态；切换目标时须先释放已有绑定。
         void Initialize(ECSContext *world, scene::GraphicsContext *graphics,
                         InstanceRenderPipeline *pipeline);
 
@@ -54,14 +56,15 @@ namespace hgl::ecs
         };
         struct Binding
         {
-            EntityID entity{};
-            ImpostorComponent *component = nullptr;
+            /// 组件行挂载身份：同实体同类型替换、卸载或销毁后立即失效，不跨帧保存行指针。
+            ComponentRow::Identity identity;
             AnsiString uri;
             AssetGroup *group = nullptr;
             uint32_t instance = UINT32_MAX;
             bool active = false;
         };
 
+        ImpostorComponent *ResolveComponent(const ComponentRow::Identity &identity) const;
         AssetGroup *FindGroup(const AnsiString &uri) const;
         AssetGroup *EnsureGroup(const AnsiString &uri);
         void RemoveEmptyGroups();
