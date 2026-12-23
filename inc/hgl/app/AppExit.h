@@ -10,6 +10,7 @@
  * `WorkObject`；`RequestAppExit()` 只把意图与返回码写到它上面，
  * `IsDestroy()` 随后在安全帧边界结束循环，`RunFramework` 再执行
  * `PrepareClose → 析构 WorkObject → Close` 的完整关闭仲裁。
+ * 多次请求时，WorkObject 保留首个非零退出码；后续成功码不会抹掉失败结果。
  */
 
 namespace hgl::app

@@ -60,7 +60,7 @@ namespace hgl::app
         ecs::ECSContext *world=nullptr;
 
         /// 统一退出请求状态。只表达"想退出"这一意图，不在此销毁任何资源；
-        /// 帧循环在安全边界结束，宿主关闭仲裁负责收尾。
+        /// 帧循环在安全边界结束，宿主关闭仲裁负责收尾。退出码保留首个非零结果。
         bool exit_requested_ = false;
         int  exit_code_      = 0;
 
@@ -160,15 +160,19 @@ namespace hgl::app
         /**
          * @brief 请求应用退出（唯一合法退出入口）。
          *
-         * 只置位退出意图并记录期望退出码，**绝不**在渲染/提交回调栈内销毁设备或
-         * 工作对象：`WorkManager::Run` 在下一个安全帧边界看到 `IsDestroy()` 为真后
-         * 结束帧循环，`RunFramework` 再按 `PrepareClose → 析构 WorkObject → Close`
-         * 的统一关闭顺序收尾，并把 `GetExitCode()` 合成进进程返回码。
+         * 只置位退出意图并合并退出码，**绝不**在渲染/提交回调栈内销毁设备或
+         * 工作对象：首个非零码锁存，后续成功码或其他码都不能覆盖；这允许后续清理
+         * 请求退出时保留先前的失败结果。`WorkManager::Run` 在下一个安全帧边界看到
+         * `IsDestroy()` 为真后结束帧循环，`RunFramework` 再按
+         * `PrepareClose → 析构 WorkObject → Close` 的统一关闭顺序收尾，并把
+         * `GetExitCode()` 合成进进程返回码。
          */
         void RequestExit(int exit_code = 0)
         {
+            if (exit_code_ == 0 && exit_code != 0)
+                exit_code_ = exit_code;
+
             exit_requested_ = true;
-            exit_code_      = exit_code;
         }
 
         bool IsExitRequested()const{return exit_requested_;}

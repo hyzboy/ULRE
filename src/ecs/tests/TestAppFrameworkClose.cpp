@@ -163,6 +163,44 @@ namespace
         return ok;
     }
 
+    class ExitCodeProbe final : public WorkObject
+    {
+    public:
+        bool Init() override { return true; }
+    };
+
+    int ProbeExitCodeLatch()
+    {
+        ExitCodeProbe success_then_failure;
+        success_then_failure.RequestExit(0);
+        if (!Check(success_then_failure.IsExitRequested()
+                   && success_then_failure.GetExitCode() == 0,
+                   "退出成功请求必须记录退出意图"))
+            return 10;
+        success_then_failure.RequestExit(7);
+        if (!Check(success_then_failure.GetExitCode() == 7,
+                   "失败请求必须提升此前的成功退出码"))
+            return 10;
+        success_then_failure.RequestExit(0);
+        if (!Check(success_then_failure.GetExitCode() == 7,
+                   "后续成功退出请求不得覆盖已锁存的失败码"))
+            return 10;
+        success_then_failure.RequestExit(-2);
+        if (!Check(success_then_failure.GetExitCode() == 7,
+                   "首个非零退出码必须在后续非零请求后保持不变"))
+            return 10;
+
+        ExitCodeProbe failure_then_success;
+        failure_then_success.RequestExit(3);
+        failure_then_success.RequestExit(0);
+        if (!Check(failure_then_success.GetExitCode() == 3,
+                   "失败后收到成功请求仍必须保留失败码"))
+            return 10;
+
+        GLogInfo(u8"退出码锁存通过：首个非零结果优先");
+        return 0;
+    }
+
     const char *StatusText(::hgl::render::vulkan::DeviceCloseStatus s)
     {
         return ::hgl::render::vulkan::DeviceCloseStatusName(s);
@@ -609,6 +647,10 @@ namespace
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestAppFrameworkClose"));
+
+    const int exit_code_latch = ProbeExitCodeLatch();
+    if (exit_code_latch != 0)
+        return exit_code_latch;
 
     if (!Check(hgl::logger::AddLogger(&g_dead_view_log_probe),
                "注册宿主关闭日志探针"))

@@ -58,3 +58,9 @@ CSM 退出时材质程序 `CascadeShadowMap.AlphaTest` / `purpose=2` 曾留下 8
 运行期管线表现在只对独立取得并成功转入表的深度预通道程序记录管理器所有权，在条目替换、`Clear(EntityID)` 和 `ClearAll()` 时归还；解析失败或程序未转入表时由收集调用点立即归还。`WorldRenderData::Clear()` 显式清空运行期管线表，且仍保留由材质变体表管理的 forward program 别名所有权。
 
 有界验证：Debug `TestPipelineRetireGPU`、`TestPipelineHandleLifecycle`、`TestCSMIncrementalPass` 3/3 通过；Debug `CSM_FRAMES=12` 运行退出 0，`ECSContext::Close` 与 `GraphicsContext::Close` 均到达 `Closed`，目标程序句柄最终以 `borrow=0` 删除，管理器关闭时 `borrowed_slots=0`。渲染调试桥本轮不可用，证据来自本机生命周期日志；未运行 CSM 像素自检或改动其基线，摘要差异仍由 L07 单独处理。以上仅覆盖定向测试与该本机配置，不代表全量 CTest 或全量构建矩阵通过。
+
+## 后续复核：退出失败码锁存
+
+`WorkObject::RequestExit()` 原先每次都覆盖进程退出码；例如自检先请求失败、稍后的通用清理再请求成功时，最终返回码会被清零。现在明确采用“首个非零码优先”：正常退出码 `0` 不覆盖已锁存的失败码；后续不同非零码也不替换先发生的失败原因，且首次非零请求可提升此前的 `0`。
+
+`TestAppFrameworkClose` 在任何设备初始化前执行纯逻辑回归，覆盖 `0 → 非零 → 0 → 另一非零` 与 `非零 → 0` 两条序列；Debug 定向 CTest 通过（1/1）。其余宿主关闭测试仍在同一 CTest 中通过；未改变 `RunFramework` 的关闭顺序或进程退出入口。
