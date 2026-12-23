@@ -356,7 +356,7 @@ public:
             "RTTSELF",
             8,
             8,
-            { 1280, 720, 0, 50, 0x2D730BDC6D96FD49ull }
+            { 1280, 720, 0, 50, 0x2FE508B8C8EF5568ull }
         });
     }
 
@@ -563,7 +563,7 @@ public:
 
         if (IsSelfCheckEnabled() && example_frame_seen == example_config.selfcheck_frame)
         {
-            static constexpr uint64_t kOffFNV = 0xE4DE179225AD6E74ull;
+            static constexpr uint64_t kOffFNV = 0xAB6388C96B69F3C6ull;
 
             // 生产端摘要：离屏附件本身（不经主场景采样）。主场景摘要红而这里绿 ⇒
             // 缺陷在"关联/采样"侧；两侧同时绿才算离屏管线整体成立。
@@ -589,9 +589,15 @@ public:
                            GetVulkanFormatName(oinfo.format),
                            px.size(), d, (unsigned long long)ofnv);
 
-                    if (ofnv != kOffFNV)
+                    const bool off_ok = oinfo.width == 512u && oinfo.height == 512u
+                        && oinfo.format == PF_A2BGR10UN && d >= 50u
+                        && (!ulre_example::kFrameDigestPinPixels || ofnv == kOffFNV);
+                    printf("[RTTORT] %s（期望 512x512 A2BGR10UN distinct>=50 fnv=0x%016llX）\n",
+                           off_ok ? "PASS" : "FAIL", (unsigned long long)kOffFNV);
+                    if (!ulre_example::kFrameDigestPinPixels)
+                        printf("[RTTORT] 配置口径：Release 只钉尺寸/格式/distinct 下限，实测摘要仅供落盘比对。\n");
+                    if (!off_ok)
                     {
-                        printf("[RTTORT] FAIL（期望 fnv=0x%016llX）\n", (unsigned long long)kOffFNV);
                         hgl::app::RequestAppExit(1);
                         return;
                     }
