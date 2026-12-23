@@ -55,7 +55,7 @@ namespace
 
     constexpr float kEpsilon = 1.0e-6f;
 
-    constexpr size_t kExpectedBlockCount = 37;  // 28 个示例块 + gpu_model_chessboard + pbr_10x10_grid + pbr_matrix_10x10 + pbr_advanced_matrix + ABeautifulGame + DamagedHelmet + FlightHelmet + gpu_model_multi_material + cull_identity_pbr
+    constexpr size_t kExpectedBlockCount = 38;  // 29 个示例块 + gpu_model_chessboard + pbr_10x10_grid + pbr_matrix_10x10 + pbr_advanced_matrix + ABeautifulGame + DamagedHelmet + FlightHelmet + gpu_model_multi_material + cull_identity_pbr
 
     /// 阶段 A 的台账：文件名主干 → (行类型, 行数)。
     struct BlockExpect
@@ -81,6 +81,7 @@ namespace
         { "gizmo_usage",                   mtl::MaterialDataBlockTarget::EmissiveSurface, 2 },
         { "clock_use",                     mtl::MaterialDataBlockTarget::EmissiveSurface, 4 },
         { "ray_picking",                   mtl::MaterialDataBlockTarget::EmissiveSurface, 2 },
+        { "dynamic_mesh_showcase",         mtl::MaterialDataBlockTarget::EmissiveSurface, 3 },
         { "alpha_test_shadow",             mtl::MaterialDataBlockTarget::PBRSurface,       1 },
         { "dual_world_shadows",            mtl::MaterialDataBlockTarget::PBRSurface,       1 },
         { "material_error_fallback",       mtl::MaterialDataBlockTarget::PBRSurface,       1 },
@@ -495,6 +496,21 @@ namespace
             else
             {
                 Check(false, "ray_picking 可读且 2 行");
+            }
+        }
+
+        {
+            mtl::MaterialDataBlockSpec spec;
+
+            if (LoadSpec("dynamic_mesh_showcase", spec) && spec.rows.GetCount() == 3)
+            {
+                Check(NearColor(spec.rows[0].color, 1.0f, 0.25f, 0.22f, 1.0f), "dynamic_mesh_showcase 行 0 为红");
+                Check(NearColor(spec.rows[1].color, 0.25f, 1.0f, 0.35f, 1.0f), "dynamic_mesh_showcase 行 1 为绿");
+                Check(NearColor(spec.rows[2].color, 0.3f, 0.45f, 1.0f, 1.0f), "dynamic_mesh_showcase 行 2 为蓝");
+            }
+            else
+            {
+                Check(false, "dynamic_mesh_showcase 可读且 3 行");
             }
         }
 

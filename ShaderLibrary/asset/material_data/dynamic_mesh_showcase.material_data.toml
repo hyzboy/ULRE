@@ -1,0 +1,17 @@
+# DynamicMeshShowcase 探针的材质数据块：行 0/1/2 = 红/绿/蓝三个轨道探针三角形。
+#
+# 三份颜色原本写在 BuildProbe 的顶点颜色里；探针改为共享一份固定三角形几何后，
+# 逐实体颜色由 UnlitSolid 配方 + 各自行绑定表达，行序与原 BuildProbe 一致。
+
+schema = 1
+name = "dynamic_mesh_showcase"
+target = "EmissiveSurface"
+
+[[rows]]
+color = [1.0, 0.25, 0.22, 1.0]
+
+[[rows]]
+color = [0.25, 1.0, 0.35, 1.0]
+
+[[rows]]
+color = [0.3, 0.45, 1.0, 1.0]

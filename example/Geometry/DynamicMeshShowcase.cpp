@@ -3,17 +3,29 @@
 // 覆盖点：
 //   1) 每帧发布完整 CPU 快照：波形丝带顶点/颜色/索引整体换新，旧版本在用途证据收敛后退休；
 //   2) 自动/手动调整列数：顶点与索引容量增长、缩小均产生独立 GPU 版本；
-//   3) R 键移除并重建旋转探针网格：RemoveMesh 后旧版本延迟退休、参数行复用；
+//   3) 红/绿/蓝三个探针共享一份固定三角形几何，仅由变换驱动轨道运动、大小与自转；
+//      R 键移除并重建探针实体、更新序号，稳态不重写几何；
 //   4) HUD 显示 revision / live_versions / pending_retirement / owned_rows 等生命周期指标。
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/TextComponent.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/scene/render/DynamicMesh.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/scene/font/FontSource.h>
 #include<hgl/scene/font/TextCharSSBO.h>
 #include<hgl/color/Color4ub.h>
@@ -25,6 +37,7 @@
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleAppBase.h"
 #include<cmath>
+#include<glm/gtc/quaternion.hpp>
 
 using namespace hgl;
 using namespace hgl::app;
@@ -71,8 +84,19 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
     FontSourceLease hud_font;
     TextComponent *hud = nullptr;
 
+    static constexpr uint32_t kProbeCount = 3u;
+    static constexpr float kProbeY = -0.10f;
+    static constexpr char kProbeRecipeURI[] =
+        "rcp:pack(ShaderLibrary):asset/recipe/Examples/Geometry/DynamicMeshShowcase.Probe";
+    static constexpr char kProbeMaterialDataURI[] =
+        "mtldata:pack(ShaderLibrary):asset/material_data/dynamic_mesh_showcase";
+
+    PrimitiveHandle probe_asset_handle{};
+    GlobalSSBOBinding probe_material_bindings[kProbeCount]{};
+    EntityID probe_entity_ids[kProbeCount]{};
+    TransformAccessor probe_transforms[kProbeCount]{};
+
     uint32_t wave_id = 0u;
-    uint32_t probe_id = 0u;
     uint32_t wave_cols = 48u;
     uint32_t probe_serial = 1u;
 
@@ -138,44 +162,115 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
                        indices.GetData(), static_cast<uint32_t>(indices.GetCount()));
     }
 
-    static DynamicMeshStatus BuildProbe(const float phase, DynamicMeshData &out)
+    bool PrepareProbeAsset()
     {
-        ValueArray<DynamicMeshVertex> vertices;
-        ValueArray<uint32_t> indices;
+        auto *device = GetDevice();
+        auto *buffer_manager = GetManager<BufferManager>();
+        auto *geometry_registry = GetGeometryAssetRegistry();
+        auto *graphics = GetGraphicsContext();
+        auto *primitive_registry = graphics ? graphics->GetPrimitiveAssetRegistry() : nullptr;
+        const MaterialRecipe *recipe = GetRecipe(kProbeRecipeURI);
+        if (!device || !buffer_manager || !geometry_registry || !primitive_registry || !recipe)
+            return false;
 
-        const float center_x = -3.65f + 0.45f * std::cos(phase * 1.1f);
-        const float center_z = 2.45f + 0.35f * std::sin(phase * 1.1f);
-
-        const float colors[3][3] = {
-            { 1.00f, 0.25f, 0.22f },
-            { 0.25f, 1.00f, 0.35f },
-            { 0.30f, 0.45f, 1.00f }
+        static constexpr float positions[3][3] = {
+            {  1.0f, 0.0f,  0.0f },
+            { -0.5f, 0.0f,  0.8660254f },
+            { -0.5f, 0.0f, -0.8660254f }
+        };
+        static constexpr uint32_t indices[3] = { 0u, 1u, 2u };
+        const GeometryVertexFormat format = {
+            { VertexSemantic::Position, VF_V3F }
         };
 
-        for (uint32_t i = 0u; i < 3u; ++i)
+        GeometryCreater creater(device, format, buffer_manager);
+        if (!creater.Init("ProbeTriangle", 3u, 3u)
+         || !creater.WriteVertexAttribBuffer(VAN::Position, VF_V3F, positions)
+         || !creater.WriteIBO(indices))
+            return false;
+
+        Geometry *geometry = creater.CreateWithAABB(
+            math::Vector3f(-0.5f, 0.0f, -0.8660254f),
+            math::Vector3f(1.0f, 0.0f, 0.8660254f));
+        geometry = geometry ? geometry_registry->AdoptRuntimeGeometry(
+            geometry, U8String(u8"runtime:DynamicMeshShowcase.ProbeTriangle"), "[DMS]") : nullptr;
+        auto *global_ssbo = graphics->GetGlobalSSBOBufferRegistry();
+        if (!geometry || !global_ssbo || !geometry->EnsureMeshDrawParams(global_ssbo, device))
+            return false;
+
+        PrimitiveAsset asset(geometry, recipe, PrimitiveType::Triangles);
+        probe_asset_handle = primitive_registry->RegisterRuntimeAsset(
+            asset, U8String(u8"runtime:DynamicMeshShowcase.ProbeTriangle"));
+        return probe_asset_handle.IsValid();
+    }
+
+    bool PrepareProbeMaterials()
+    {
+        if (!GetMaterialDataBinding(kProbeMaterialDataURI, 0u, probe_material_bindings[0])
+         || !probe_material_bindings[0].IsValid())
+            return false;
+
+        for (uint32_t i = 1u; i < kProbeCount; ++i)
+            probe_material_bindings[i] = probe_material_bindings[0].RowOffset(i);
+
+        return true;
+    }
+
+    void UpdateProbeTransforms()
+    {
+        const float phase = static_cast<float>(elapsed);
+        const float center_x = -3.65f + 0.45f * std::cos(phase * 1.1f);
+        const float center_z = 2.45f + 0.35f * std::sin(phase * 1.1f);
+        const glm::quat rotation = glm::angleAxis(-phase * 2.2f, glm::vec3(0.0f, 1.0f, 0.0f));
+
+        for (uint32_t i = 0u; i < kProbeCount; ++i)
         {
+            if (!probe_transforms[i].IsValid())
+                continue;
+
             const float orbit = phase * 1.6f + static_cast<float>(i) * 2.0943951f;
             const float cx = center_x + 0.62f * std::cos(orbit);
             const float cz = center_z + 0.50f * std::sin(orbit);
             const float size = 0.32f + 0.06f * std::sin(phase * 2.5f + static_cast<float>(i));
-            const uint32_t base = static_cast<uint32_t>(vertices.GetCount());
 
-            for (uint32_t j = 0u; j < 3u; ++j)
-            {
-                const float angle = phase * 2.2f + static_cast<float>(j) * 2.0943951f;
-                vertices.Add(MakeVertex(cx + std::cos(angle) * size,
-                                        -0.10f,
-                                        cz + std::sin(angle) * size,
-                                        colors[i][0], colors[i][1], colors[i][2]));
-            }
+            probe_transforms[i].SetLocalTRS(glm::vec3(cx, kProbeY, cz),
+                                            rotation,
+                                            glm::vec3(size));
+        }
+    }
 
-            indices.Add(base);
-            indices.Add(base + 1u);
-            indices.Add(base + 2u);
+    bool CreateProbeEntities()
+    {
+        if (!world || !probe_asset_handle.IsValid())
+            return false;
+
+        for (uint32_t i = 0u; i < kProbeCount; ++i)
+        {
+            Entity *entity = world->CreateEntity<Entity>("OrbitProbe");
+            if (!entity)
+                return false;
+
+            probe_entity_ids[i] = entity->GetEntityID();
+            probe_transforms[i] = world->Spatial().GetTransform(
+                world->Spatial().CreateTransform(probe_entity_ids[i], Mobility::Movable));
+            if (!probe_transforms[i].IsValid())
+                return false;
+
+            hgl::ecs::GeometryData *visual = world->GetOrCreateGeometryData(probe_entity_ids[i]);
+            hgl::ecs::MaterialData *material = world->RenderData().GetOrCreateMaterialData(probe_entity_ids[i]);
+            if (!visual || !material)
+                return false;
+
+            visual->SetPrimitiveAssetHandle(probe_asset_handle);
+
+            hgl::ecs::MaterialData::MaterialDataAuthoringResource resource{};
+            resource = probe_material_bindings[i];
+            if (!material->SetDataResource(resource))
+                return false;
         }
 
-        return out.Set(vertices.GetData(), static_cast<uint32_t>(vertices.GetCount()),
-                       indices.GetData(), static_cast<uint32_t>(indices.GetCount()));
+        UpdateProbeTransforms();
+        return true;
     }
 
     void PublishWave()
@@ -193,38 +288,28 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
         }
     }
 
-    void PublishProbe()
-    {
-        if (!pipeline || probe_id == 0u)
-            return;
-
-        DynamicMeshData data;
-        const DynamicMeshStatus status = BuildProbe(static_cast<float>(elapsed), data);
-        if (status != DynamicMeshStatus::Ok || !pipeline->Publish(probe_id, data))
-        {
-            GLogError(u8"[DMS] 探针发布失败 status=%s",
-                      GetDynamicMeshStatusName(status));
-        }
-    }
-
     void RecreateProbe()
     {
-        if (!pipeline)
+        if (!world)
             return;
 
-        if (probe_id != 0u && !pipeline->RemoveMesh(probe_id))
-            GLogError(u8"[DMS] 移除探针失败 id=%u", probe_id);
-
-        probe_id = pipeline->CreateMesh("OrbitProbe");
-        if (probe_id == 0u)
+        for (uint32_t i = 0u; i < kProbeCount; ++i)
         {
-            GLogError(u8"[DMS] 重建探针失败");
+            if (probe_entity_ids[i].IsValid())
+                world->DestroyEntity(probe_entity_ids[i]);
+            probe_entity_ids[i] = EntityID();
+            probe_transforms[i] = TransformAccessor();
+        }
+
+        if (!CreateProbeEntities())
+        {
+            GLogError(u8"[DMS] 重建探针实体失败 serial=%u", probe_serial + 1u);
             return;
         }
 
         ++probe_serial;
-        geometry_dirty = true;
-        GLogInfo(u8"[DMS] 探针移除并重建 serial=%u id=%u", probe_serial, probe_id);
+        GLogInfo(u8"[DMS] 探针实体移除并重建 serial=%u entities=%u source=shared",
+                 probe_serial, kProbeCount);
     }
 
     void HandleInput()
@@ -273,9 +358,7 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
             return;
 
         DynamicMeshStats wave_stats{};
-        DynamicMeshStats probe_stats{};
         const bool have_wave = pipeline->GetStats(wave_id, wave_stats);
-        const bool have_probe = pipeline->GetStats(probe_id, probe_stats);
 
         DynamicMeshPipelineStats pipe{};
         pipeline->GetPipelineStats(pipe);
@@ -287,7 +370,7 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
         text += auto_resize ? U16_TEXT("ON") : U16_TEXT("OFF");
         text += U16_TEXT("   [[] / []] 段数: ");
         text += U16String::numberOf(wave_cols);
-        text += U16_TEXT("   [R] 移除并重建探针\n");
+        text += U16_TEXT("   [R] 重建探针实体\n");
 
         if (have_wave)
         {
@@ -307,17 +390,11 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
             text += U16String::numberOf(wave_stats.gpu_index_capacity);
         }
 
-        if (have_probe)
-        {
-            text += U16_TEXT("\nprobe serial=");
-            text += U16String::numberOf(probe_serial);
-            text += U16_TEXT(" id=");
-            text += U16String::numberOf(probe_id);
-            text += U16_TEXT(" rev=");
-            text += U16String::numberOf(static_cast<uint64>(probe_stats.revision));
-            text += U16_TEXT("/");
-            text += U16String::numberOf(static_cast<uint64>(probe_stats.published_revision));
-        }
+        text += U16_TEXT("\nprobe serial=");
+        text += U16String::numberOf(probe_serial);
+        text += U16_TEXT(" entities=");
+        text += U16String::numberOf(kProbeCount);
+        text += U16_TEXT(" source=shared-triangle");
 
         text += U16_TEXT("\nlive_versions=");
         text += U16String::numberOf(pipe.live_versions);
@@ -410,10 +487,15 @@ public:
         hud->SetText(U16_TEXT("== DynamicMeshShowcase =="));
 
         wave_id = pipeline->CreateMesh("WaveRibbon");
-        probe_id = pipeline->CreateMesh("OrbitProbe");
-        if (wave_id == 0u || probe_id == 0u)
+        if (wave_id == 0u)
         {
             GLogError(u8"[DMS] 动态网格创建失败");
+            return false;
+        }
+
+        if (!PrepareProbeAsset() || !PrepareProbeMaterials() || !CreateProbeEntities())
+        {
+            GLogError(u8"[DMS] 探针初始化失败");
             return false;
         }
 
@@ -442,13 +524,12 @@ public:
             }
 
             PublishWave();
-            PublishProbe();
+            UpdateProbeTransforms();
             geometry_dirty = false;
         }
         else if (geometry_dirty)
         {
             PublishWave();
-            PublishProbe();
             geometry_dirty = false;
         }
 
