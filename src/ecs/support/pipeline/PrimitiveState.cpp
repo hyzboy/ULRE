@@ -2,11 +2,15 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/components/SplineMeshComponent.h>
+#include<hgl/ecs/components/InstancedSplineMeshComponent.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/scene/ssbo/ModelTemplateRows.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/render/vulkan/buffer/Buffer.h>
 
@@ -26,6 +30,17 @@ namespace hgl::ecs
     ///
     /// 句柄是跨帧身份，就绪度必须经 `textures` 现场解析成借用再判断；解析失败
     /// （无管理器 / 表已释放 / 换代）按「没有绑定」处理，与历史 `!texture.asset` 同义。
+    static hgl::PrimitiveHandle GetSplinePrimitiveHandle(const Entity *entity)
+    {
+        if (!entity)
+            return hgl::PrimitiveHandle();
+        if (const auto *single = entity->GetComponent<SplineMeshComponent>())
+            return single->primitive_handle;
+        if (const auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+            return instanced->primitive_handle;
+        return hgl::PrimitiveHandle();
+    }
+
     static bool IsRecipeTextureReady(const MaterialData *material_data,
                                      const GeometryData *geometry,
                                      const hgl::scene::TextureManager *textures)
@@ -102,23 +117,36 @@ namespace hgl::ecs
             return false;
 
         const GeometryData *geometry = context->GetGeometryData(entity);
-
-        if (!geometry)
+        const hgl::PrimitiveHandle spline_handle = GetSplinePrimitiveHandle(entity);
+        if (!geometry && !spline_handle.IsValid())
             return false;
 
-        // 4d：作用域借用取代裸解析 —— 同一份租约覆盖「资产存在」与下方几何门禁，
-        // 消除两次独立解析之间的不一致窗口。
-        const auto prim_view = geometry->BorrowPrimitiveAsset();
-        if (!prim_view)
+        scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        scene::GeometryAssetRegistry *geometry_registry =
+            graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
+        GeometryData::PrimitiveAssetView spline_view;
+        const scene::PrimitiveAsset *primitive_asset = nullptr;
+        if (geometry)
+        {
+            const auto prim_view = geometry->BorrowPrimitiveAsset();
+            primitive_asset = prim_view.Get();
+        }
+        else
+        {
+            scene::PrimitiveAssetRegistry *registry =
+                graphics ? graphics->GetPrimitiveAssetRegistry() : nullptr;
+            if (!registry)
+                return false;
+            spline_view = GeometryData::PrimitiveAssetView(registry->BorrowPrimitive(spline_handle));
+            primitive_asset = spline_view.Get();
+        }
+        if (!primitive_asset)
             return false;
 
         // 几何侧门禁（4c 安全解析，§23.3）：注册几何经代际句柄作用域借用判就绪，
         // 借用失败 / 无注册表上下文一律 fail-closed；手工无句柄来源沿用 IsGeometryReady，
         // 因此既有示例行为不变。
-        scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
-        scene::GeometryAssetRegistry *geometry_registry =
-            graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
-        if (!scene::IsPrimitiveGeometryReady(*prim_view.Get(), geometry_registry))
+        if (!scene::IsPrimitiveGeometryReady(*primitive_asset, geometry_registry))
             return false;
 
         // 资源未就绪不渲染：贴图仍在流式加载时该图元不进收集（不占实例槽、不产生 DrawCall），
@@ -136,18 +164,32 @@ namespace hgl::ecs
             return false;
 
         const GeometryData *geometry = context->GetGeometryData(entity);
-
-        if (!geometry)
-            return false;
-
-        const auto prim_view = geometry->BorrowPrimitiveAsset();
-        if (!prim_view)
+        const hgl::PrimitiveHandle spline_handle = GetSplinePrimitiveHandle(entity);
+        if (!geometry && !spline_handle.IsValid())
             return false;
 
         scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
         scene::GeometryAssetRegistry *geometry_registry =
             graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
-        return !scene::IsPrimitiveGeometryReady(*prim_view.Get(), geometry_registry);
+        GeometryData::PrimitiveAssetView spline_view;
+        const scene::PrimitiveAsset *primitive_asset = nullptr;
+        if (geometry)
+        {
+            const auto prim_view = geometry->BorrowPrimitiveAsset();
+            primitive_asset = prim_view.Get();
+        }
+        else
+        {
+            scene::PrimitiveAssetRegistry *registry =
+                graphics ? graphics->GetPrimitiveAssetRegistry() : nullptr;
+            if (!registry)
+                return false;
+            spline_view = GeometryData::PrimitiveAssetView(registry->BorrowPrimitive(spline_handle));
+            primitive_asset = spline_view.Get();
+        }
+        if (!primitive_asset)
+            return false;
+        return !scene::IsPrimitiveGeometryReady(*primitive_asset, geometry_registry);
     }
 
     bool HasPendingMaterialResources(const Entity *entity)
@@ -178,9 +220,23 @@ namespace hgl::ecs
         // A7d：手里已有实体 ⇒ 走 `Entity*` 重载（不做「指针 → ID → 再解析回指针」的往返）
         const MaterialData *material_data = context->RenderData().GetMaterialData(entity);
         const GeometryData *geometry = context->GetGeometryData(entity);
+        const bool has_material_override = material_data && material_data->HasRecipeOverride();
+        if (has_material_override)
+            return true;
+        if (geometry)
+            return geometry->GetAssetMaterialRecipe() != nullptr;
 
-        return (material_data && material_data->HasRecipeOverride())
-            || (geometry && geometry->GetAssetMaterialRecipe() != nullptr);
+        const hgl::PrimitiveHandle spline_handle = GetSplinePrimitiveHandle(entity);
+        if (!spline_handle.IsValid())
+            return false;
+        scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        scene::PrimitiveAssetRegistry *registry =
+            graphics ? graphics->GetPrimitiveAssetRegistry() : nullptr;
+        if (!registry)
+            return false;
+        const auto borrow = registry->BorrowPrimitive(spline_handle);
+        const scene::PrimitiveAsset *asset = borrow.Get();
+        return asset && asset->GetMaterialRecipe() != nullptr;
     }
 
 }//namespace hgl::ecs

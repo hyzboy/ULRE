@@ -48,6 +48,16 @@ namespace hgl::ecs
             /// 实体的几何资产组件（无实体/无世界/未挂载 ⇒ nullptr）
             GeometryData *FindGeometryOf(Entity *entity);
 
+            /// 统一资产解析：普通图元走 GeometryData，SplineMesh 组件走其 PrimitiveHandle。
+            GeometryData::PrimitiveAssetView BorrowPrimitiveAssetForResolution(Entity *entity);
+
+            hgl::PrimitiveHandle GetSplinePrimitiveHandleForResolution(Entity *entity);
+
+            const ::hgl::mtl::MaterialRecipe *ResolvePrimitiveAssetMaterialRecipe(
+                ECSContext *world,
+                const ::hgl::scene::PrimitiveAsset *asset,
+                scene::PrimitiveVariantPurpose purpose = scene::PrimitiveVariantPurpose::Surface);
+
             /// 世界级运行期材质表（无世界 ⇒ nullptr）
             MaterialRuntimeTable *GetRuntimeTable(ECSContext *world);
 

@@ -3,6 +3,10 @@
 
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/GeometryData.h>
+#include <hgl/ecs/components/SplineMeshComponent.h>
+#include <hgl/ecs/components/InstancedSplineMeshComponent.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
@@ -49,6 +53,60 @@ namespace hgl::ecs
             {
                 ECSContext *context = entity ? entity->GetContextAs<ECSContext>() : nullptr;
                 return context ? context->RenderData().GetMaterialData(entity) : nullptr;
+            }
+
+            hgl::PrimitiveHandle GetSplinePrimitiveHandleForResolution(Entity *entity)
+            {
+                if (!entity)
+                    return hgl::PrimitiveHandle();
+                if (const auto *single = entity->GetComponent<SplineMeshComponent>())
+                    return single->primitive_handle;
+                if (const auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+                    return instanced->primitive_handle;
+                return hgl::PrimitiveHandle();
+            }
+
+            GeometryData::PrimitiveAssetView BorrowPrimitiveAssetForResolution(Entity *entity)
+            {
+                ECSContext *context = entity ? entity->GetContextAs<ECSContext>() : nullptr;
+                if (!context)
+                    return GeometryData::PrimitiveAssetView();
+                if (GeometryData *geometry = FindGeometryOf(entity))
+                    return geometry->BorrowPrimitiveAsset();
+
+                const hgl::PrimitiveHandle handle = GetSplinePrimitiveHandleForResolution(entity);
+                if (!handle.IsValid())
+                    return GeometryData::PrimitiveAssetView();
+
+                scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+                scene::PrimitiveAssetRegistry *registry =
+                    graphics ? graphics->GetPrimitiveAssetRegistry() : nullptr;
+                if (!registry)
+                    return GeometryData::PrimitiveAssetView();
+                return GeometryData::PrimitiveAssetView(registry->BorrowPrimitive(handle));
+            }
+
+            const ::hgl::mtl::MaterialRecipe *ResolvePrimitiveAssetMaterialRecipe(
+                ECSContext *context,
+                const ::hgl::scene::PrimitiveAsset *asset,
+                const scene::PrimitiveVariantPurpose purpose)
+            {
+                if (!asset)
+                    return nullptr;
+                const scene::PrimitiveVariant *variant = asset->FindVariantByPurpose(purpose, 0u);
+                if (!variant)
+                    return asset->GetMaterialRecipe();
+                if (variant->recipe_handle.IsValid())
+                {
+                    scene::GraphicsContext *graphics =
+                        context ? context->Environment().GetGraphicsContext() : nullptr;
+                    auto *registry =
+                        graphics ? graphics->GetMaterialRecipeRegistry() : nullptr;
+                    const auto *recipe_asset =
+                        registry ? registry->Resolve(variant->recipe_handle) : nullptr;
+                    return recipe_asset ? &recipe_asset->GetRecipe() : nullptr;
+                }
+                return variant->material_recipe;
             }
 
             MaterialRuntimeTable *GetRuntimeTable(ECSContext *world)
@@ -138,13 +196,7 @@ namespace hgl::ecs
                 out_primitive_type = ::hgl::render::PrimitiveType::Triangles;
                 out_geometry_vertex_format = nullptr;
 
-                const GeometryData *geometry = FindGeometryOf(primitive_comp);
-                // 4d：图元载荷读取（primitive_type）在借用作用域内完成。顶点格式指针
-                // 指向 Geometry 子对象，其寿命由几何域延迟回收契约保证（collect 单帧内
-                // 不跑回收），与图元租约无关 —— 该边界与改造前一致，几何派生指针的
-                // 彻底句柄化属 rh4-model-owner。
-                const auto prim_view = geometry ? geometry->BorrowPrimitiveAsset()
-                                                : GeometryData::PrimitiveAssetView{};
+                const auto prim_view = BorrowPrimitiveAssetForResolution(primitive_comp);
                 if (const auto *asset = prim_view.Get())
                 {
                     if (auto *asset_geometry = asset->GetGeometry())

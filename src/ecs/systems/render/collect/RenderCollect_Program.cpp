@@ -452,13 +452,27 @@ namespace hgl::ecs
             if (!material_data)
                 material_data = &authored_fallback;
 
-            // asset 里的默认配方是基底，数据层里的配方覆盖是覆盖源（配方来源 = 实体的
-            // GeometryData 组件；A5a 起由几何组件持有 asset）。
+            // asset 里的默认配方是基底，数据层里的配方覆盖是覆盖源。
+            // SplineMesh 组件通过 PrimitiveHandle 解析同一份资产默认配方。
             const GeometryData *geometry = FindGeometryOf(primitive_comp);
+            GeometryData::PrimitiveAssetView resolution_view;
+            const ::hgl::mtl::MaterialRecipe *asset_recipe = nullptr;
+            if (geometry)
+            {
+                asset_recipe = geometry->GetAssetMaterialRecipe();
+            }
+            else
+            {
+                resolution_view = BorrowPrimitiveAssetForResolution(primitive_comp);
+                asset_recipe = ResolvePrimitiveAssetMaterialRecipe(
+                    primitive_comp->GetContextAs<hgl::ecs::ECSContext>(),
+                    resolution_view.Get(),
+                    scene::PrimitiveVariantPurpose::Surface);
+            }
 
             if (material_data->BuildResolvedRecipe(out_recipe,
                                                    material_program,
-                                                   geometry ? geometry->GetAssetMaterialRecipe() : nullptr,
+                                                   asset_recipe,
                                                    &out_material_binding))
             {
                 bool terminal_texture_failure = false;
@@ -1489,15 +1503,30 @@ namespace hgl::ecs
             return false;
 
         Entity *source_entity = world->GetEntity(source_entity_id);
+        if (!source_entity)
+            return false;
+
         const GeometryData *geometry = FindGeometryOf(source_entity);
-        if (!source_entity || !geometry)
+        auto primitive_asset = BorrowPrimitiveAssetForResolution(source_entity);
+        const scene::PrimitiveAsset *resolved_asset = primitive_asset.Get();
+        if (!resolved_asset || !resolved_asset->GetGeometry())
             return false;
 
-        auto primitive_asset = geometry->BorrowPrimitiveAsset();
-        if (!primitive_asset)
-            return false;
+        uint32_t geometry_id = 0u;
+        hgl::math::AABB local_bounds;
+        bool has_local_bounds = false;
+        if (geometry)
+        {
+            geometry_id = geometry->GetGeometryID();
+            has_local_bounds = geometry->GetLocalAABB(local_bounds);
+        }
+        else
+        {
+            geometry_id = resolved_asset->GetGeometry()->GetPublishedGeometryID();
+            local_bounds = resolved_asset->GetGeometry()->GetBoundingVolumes().aabb;
+            has_local_bounds = true;
+        }
 
-        const uint32_t geometry_id = geometry->GetGeometryID();
         scene::GraphicsContext *graphics = world->Environment().GetGraphicsContext();
         scene::GlobalSSBOBufferRegistry *registry =
             graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
@@ -1541,7 +1570,8 @@ namespace hgl::ecs
         out_snapshot.geometry_id = geometry_id;
         out_snapshot.primitive_asset = std::move(primitive_asset);
         out_snapshot.mesh_draw_params = *draw_params;
-        out_snapshot.has_local_bounds = geometry->GetLocalAABB(out_snapshot.local_bounds);
+        out_snapshot.has_local_bounds = has_local_bounds;
+        out_snapshot.local_bounds = local_bounds;
         out_snapshot.effective_recipe = row->cached_effective_recipe;
         out_snapshot.material_runtime_row_id = local_slot.row;
         out_snapshot.material_runtime_row = *row;
