@@ -405,7 +405,6 @@ set(ULRE_ECS_RENDER_VULKAN_HEADERS
     "inc/hgl/ecs/support/spline/SplineBakedSnapshot.h"
     "inc/hgl/ecs/support/spline/SplineMeshBakeSystem.h"
     "inc/hgl/ecs/support/spline/SplineCollisionSystem.h"
-    "inc/hgl/ecs/support/spline/SplineMeshComponent.h"
     "inc/hgl/ecs/support/spline/SplineMeshRenderPipeline.h"
     "inc/hgl/ecs/support/spline/SplineMeshRenderSystem.h"
     "inc/hgl/ecs/support/storage/CameraInfoStorage.h"

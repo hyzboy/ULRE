@@ -599,10 +599,8 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
             return;
 
         SplineMeshRecordStats record_stats{};
-        const uint32_t active_record_id = (pipeline && surface_entity)
-            ? pipeline->GetComponentRecordId(surface_entity->GetEntityID()) : 0u;
-        const bool have_mesh = active_record_id != 0u
-            && pipeline->GetRecordStats(active_record_id, record_stats);
+        const bool have_mesh = surface_entity
+            && pipeline->GetComponentRecordStats(surface_entity->GetEntityID(), record_stats);
         SplineMeshPipelineStats pipe{};
         pipeline->GetPipelineStats(pipe);
 

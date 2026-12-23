@@ -16,20 +16,6 @@ namespace hgl::ecs
 {
     class ECSContext;
 
-    enum class SplineSourceShape : uint8_t
-    {
-        Cube = 0,
-        Tube,
-        Plane,
-        /// 2D 中心线道路带状源：局部 +Y 前进、+X 横向路宽、+Z 朝上。
-        Ribbon2D
-    };
-
-    struct SplineMeshSourceDesc
-    {
-        SplineSourceShape shape = SplineSourceShape::Cube;
-    };
-
     struct SplineMeshRecordStats
     {
         bool exists = false;
@@ -37,7 +23,6 @@ namespace hgl::ecs
         bool instanced = false;
         bool drawable = false;
         bool dirty = false;
-        uint32_t source_id = 0u;
         uint32_t instance_count = 0u;
         uint32_t section_count = 0u;
         uint64_t revision = 0u;
@@ -62,7 +47,8 @@ namespace hgl::ecs
     /**
      * 实时变形 SplineMesh / InstancedSplineMesh 渲染管线。
      *
-     * 源几何与材质全部来自调用方绑定的实体，Spline 只复制其渲染快照；
+     * 源几何由正式 SplineMesh/InstancedSplineMesh 组件的 PrimitiveHandle 解析，
+     * 宿主实体提供材质授权；Spline 只维护组件烘焙出的分段数据；
      * CPU 仅维护每实例的曲线分段帧（SplineMeshSection），打包写入 BufferRangePool
      * 的不可变 Range；旧 Range 必须经 ResourceUseIndex 用途证据收敛后才回收。
      * GPU 在顶点变换阶段按源几何主轴查表变形，不重建源顶点/索引。
@@ -87,61 +73,20 @@ namespace hgl::ecs
 
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
 
-        /// 绑定调用方拥有的几何/材质实体，Spline 只复制其渲染快照。
-        uint32_t CreateSourceMesh(EntityID source_entity_id,
-                                  const SplineMeshSourceDesc &desc);
-
-        /// 创建单条 SplineMesh（instanced=false）或实例化批次（instanced=true）。
-        uint32_t CreateMesh(const AnsiString &name, uint32_t source_id, bool instanced = false, uint32_t instance_count = 1u);
-        bool RemoveMesh(uint32_t id);
-
-        /// 单条 SplineMesh：发布最新的曲线分段帧与变形参数，下一次 Build 生效。
-        bool PublishSections(uint32_t id,
-                             const hgl::curve::CurveArray<hgl::curve::SplineMeshSection> &sections,
-                             const hgl::curve::SplineDeformParams &params);
-
-        /// Ribbon2D：由 XY 平面 2D 曲线生成道路分段帧并发布；要求记录源为 Ribbon2D 且 curve.space == CurveSpace::Curve2D。
-        bool PublishRibbon2D(uint32_t id,
-                             const hgl::curve::CurveData &curve_2d,
-                             uint32_t section_count,
-                             const math::Vector3f &up,
-                             const hgl::curve::CurveBakeOptions *bake_options = nullptr);
-
-        /// InstancedSplineMesh：写入指定实例的分段帧（所有实例需在 CommitInstances 前填好）。
-        bool SetInstanceSections(uint32_t id,
-                                 uint32_t instance_index,
-                                 const hgl::curve::CurveArray<hgl::curve::SplineMeshSection> &sections);
-
-        /// InstancedSplineMesh：提交整批实例分段帧与批级变形参数。
-        bool CommitInstances(uint32_t id, const hgl::curve::SplineDeformParams &params);
-
-        bool GetRecordStats(uint32_t id, SplineMeshRecordStats &out) const;
+        bool GetComponentRecordStats(EntityID entity, SplineMeshRecordStats &out) const;
         void GetPipelineStats(SplineMeshPipelineStats &out) const;
 
-        /// 提供最新已提交 CPU 分段帧给物理代理/调试使用。
-        bool GetLatestSections(uint32_t id,
-                               hgl::ValueArray<hgl::curve::SplineMeshSection> &out_sections,
-                               hgl::curve::SplineDeformParams &out_params,
-                               uint32_t &out_section_count,
-                               uint32_t &out_instance_count) const;
-
-        bool GetSourceDesc(uint32_t source_id, SplineMeshSourceDesc &out) const;
-        bool GetSourceBounds(uint32_t source_id, math::Vector3f &out_min, math::Vector3f &out_max) const;
-
-        /// 正式组件路径：返回由 EntityID 驱动的活动记录 ID（0 = 无）。
+        /// 返回由 EntityID 驱动的活动记录 ID（0 = 无）。
         uint32_t GetComponentRecordId(EntityID entity) const;
 
     private:
         struct SourceMesh
         {
             uint32_t id = 0u;
-            SplineMeshSourceDesc desc{};
             EntityID entity_id{};
             PreparedPrimitiveRenderSnapshot snapshot{};
             uint32_t draw_groups = 0u;
             bool instanced = false;
-            bool orientation_bound = false;
-            bool component_driven = false;
             hgl::PrimitiveHandle source_handle;
             SourceMesh() {}
             ~SourceMesh() {}
@@ -167,13 +112,6 @@ namespace hgl::ecs
             ~Version() {}
         };
 
-        struct InstanceSlice
-        {
-            hgl::curve::CurveArray<hgl::curve::SplineMeshSection> sections;
-            InstanceSlice() {}
-            ~InstanceSlice() {}
-        };
-
         struct Record
         {
             uint32_t id = 0u;
@@ -189,15 +127,8 @@ namespace hgl::ecs
             uint64_t published_revision = 0u;
             hgl::curve::CurveArray<hgl::curve::SplineMeshSection> pending_sections;
             hgl::curve::SplineDeformParams pending_params{};
-            ManagedArray<InstanceSlice> instance_slices;
             Version *current = nullptr;
 
-            hgl::ValueArray<hgl::curve::SplineMeshSection> latest_sections;
-            hgl::curve::SplineDeformParams latest_params{};
-            uint32_t latest_section_count = 0u;
-            uint32_t latest_instance_count = 0u;
-
-            bool component_driven = false;
             EntityID component_entity{};
             uint64_t synced_serial = 0u;
             bool has_component_bounds = false;
@@ -228,7 +159,6 @@ namespace hgl::ecs
         hgl::ValueArray<uint32_t> owned_rows_;
         hgl::ValueArray<uint32_t> free_rows_;
 
-        Record *FindRecord(uint32_t id) const;
         SourceMesh *FindSource(uint32_t id) const;
         bool Initialize();
         bool AcquireRow(uint32_t &out_row_id);

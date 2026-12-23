@@ -246,8 +246,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
     {
         if (!spline_pipeline || !road_source.entity)
             return false;
-        const uint32_t record_id = spline_pipeline->GetComponentRecordId(road_source.entity->GetEntityID());
-        return record_id != 0u && spline_pipeline->GetRecordStats(record_id, out);
+        return spline_pipeline->GetComponentRecordStats(road_source.entity->GetEntityID(), out);
     }
 
     // SCE_SELF_TEST=1 时用真实 InputSystem 事件驱动同一套 Gizmo/曲线/发布路径，配合 SCE_FRAMES 有界自检。

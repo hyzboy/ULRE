@@ -96,7 +96,8 @@ namespace hgl::ecs
 
         bool BuildSectionHull(const hgl::curve::SplineMeshSection &s,
                               const hgl::curve::SplineDeformParams &params,
-                              const SplineCollisionBindingDesc &binding,
+                              const float width_scale,
+                              const float thickness_scale,
                               const math::Vector3f &source_bounds_min,
                               const math::Vector3f &source_bounds_max,
                               const uint32_t section_count,
@@ -134,8 +135,8 @@ namespace hgl::ecs
             float bs = 1.0f;
             GetSideAxes(params.forward_axis, s.start_scale, ns, bs);
             const float lateral_scale = ns * width_factor;
-            ScaleRange(normal_min, normal_max, lateral_scale * binding.width_scale);
-            ScaleRange(binormal_min, binormal_max, bs * binding.thickness_scale);
+            ScaleRange(normal_min, normal_max, lateral_scale * width_scale);
+            ScaleRange(binormal_min, binormal_max, bs * thickness_scale);
 
             const float min_collision_thickness = 0.1f;
             if(binormal_max - binormal_min < min_collision_thickness)
@@ -165,151 +166,6 @@ namespace hgl::ecs
             }
             return chord_len > 0.0f;
         }
-    }
-
-    bool SplineCollisionSystem::Bind(const uint32_t mesh_id, Entity *entity, const SplineCollisionBindingDesc &desc)
-    {
-        if(mesh_id == 0u || !entity)
-            return false;
-
-        for(int i = 0; i < bindings_.GetCount(); ++i)
-        {
-            if(bindings_[i].mesh_id == mesh_id)
-            {
-                bindings_[i].entity = entity;
-                bindings_[i].desc = desc;
-                bindings_[i].last_synced_revision = 0u;
-                return true;
-            }
-        }
-
-        Binding binding;
-        binding.mesh_id = mesh_id;
-        binding.entity = entity;
-        binding.desc = desc;
-        bindings_.Add(binding);
-        return true;
-    }
-
-    bool SplineCollisionSystem::Unbind(const uint32_t mesh_id)
-    {
-        for(int i = 0; i < bindings_.GetCount(); ++i)
-        {
-            if(bindings_[i].mesh_id == mesh_id)
-            {
-                bindings_.Delete(i);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void SplineCollisionSystem::Clear()
-    {
-        bindings_.Clear();
-    }
-
-    bool SplineCollisionSystem::GetBinding(const uint32_t mesh_id, Binding &out) const
-    {
-        for(int i = 0; i < bindings_.GetCount(); ++i)
-        {
-            if(bindings_[i].mesh_id == mesh_id)
-            {
-                out = bindings_[i];
-                return true;
-            }
-        }
-        return false;
-    }
-
-    uint32_t SplineCollisionSystem::GetTotalSyncedSegments() const
-    {
-        uint32_t total = component_segments_;
-        for(int i = 0; i < bindings_.GetCount(); ++i)
-            total += bindings_[i].segment_count;
-        return total;
-    }
-
-    uint32_t SplineCollisionSystem::SyncMesh(SplineMeshRenderPipeline *pipeline,
-                                             const uint32_t mesh_id,
-                                             ICollisionProxySink *sink)
-    {
-        if(!pipeline || mesh_id == 0u)
-            return 0u;
-
-        Binding *binding = nullptr;
-        for(int i = 0; i < bindings_.GetCount(); ++i)
-        {
-            if(bindings_[i].mesh_id == mesh_id)
-            {
-                binding = &bindings_[i];
-                break;
-            }
-        }
-        if(!binding || !binding->entity)
-            return 0u;
-
-        SplineMeshRecordStats stats{};
-        if(!pipeline->GetRecordStats(mesh_id, stats) || !stats.exists || !stats.drawable)
-        {
-            binding->segment_count = 0u;
-            return 0u;
-        }
-        if(binding->last_synced_revision == stats.published_revision && binding->segment_count > 0u)
-            return binding->segment_count;
-
-        ValueArray<hgl::curve::SplineMeshSection> sections;
-        hgl::curve::SplineDeformParams params{};
-        uint32_t section_count = 0u;
-        uint32_t instance_count = 0u;
-        if(!pipeline->GetLatestSections(mesh_id, sections, params, section_count, instance_count)
-         || section_count == 0u || instance_count == 0u)
-        {
-            binding->segment_count = 0u;
-            return 0u;
-        }
-
-        math::Vector3f source_bounds_min;
-        math::Vector3f source_bounds_max;
-        if(!pipeline->GetSourceBounds(stats.source_id, source_bounds_min, source_bounds_max))
-            return 0u;
-
-        ModelCollisionProxyComponent *proxy = GetModelCollisionProxy(binding->entity);
-        if(!proxy)
-            proxy = binding->entity->AddComponent<ModelCollisionProxyComponent>();
-        if(!proxy)
-            return 0u;
-
-        proxy->ClearBodies();
-
-        uint32_t added = 0u;
-        const int total = sections.GetCount();
-        for(int i = 0; i < total; ++i)
-        {
-            math::Vector3f center;
-            math::Vector3f corners[8];
-            if(!BuildSectionHull(sections[i], params, binding->desc,
-                                 source_bounds_min, source_bounds_max,
-                                 section_count, center, corners))
-                continue;
-            if(proxy->AddConvexHull(corners, 8u, center) != ModelCollisionProxyComponent::kInvalidBodyIndex)
-                ++added;
-        }
-
-        binding->segment_count = added;
-        binding->last_synced_revision = stats.published_revision;
-
-        if(sink && added > 0u)
-            sink->OnCollisionProxyUpdated(binding->entity);
-        return added;
-    }
-
-    uint32_t SplineCollisionSystem::SyncAll(SplineMeshRenderPipeline *pipeline, ICollisionProxySink *sink)
-    {
-        uint32_t total = 0u;
-        for(int i = 0; i < bindings_.GetCount(); ++i)
-            total += SyncMesh(pipeline, bindings_[i].mesh_id, sink);
-        return total;
     }
 
     bool SplineCollisionSystem::ClearComponentProxy(Entity *entity, ICollisionProxySink *sink)
@@ -354,7 +210,7 @@ namespace hgl::ecs
         const auto sync_one = [&](Entity *entity, const SplineBakedSnapshot *snapshot,
                                   const bool enabled, const bool enable_collision,
                                   const float width_scale, const float thickness_scale,
-                                  const bool instanced, auto *component)
+                                  auto *component)
         {
             if (!entity)
                 return;
@@ -390,16 +246,16 @@ namespace hgl::ecs
                 return;
             proxy->ClearBodies();
 
-            SplineCollisionBindingDesc desc{};
-            desc.width_scale = width_scale > 0.0f ? width_scale : 1.0f;
-            desc.thickness_scale = thickness_scale > 0.0f ? thickness_scale : 1.0f;
+            const float effective_width_scale = width_scale > 0.0f ? width_scale : 1.0f;
+            const float effective_thickness_scale = thickness_scale > 0.0f ? thickness_scale : 1.0f;
             uint32_t added = 0u;
             const auto &sections = snapshot->local_sections;
             for (int i = 0; i < sections.GetCount(); ++i)
             {
                 math::Vector3f center;
                 math::Vector3f corners[8];
-                if (!BuildSectionHull(sections[i], snapshot->deform_params, desc,
+                if (!BuildSectionHull(sections[i], snapshot->deform_params,
+                                      effective_width_scale, effective_thickness_scale,
                                       snapshot->source_bounds_min, snapshot->source_bounds_max,
                                       snapshot->section_count, center, corners))
                     continue;
@@ -435,7 +291,7 @@ namespace hgl::ecs
             sync_one(component->GetOwner(), bake->GetSnapshot(id),
                      component->enabled, component->enable_collision,
                      component->collision_width_scale, component->collision_thickness_scale,
-                     false, component);
+                     component);
         }
 
         ValueArray<InstancedSplineMeshComponent *> instanced_components;
@@ -449,7 +305,7 @@ namespace hgl::ecs
             sync_one(component->GetOwner(), bake->GetInstancedSnapshot(id),
                      component->enabled, component->enable_collision,
                      component->collision_width_scale, component->collision_thickness_scale,
-                     true, component);
+                     component);
         }
 
         ValueArray<EntityID> dead;

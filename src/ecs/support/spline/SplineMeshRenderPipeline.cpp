@@ -131,19 +131,6 @@ namespace hgl::ecs
             MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] destructor: GPU completion not proven; resources retained");
     }
 
-    SplineMeshRenderPipeline::Record *SplineMeshRenderPipeline::FindRecord(const uint32_t id) const
-    {
-        if(id == 0u)
-            return nullptr;
-        for(int i = 0; i < records_.GetCount(); ++i)
-        {
-            Record *record = records_[i];
-            if(record && record->id == id)
-                return record;
-        }
-        return nullptr;
-    }
-
     SplineMeshRenderPipeline::SourceMesh *SplineMeshRenderPipeline::FindSource(const uint32_t id) const
     {
         if(id == 0u)
@@ -157,182 +144,18 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    uint32_t SplineMeshRenderPipeline::CreateSourceMesh(const EntityID source_entity_id,
-                                                        const SplineMeshSourceDesc &desc)
+    bool SplineMeshRenderPipeline::GetComponentRecordStats(const EntityID entity, SplineMeshRecordStats &out) const
     {
-        if(!context_ || !context_->GetEntity(source_entity_id))
-            return 0u;
-
-        SourceMesh *source = sources_.Create();
-        if(!source)
-            return 0u;
-
-        source->id = next_id_++;
-        source->desc = desc;
-        source->entity_id = source_entity_id;
-        return source->id;
-    }
-
-    uint32_t SplineMeshRenderPipeline::CreateMesh(const AnsiString &name,
-                                                  const uint32_t source_id,
-                                                  const bool instanced,
-                                                  const uint32_t instance_count)
-    {
-        if(!FindSource(source_id))
-            return 0u;
-        if(instanced && (instance_count == 0u || instance_count > kMaxMaterialInstanceRows))
-            return 0u;
-
-        Record *record = records_.Create();
-        if(!record)
-            return 0u;
-
-        record->id = next_id_++;
-        record->name = name.IsEmpty() ? AnsiString("SplineMesh") : name;
-        record->source_id = source_id;
-        record->instanced = instanced;
-        record->instance_count = instanced ? instance_count : 1u;
-
-        SourceMesh *source = FindSource(source_id);
-        if(!source)
+        const Record *record = nullptr;
+        for(int i = 0; i < records_.GetCount(); ++i)
         {
-            records_.Remove(record);
-            return 0u;
-        }
-        if(source->orientation_bound && source->instanced != instanced)
-        {
-            records_.Remove(record);
-            return 0u;
-        }
-        source->orientation_bound = true;
-        source->instanced = instanced;
-
-        if(instanced)
-        {
-            for(uint32_t i = 0u; i < instance_count; ++i)
+            const Record *candidate = records_[i];
+            if(candidate && candidate->active && candidate->component_entity == entity)
             {
-                InstanceSlice *slice = record->instance_slices.Create();
-                if(!slice)
-                {
-                    records_.Remove(record);
-                    return 0u;
-                }
+                record = candidate;
+                break;
             }
         }
-        return record->id;
-    }
-
-    bool SplineMeshRenderPipeline::RemoveMesh(const uint32_t id)
-    {
-        Record *record = FindRecord(id);
-        if(!record || !record->active)
-            return false;
-
-        record->active = false;
-        record->dirty = false;
-        record->drawable = false;
-        record->pending_sections.Clear();
-        if(record->instanced)
-        {
-            for(int i = 0; i < record->instance_slices.GetCount(); ++i)
-                if(record->instance_slices[i])
-                    record->instance_slices[i]->sections.Clear();
-        }
-        if(record->current)
-        {
-            ScheduleVersionRetirement(record->current);
-            record->current = nullptr;
-        }
-        ReapRetiredRecords();
-        return true;
-    }
-
-    bool SplineMeshRenderPipeline::PublishSections(const uint32_t id,
-                                                   const hgl::curve::CurveArray<hgl::curve::SplineMeshSection> &sections,
-                                                   const hgl::curve::SplineDeformParams &params)
-    {
-        Record *record = FindRecord(id);
-        if(!record || !record->active || record->instanced)
-            return false;
-
-        record->pending_sections = sections;
-        record->pending_params = params;
-        ++record->revision;
-        record->dirty = true;
-        record->last_sync_ok = true;
-        return true;
-    }
-
-    bool SplineMeshRenderPipeline::PublishRibbon2D(const uint32_t id,
-                                                   const hgl::curve::CurveData &curve_2d,
-                                                   const uint32_t section_count,
-                                                   const math::Vector3f &up,
-                                                   const hgl::curve::CurveBakeOptions *bake_options)
-    {
-        Record *record = FindRecord(id);
-        if(!record || !record->active || record->instanced)
-            return false;
-
-        SourceMesh *source = FindSource(record->source_id);
-        if(!source || source->desc.shape != SplineSourceShape::Ribbon2D)
-            return false;
-
-        if(curve_2d.space != hgl::curve::CurveSpace::Curve2D || section_count == 0u || section_count > 100000u)
-            return false;
-
-        hgl::curve::CurveBakeOptions bake{};
-        if(bake_options)
-            bake = *bake_options;
-
-        hgl::curve::CurvePath path;
-        if(hgl::curve::BakeCurvePath(curve_2d, bake, path) != hgl::curve::CurveStatus::Ok)
-            return false;
-
-        hgl::curve::CurveArray<hgl::curve::SplineMeshSection> sections;
-        if(hgl::curve::BuildSplineRibbon2DSections(curve_2d, path, section_count, up, sections)
-            != hgl::curve::CurveStatus::Ok)
-            return false;
-
-        hgl::curve::SplineDeformParams params{};
-        params.forward_axis = hgl::curve::SplineForwardAxis::Y;
-        params.range_start = 0.0f;
-        params.range_end = 1.0f;
-        return PublishSections(id, sections, params);
-    }
-
-    bool SplineMeshRenderPipeline::SetInstanceSections(const uint32_t id,
-                                                       const uint32_t instance_index,
-                                                       const hgl::curve::CurveArray<hgl::curve::SplineMeshSection> &sections)
-    {
-        Record *record = FindRecord(id);
-        if(!record || !record->active || !record->instanced
-         || instance_index >= static_cast<uint32_t>(record->instance_slices.GetCount()))
-            return false;
-
-        InstanceSlice *slice = record->instance_slices[static_cast<int>(instance_index)];
-        if(!slice)
-            return false;
-        slice->sections = sections;
-        return true;
-    }
-
-    bool SplineMeshRenderPipeline::CommitInstances(const uint32_t id,
-                                                   const hgl::curve::SplineDeformParams &params)
-    {
-        Record *record = FindRecord(id);
-        if(!record || !record->active || !record->instanced)
-            return false;
-
-        record->pending_params = params;
-        ++record->revision;
-        record->dirty = true;
-        record->last_sync_ok = true;
-        return true;
-    }
-
-    bool SplineMeshRenderPipeline::GetRecordStats(const uint32_t id, SplineMeshRecordStats &out) const
-    {
-        const Record *record = FindRecord(id);
         if(!record)
             return false;
 
@@ -340,11 +163,10 @@ namespace hgl::ecs
         out.exists = true;
         out.active = record->active;
         out.instanced = record->instanced;
-        out.drawable = record->active && record->current != nullptr && record->drawable;
+        out.drawable = record->current != nullptr && record->drawable;
         out.dirty = record->dirty;
-        out.source_id = record->source_id;
         out.instance_count = record->instance_count;
-        out.section_count = record->current ? record->current->section_count : record->latest_section_count;
+        out.section_count = record->current ? record->current->section_count : 0u;
         out.revision = record->revision;
         out.published_revision = record->published_revision;
         for(int i = 0; i < retired_.GetCount(); ++i)
@@ -374,44 +196,6 @@ namespace hgl::ecs
             if(r->current)
                 ++out.live_versions;
         }
-    }
-
-    bool SplineMeshRenderPipeline::GetLatestSections(const uint32_t id,
-                                                     hgl::ValueArray<hgl::curve::SplineMeshSection> &out_sections,
-                                                     hgl::curve::SplineDeformParams &out_params,
-                                                     uint32_t &out_section_count,
-                                                     uint32_t &out_instance_count) const
-    {
-        const Record *record = FindRecord(id);
-        if(!record || !record->active || record->latest_sections.IsEmpty())
-            return false;
-
-        out_sections = record->latest_sections;
-        out_params = record->latest_params;
-        out_section_count = record->latest_section_count;
-        out_instance_count = record->latest_instance_count;
-        return true;
-    }
-
-    bool SplineMeshRenderPipeline::GetSourceDesc(const uint32_t source_id, SplineMeshSourceDesc &out) const
-    {
-        const SourceMesh *source = FindSource(source_id);
-        if(!source)
-            return false;
-        out = source->desc;
-        return true;
-    }
-
-    bool SplineMeshRenderPipeline::GetSourceBounds(const uint32_t source_id,
-                                                   math::Vector3f &out_min,
-                                                   math::Vector3f &out_max) const
-    {
-        const SourceMesh *source = FindSource(source_id);
-        if(!source || !source->snapshot.valid || !source->snapshot.has_local_bounds)
-            return false;
-        out_min = source->snapshot.local_bounds.GetMin();
-        out_max = source->snapshot.local_bounds.GetMax();
-        return true;
     }
 
     bool SplineMeshRenderPipeline::AcquireMaterialInstanceRows(
@@ -465,7 +249,7 @@ namespace hgl::ecs
             return true;
         RenderCollectSystem *collect = context_
             ? context_->GetSystem<RenderCollectSystem>().get() : nullptr;
-        if(!collect || !forward_render_pass || !source.orientation_bound)
+        if(!collect || !forward_render_pass)
             return false;
         const OrientationMode orientation = source.instanced
             ? OrientationMode::SplineInstanced
@@ -796,7 +580,7 @@ namespace hgl::ecs
         for(int i = sources_.GetCount() - 1; i >= 0; --i)
         {
             SourceMesh *source = sources_[i];
-            if(!source || !source->component_driven)
+            if(!source)
                 continue;
             bool referenced = false;
             for(int ri = 0; ri < records_.GetCount(); ++ri)
@@ -839,7 +623,7 @@ namespace hgl::ecs
         for(int i = 0; i < records_.GetCount(); ++i)
         {
             Record *record = records_[i];
-            if(!record || !record->active || !record->component_driven)
+            if(!record || !record->active)
                 continue;
             Entity *entity = context_->GetEntity(record->component_entity);
             const SplineBakedSnapshot *snapshot = nullptr;
@@ -874,8 +658,7 @@ namespace hgl::ecs
             for(int i = 0; i < sources_.GetCount(); ++i)
             {
                 SourceMesh *candidate = sources_[i];
-                if(candidate && candidate->component_driven
-                 && candidate->entity_id == entity_id
+                if(candidate && candidate->entity_id == entity_id
                  && candidate->instanced == instanced)
                 {
                     source = candidate;
@@ -890,8 +673,6 @@ namespace hgl::ecs
                 source->id = next_id_++;
                 source->entity_id = entity_id;
                 source->instanced = instanced;
-                source->orientation_bound = true;
-                source->component_driven = true;
             }
 
             hgl::PrimitiveHandle current_handle;
@@ -911,7 +692,7 @@ namespace hgl::ecs
             for(int i = 0; i < records_.GetCount(); ++i)
             {
                 Record *candidate = records_[i];
-                if(candidate && candidate->active && candidate->component_driven
+                if(candidate && candidate->active
                  && candidate->component_entity == entity_id
                  && candidate->instanced == instanced)
                 {
@@ -927,7 +708,6 @@ namespace hgl::ecs
                 record->id = next_id_++;
                 record->name = instanced ? AnsiString("InstancedSplineMesh") : AnsiString("SplineMesh");
                 record->component_entity = entity_id;
-                record->component_driven = true;
                 record->active = true;
             }
 
@@ -981,7 +761,7 @@ namespace hgl::ecs
         for(int i = 0; i < records_.GetCount(); ++i)
         {
             const Record *record = records_[i];
-            if(record && record->active && record->component_driven
+            if(record && record->active
              && record->component_entity == entity)
                 return record->id;
         }
@@ -1072,7 +852,7 @@ namespace hgl::ecs
         }
 
         ::hgl::mtl::GeometryAABB aabb{};
-        if(record.component_driven && record.has_component_bounds)
+        if(record.has_component_bounds)
         {
             const math::Vector3f center = (record.component_bounds_min + record.component_bounds_max) * 0.5f;
             const math::Vector3f extent = (record.component_bounds_max - record.component_bounds_min) * 0.5f;
@@ -1219,24 +999,9 @@ namespace hgl::ecs
             return false;
 
         ValueArray<hgl::curve::SplineMeshSection> flat;
-        if(!record.instanced || record.component_driven)
-        {
-            flat.Resize(record.pending_sections.GetCount());
-            for(int i = 0; i < record.pending_sections.GetCount(); ++i)
-                flat[i] = record.pending_sections[i];
-        }
-        else
-        {
-            const int count = record.instance_slices.GetCount();
-            for(int i = 0; i < count; ++i)
-            {
-                InstanceSlice *slice = record.instance_slices[i];
-                if(!slice || slice->sections.IsEmpty())
-                    return false;
-                for(int j = 0; j < slice->sections.GetCount(); ++j)
-                    flat.Add(slice->sections[j]);
-            }
-        }
+        flat.Resize(record.pending_sections.GetCount());
+        for(int i = 0; i < record.pending_sections.GetCount(); ++i)
+            flat[i] = record.pending_sections[i];
 
         if(flat.IsEmpty())
         {
@@ -1249,10 +1014,7 @@ namespace hgl::ecs
             record.dirty = false;
             record.last_sync_ok = true;
             record.published_revision = record.revision;
-            record.latest_sections.Clear();
-            record.latest_section_count = 0u;
-            record.latest_instance_count = 0u;
-            if(record.component_driven && context_)
+            if(context_)
             {
                 Entity *entity = context_->GetEntity(record.component_entity);
                 if(entity)
@@ -1308,10 +1070,6 @@ namespace hgl::ecs
         record.dirty = false;
         record.last_sync_ok = true;
         record.published_revision = record.revision;
-        record.latest_sections = flat;
-        record.latest_params = effective_params;
-        record.latest_section_count = section_count;
-        record.latest_instance_count = instance_count;
         return true;
     }
 
@@ -1370,7 +1128,7 @@ namespace hgl::ecs
             if(r && r->active && r->dirty && source
                && EnsureSourceSnapshot(*source, forward_pass))
             {
-                if(SyncRecord(*r) && r->component_driven && context_)
+                if(SyncRecord(*r) && context_)
                 {
                     Entity *entity = context_->GetEntity(r->component_entity);
                     if(entity)
@@ -1432,8 +1190,7 @@ namespace hgl::ecs
             Record *record = records_[i];
             if(!record || !record->active || !record->current || !record->drawable)
                 continue;
-            if(record->component_driven
-             && !context_->Spatial().IsEntityVisible(record->component_entity))
+            if(!context_->Spatial().IsEntityVisible(record->component_entity))
                 continue;
 
             Version *version = record->current;

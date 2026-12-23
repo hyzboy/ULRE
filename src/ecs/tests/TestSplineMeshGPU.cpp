@@ -7,6 +7,7 @@
 #include<hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineCollisionSystem.h>
+#include<hgl/ecs/support/spline/SplineMeshBakeSystem.h>
 #include<hgl/ecs/components/SplineMeshComponent.h>
 #include<hgl/ecs/components/InstancedSplineMeshComponent.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
@@ -27,6 +28,7 @@
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Projection.h>
 #include<hgl/log/Log.h>
+#include<hgl/time/Time.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/ValueArray.h>
@@ -165,43 +167,21 @@ namespace
 
     struct SplineSourceFixture
     {
-        Entity *entity = nullptr;
         Geometry *geometry = nullptr;
         ::hgl::mtl::MaterialRecipe recipe{};
         PrimitiveAsset primitive{};
-        EntityID entity_id{};
     };
 
-    bool CreateSourceFixture(ECSContext *world,
-                             const char *name,
-                             Geometry *geometry,
+    bool CreateSourceFixture(Geometry *geometry,
                              const ::hgl::mtl::MaterialRecipe *recipe,
-                             const GlobalSSBOBinding &material_binding,
                              SplineSourceFixture &out)
     {
-        if(!world || !name || !geometry || !recipe || !material_binding.IsValid())
+        if(!geometry || !recipe)
             return false;
-
-        out.entity = world->CreateEntity<Entity>(name);
-        if(!out.entity)
-            return false;
-
-        out.entity_id = out.entity->GetEntityID();
         out.geometry = geometry;
         out.recipe = *recipe;
         out.primitive = PrimitiveAsset(out.geometry, &out.recipe, PrimitiveType::Triangles);
-        if(!out.primitive.IsValid())
-            return false;
-
-        auto *geometry_data = world->GetOrCreateGeometryData(out.entity);
-        auto *material_data = world->RenderData().GetOrCreateMaterialData(out.entity);
-        if(!geometry_data || !material_data)
-            return false;
-
-        geometry_data->SetPrimitiveAsset(&out.primitive);
-        material_data->SetDataResource(material_binding);
-        world->Spatial().SetEntityVisible(out.entity_id, false);
-        return true;
+        return out.primitive.IsValid();
     }
 
     CurveData MakeRibbon2DCurve(const float phase)
@@ -254,6 +234,7 @@ int main()
     if (ok)
     {
         EnsureCoreEcsSystems(world, target);
+        EnsureSystemGroupSystems(world, SystemGroupID::Primitive, target);
         world->Runner().SetScenePipelineMode(ScenePipelineMode::StandardLitCSM);
         auto light_system = world->GetSystem<LightSystem>();
         if(light_system)
@@ -279,16 +260,20 @@ int main()
         return true;
     };
 
-    auto RenderUntilDrawable = [&](const uint32_t mesh_id) -> bool
+    auto RenderUntilDrawable = [&](Entity *entity) -> bool
     {
+        if (!entity)
+            return false;
         for (uint32_t frame = 0u; frame < 32u; ++frame)
         {
+            world->Tick(0.016f);
             if (!RenderFrame())
                 return false;
 
             SplineMeshRecordStats stats{};
-            if (pipeline->GetRecordStats(mesh_id, stats) && stats.drawable)
+            if (pipeline->GetComponentRecordStats(entity->GetEntityID(), stats) && stats.drawable)
                 return true;
+            hgl::SleepSecond(0.005);
         }
         return false;
     };
@@ -326,15 +311,6 @@ int main()
         fo.initial_up = math::Vector3f(0.0f, 0.0f, 1.0f);
         return fo;
     }();
-
-    SplineMeshSourceDesc road_desc{};
-    road_desc.shape = SplineSourceShape::Plane;
-
-    SplineMeshSourceDesc pipe_desc{};
-    pipe_desc.shape = SplineSourceShape::Tube;
-
-    SplineMeshSourceDesc cube_desc{};
-    cube_desc.shape = SplineSourceShape::Cube;
 
     SplineSourceFixture source_fixtures[4];
     GeometryBufferPool *source_geometry_pool = nullptr;
@@ -374,12 +350,9 @@ int main()
             "geo:builtin:cube",
             "geo:builtin:plane_square"
         };
-        const char *entity_names[4] = {
-            "SplineRoadSourceEntity",
-            "SplinePipeSourceEntity",
-            "SplineCubeSourceEntity",
-            "SplineRibbonSourceEntity"
-        };
+        PrimitiveAssetRegistry *primitive_registry = graphics->GetPrimitiveAssetRegistry();
+        ok = Check(primitive_registry != nullptr, "图元资产注册表未就绪") && ok;
+        PrimitiveHandle source_handles[4]{};
         if(ok)
         {
             GeometryCreater creater(source_geometry_pool);
@@ -407,251 +380,306 @@ int main()
                 }
                 ok = Check(geometry
                            && geometry->EnsureMeshDrawParams(global_ssbo, graphics->GetDevice())
-                           && CreateSourceFixture(world, entity_names[i], geometry,
-                                                  source_recipe, material_binding, source_fixtures[i]),
-                           "创建调用方源 GeometryData/MaterialData 实体失败") && ok;
+                           && CreateSourceFixture(geometry, source_recipe, source_fixtures[i]),
+                           "创建 Spline 运行时源图元失败") && ok;
+                if(ok)
+                {
+                    U8String primitive_id;
+                    switch(i)
+                    {
+                        case 0u: primitive_id = U8String(u8"runtime:spline-test/road.primitive"); break;
+                        case 1u: primitive_id = U8String(u8"runtime:spline-test/pipe.primitive"); break;
+                        case 2u: primitive_id = U8String(u8"runtime:spline-test/cube.primitive"); break;
+                        default: primitive_id = U8String(u8"runtime:spline-test/ribbon.primitive"); break;
+                    }
+                    source_handles[i] = primitive_registry->RegisterRuntimeAsset(
+                        source_fixtures[i].primitive, primitive_id);
+                    ok = Check(source_handles[i].IsValid(), "注册 Spline 运行时图元失败") && ok;
+                }
             }
         }
 
-        const uint32_t road_source = ok
-            ? pipeline->CreateSourceMesh(source_fixtures[0].entity_id, road_desc) : 0u;
-        const uint32_t pipe_source = ok
-            ? pipeline->CreateSourceMesh(source_fixtures[1].entity_id, pipe_desc) : 0u;
-        const uint32_t cube_source = ok
-            ? pipeline->CreateSourceMesh(source_fixtures[2].entity_id, cube_desc) : 0u;
-        ok = Check(road_source && pipe_source && cube_source,
-                   "绑定调用方 Plane/Tube/Cube 源实体失败") && ok;
-
-        // ---- Plane -> 实时道路 ----
-        const uint32_t road_id = pipeline->CreateMesh("Road", road_source, false, 1u);
-        ok = Check(road_id != 0u, "创建 Plane 道路 SplineMesh 失败") && ok;
-        CurveArray<SplineMeshSection> road_sections;
-        ok = Check(BuildSections(MakeSplineCurve(0.0f, 0.0f, 0.0f), 16u, road_frames, road_sections),
-                   "构建道路分段帧失败") && ok;
-        SplineDeformParams road_params{};
-        road_params.forward_axis = SplineForwardAxis::Y;
-        ok = Check(pipeline->PublishSections(road_id, road_sections, road_params), "发布 Plane 道路失败") && ok;
-        if (ok)
-            ok = Check(RenderUntilDrawable(road_id), "Plane 调用方材质资源未在重试窗口内就绪") && ok;
-        SplineMeshRecordStats road_stats{};
-        ok = Check(pipeline->GetRecordStats(road_id, road_stats), "查询道路统计失败") && ok;
-        ok = Check(road_stats.drawable && road_stats.published_revision >= 1u && road_stats.section_count == 16u,
-                   "Plane 道路必须成功发布并可绘制") && ok;
-        math::Vector3f road_source_min;
-        math::Vector3f road_source_max;
-        ValueArray<SplineMeshSection> road_latest;
-        SplineDeformParams road_effective_params{};
-        uint32_t road_latest_section_count = 0u;
-        uint32_t road_latest_instance_count = 0u;
-        ok = Check(pipeline->GetSourceBounds(road_source, road_source_min, road_source_max)
-                   && pipeline->GetLatestSections(road_id, road_latest, road_effective_params,
-                                                  road_latest_section_count,
-                                                  road_latest_instance_count)
-                   && std::fabs(road_effective_params.local_axis_min - road_source_min.y) < 1e-6f
-                   && std::fabs(road_effective_params.local_axis_max - road_source_max.y) < 1e-6f,
-                   "Plane 道路变形主轴必须来自 GeometryData 局部 AABB") && ok;
-        PixelStats pixels{};
-        ok = Check(ScanPixels(target, pixels), "Plane 道路读回失败") && ok;
-        ok = Check(pixels.nonblack > 150u, "Plane 道路必须产生可见变形像素") && ok;
-
-        // 同容量连续更新：BufferRangePool 只预热一个 Block，运行期不继续创建新 Block。
-        SplineMeshPipelineStats pipe{};
-        pipeline->GetPipelineStats(pipe);
-        const uint64_t blocks_before = pipe.range_stats.block_creations;
-        ok = Check(ok && pipe.range_stats.block_count >= 1u, "分段帧必须使用 BufferRangePool 大 Block") && ok;
-        for (uint32_t i = 0u; ok && i < 12u; ++i)
+        const auto make_host = [&](const char *name) -> Entity *
         {
-            const float phase = static_cast<float>(i + 1u) * 0.3f;
-            ok = Check(BuildSections(MakeSplineCurve(0.0f, 0.0f, phase), 16u, road_frames, road_sections),
-                       "重建动态道路分段帧失败") && ok;
-            if (ok)
-                ok = Check(pipeline->PublishSections(road_id, road_sections, road_params), "更新动态道路失败") && ok;
-            if (ok)
+            Entity *entity = world->CreateEntity<Entity>(name);
+            if(!entity)
+                return nullptr;
+            auto *material_data = world->RenderData().GetOrCreateMaterialData(entity->GetEntityID());
+            if(!material_data)
+                return nullptr;
+            material_data->SetDataResource(material_binding);
+            return entity;
+        };
+        SplineMeshBakeSystem *bake = nullptr;
+        const auto settle_removed = [&]()
+        {
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+            {
+                world->Tick(0.016f);
                 ok = RenderFrame() && ok;
+            }
+        };
+
+        // ---- Plane -> 实时道路（正式 SplineMeshComponent） ----
+        PixelStats pixels{};
+        SplineMeshPipelineStats pipe{};
+        Entity *road_entity = make_host("SplineRoadComponentProbe");
+        SplineMeshComponent *road_component = road_entity
+            ? road_entity->AddComponent<SplineMeshComponent>() : nullptr;
+        ok = Check(road_component != nullptr, "正式 SplineMeshComponent 挂载失败") && ok;
+        if (road_component && !bake)
+        {
+            bake = world->GetSystem<SplineMeshBakeSystem>().get();
+            ok = Check(bake != nullptr, "SplineMeshBakeSystem 未安装") && ok;
         }
-        pipeline->GetPipelineStats(pipe);
-        ok = Check(ok && pipe.range_stats.block_creations == blocks_before,
-                   "稳态分段帧更新不得继续创建新的 Range Pool Block") && ok;
-        ok = Check(ScanPixels(target, pixels), "动态道路更新后读回失败") && ok;
-        ok = Check(pixels.nonblack > 150u, "动态道路更新后必须继续可见") && ok;
+        if (road_component)
+        {
+            road_component->primitive_handle = source_handles[0];
+            road_component->curve = MakeSplineCurve(0.0f, 0.0f, 0.0f);
+            road_component->bake_mode = SplineBakeMode::Curve3D;
+            road_component->forward_axis = SplineForwardAxis::Y;
+            road_component->section_count = 16u;
+            road_component->frame_options = road_frames;
+            road_component->bake_options.tolerance = 0.02f;
+            road_component->MarkDirty();
+
+            ok = Check(RenderUntilDrawable(road_entity), "Plane 调用方材质资源未在重试窗口内就绪") && ok;
+            SplineMeshRecordStats road_stats{};
+            ok = Check(pipeline->GetComponentRecordStats(road_entity->GetEntityID(), road_stats),
+                       "查询道路统计失败") && ok;
+            ok = Check(road_stats.drawable && road_stats.published_revision >= 1u && road_stats.section_count == 16u,
+                       "Plane 道路必须成功发布并可绘制") && ok;
+            const SplineBakedSnapshot *road_snapshot = bake ? bake->GetSnapshot(road_entity->GetEntityID()) : nullptr;
+            ok = Check(road_snapshot && road_snapshot->valid
+                       && std::fabs(road_snapshot->deform_params.local_axis_min - road_snapshot->source_bounds_min.y) < 1e-6f
+                       && std::fabs(road_snapshot->deform_params.local_axis_max - road_snapshot->source_bounds_max.y) < 1e-6f,
+                       "Plane 道路变形主轴必须来自图元局部 AABB") && ok;
+            ok = Check(ScanPixels(target, pixels), "Plane 道路读回失败") && ok;
+            ok = Check(pixels.nonblack > 150u, "Plane 道路必须产生可见变形像素") && ok;
+
+            pipeline->GetPipelineStats(pipe);
+            const uint64_t blocks_before = pipe.range_stats.block_creations;
+            ok = Check(ok && pipe.range_stats.block_count >= 1u, "分段帧必须使用 BufferRangePool 大 Block") && ok;
+            for (uint32_t i = 0u; ok && i < 12u; ++i)
+            {
+                const float phase = static_cast<float>(i + 1u) * 0.3f;
+                road_component->SetCurve(MakeSplineCurve(0.0f, 0.0f, phase));
+                world->Tick(0.016f);
+                ok = RenderFrame() && ok;
+            }
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(ok && pipe.range_stats.block_creations == blocks_before,
+                       "稳态分段帧更新不得继续创建新的 Range Pool Block") && ok;
+            ok = Check(ScanPixels(target, pixels), "动态道路更新后读回失败") && ok;
+            ok = Check(pixels.nonblack > 150u, "动态道路更新后必须继续可见") && ok;
+        }
+        if (road_entity)
+            road_entity->RemoveComponent<SplineMeshComponent>();
+        settle_removed();
 
         // ---- Pipe (Tube) ----
-        ok = Check(pipeline->RemoveMesh(road_id), "移除 Plane 道路失败") && ok;
-        const uint32_t pipe_id = pipeline->CreateMesh("Pipe", pipe_source, false, 1u);
-        CurveArray<SplineMeshSection> pipe_sections;
-        ok = Check(pipe_id != 0u && BuildSections(MakeSplineCurve(0.0f, 0.0f, 0.6f), 14u, pipe_frames, pipe_sections),
-                   "构建 Pipe 分段帧失败") && ok;
-        SplineDeformParams pipe_params{};
-        pipe_params.forward_axis = SplineForwardAxis::Z;
-        ok = Check(pipeline->PublishSections(pipe_id, pipe_sections, pipe_params), "发布 Pipe 失败") && ok;
-        if (ok)
-            ok = Check(RenderUntilDrawable(pipe_id), "Pipe 调用方材质资源未在重试窗口内就绪") && ok;
-        SplineMeshRecordStats pipe_stats{};
-        ok = Check(pipeline->GetRecordStats(pipe_id, pipe_stats), "查询 Pipe 统计失败") && ok;
-        ok = Check(pipe_stats.drawable && pipe_stats.section_count == 14u, "Pipe 必须成功发布") && ok;
-        ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 80u, "Pipe 变形必须产生可见像素") && ok;
-        ok = Check(pixels.lit > 150u, "细分 Tube 的外侧壁必须朝外并接受太阳光，不能只绘出暗轮廓") && ok;
+        Entity *pipe_entity = make_host("SplinePipeComponentProbe");
+        SplineMeshComponent *pipe_component = pipe_entity
+            ? pipe_entity->AddComponent<SplineMeshComponent>() : nullptr;
+        ok = Check(pipe_component != nullptr, "正式 Pipe SplineMeshComponent 挂载失败") && ok;
+        if (pipe_component)
+        {
+            pipe_component->primitive_handle = source_handles[1];
+            pipe_component->curve = MakeSplineCurve(0.0f, 0.0f, 0.6f);
+            pipe_component->bake_mode = SplineBakeMode::Curve3D;
+            pipe_component->forward_axis = SplineForwardAxis::Z;
+            pipe_component->section_count = 14u;
+            pipe_component->frame_options = pipe_frames;
+            pipe_component->bake_options.tolerance = 0.02f;
+            pipe_component->MarkDirty();
+            ok = Check(RenderUntilDrawable(pipe_entity), "Pipe 调用方材质资源未在重试窗口内就绪") && ok;
+            SplineMeshRecordStats pipe_stats{};
+            ok = Check(pipeline->GetComponentRecordStats(pipe_entity->GetEntityID(), pipe_stats),
+                       "查询 Pipe 统计失败") && ok;
+            ok = Check(pipe_stats.drawable && pipe_stats.section_count == 14u, "Pipe 必须成功发布") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 80u,
+                       "Pipe 变形必须产生可见像素") && ok;
+            ok = Check(pixels.lit > 150u,
+                       "细分 Tube 的外侧壁必须朝外并接受太阳光，不能只绘出暗轮廓") && ok;
+        }
+        if (pipe_entity)
+            pipe_entity->RemoveComponent<SplineMeshComponent>();
+        settle_removed();
 
         // ---- Cube ----
-        ok = Check(pipeline->RemoveMesh(pipe_id), "移除 Pipe 失败") && ok;
-        const uint32_t cube_id = pipeline->CreateMesh("Cube", cube_source, false, 1u);
-        CurveArray<SplineMeshSection> cube_sections;
-        ok = Check(cube_id != 0u && BuildSections(MakeSplineCurve(0.0f, 0.0f, 1.0f), 14u, pipe_frames, cube_sections),
-                   "构建 Cube 分段帧失败") && ok;
-        SplineDeformParams cube_params{};
-        cube_params.forward_axis = SplineForwardAxis::Y;
-        ok = Check(pipeline->PublishSections(cube_id, cube_sections, cube_params), "发布 Cube 失败") && ok;
-        if (ok)
-            ok = Check(RenderUntilDrawable(cube_id), "Cube 调用方材质资源未在重试窗口内就绪") && ok;
-        SplineMeshRecordStats cube_stats{};
-        ok = Check(pipeline->GetRecordStats(cube_id, cube_stats), "查询 Cube 统计失败") && ok;
-        ok = Check(cube_stats.drawable && cube_stats.section_count == 14u, "Cube 必须成功发布") && ok;
-        ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 100u, "Cube 变形必须产生可见像素") && ok;
+        Entity *cube_entity = make_host("SplineCubeComponentProbe");
+        SplineMeshComponent *cube_component = cube_entity
+            ? cube_entity->AddComponent<SplineMeshComponent>() : nullptr;
+        ok = Check(cube_component != nullptr, "正式 Cube SplineMeshComponent 挂载失败") && ok;
+        if (cube_component)
+        {
+            cube_component->primitive_handle = source_handles[2];
+            cube_component->curve = MakeSplineCurve(0.0f, 0.0f, 1.0f);
+            cube_component->bake_mode = SplineBakeMode::Curve3D;
+            cube_component->forward_axis = SplineForwardAxis::Y;
+            cube_component->section_count = 14u;
+            cube_component->frame_options = pipe_frames;
+            cube_component->bake_options.tolerance = 0.02f;
+            cube_component->MarkDirty();
+            ok = Check(RenderUntilDrawable(cube_entity), "Cube 调用方材质资源未在重试窗口内就绪") && ok;
+            SplineMeshRecordStats cube_stats{};
+            ok = Check(pipeline->GetComponentRecordStats(cube_entity->GetEntityID(), cube_stats),
+                       "查询 Cube 统计失败") && ok;
+            ok = Check(cube_stats.drawable && cube_stats.section_count == 14u, "Cube 必须成功发布") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 100u,
+                       "Cube 变形必须产生可见像素") && ok;
+        }
+        if (cube_entity)
+            cube_entity->RemoveComponent<SplineMeshComponent>();
+        settle_removed();
 
         // ---- Ribbon2D：由 2D 曲线生成道路 ----
-        SplineMeshSourceDesc ribbon_desc{};
-        ribbon_desc.shape = SplineSourceShape::Ribbon2D;
-        const uint32_t ribbon_source =
-            pipeline->CreateSourceMesh(source_fixtures[3].entity_id, ribbon_desc);
-        ok = Check(ribbon_source != 0u,
-                   "Ribbon2D 调用方源不应要求未使用的 radius/radial_segments") && ok;
-        const uint32_t ribbon_id = pipeline->CreateMesh("RibbonRoad", ribbon_source, false, 1u);
-        ok = Check(ribbon_id != 0u, "创建 Ribbon2D 道路 SplineMesh 失败") && ok;
-
-        CurveData ribbon_curve = MakeRibbon2DCurve(0.0f);
-        CurveData ribbon_curve_3d = MakeSplineCurve(0.0f, 0.0f, 0.0f);
-        ok = Check(!pipeline->PublishRibbon2D(ribbon_id, ribbon_curve_3d, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
-                   "PublishRibbon2D 必须拒绝 3D 曲线") && ok;
-        ok = Check(!pipeline->PublishRibbon2D(cube_id, ribbon_curve, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
-                   "PublishRibbon2D 必须拒绝非 Ribbon2D 源") && ok;
-        ok = Check(!pipeline->PublishRibbon2D(ribbon_id, ribbon_curve, 16u, math::Vector3f(0.0f, 0.0f, 0.0f)),
-                   "PublishRibbon2D 必须拒绝零 up") && ok;
-        SplineMeshRecordStats ribbon_invalid_stats{};
-        ok = Check(pipeline->GetRecordStats(ribbon_id, ribbon_invalid_stats)
-                   && ribbon_invalid_stats.revision == 0u,
-                   "PublishRibbon2D 非法输入不得增加 revision") && ok;
-
-        ok = Check(pipeline->PublishRibbon2D(ribbon_id, ribbon_curve, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
-                   "发布 Ribbon2D 道路失败") && ok;
-        if (ok)
-            ok = Check(RenderUntilDrawable(ribbon_id), "Ribbon2D 调用方材质资源未在重试窗口内就绪") && ok;
-        SplineMeshRecordStats ribbon_stats{};
-        ok = Check(pipeline->GetRecordStats(ribbon_id, ribbon_stats), "查询 Ribbon2D 统计失败") && ok;
-        ok = Check(ribbon_stats.drawable && ribbon_stats.published_revision >= 1u
-                   && ribbon_stats.section_count == 16u,
-                   "Ribbon2D 道路必须成功发布并可绘制") && ok;
-        ok = Check(ScanPixels(target, pixels), "Ribbon2D 道路读回失败") && ok;
-        ok = Check(pixels.nonblack > 150u,
-                   "Ribbon2D 道路必须产生调用方材质的可见像素") && ok;
-
-        ValueArray<SplineMeshSection> ribbon_latest;
-        SplineDeformParams ribbon_params{};
-        uint32_t ribbon_section_count = 0u;
-        uint32_t ribbon_instance_count = 0u;
-        ok = Check(pipeline->GetLatestSections(ribbon_id, ribbon_latest, ribbon_params,
-                                               ribbon_section_count, ribbon_instance_count),
-                   "读取 Ribbon2D 最新分段帧失败") && ok;
-        ok = Check(ribbon_section_count == 16u && ribbon_instance_count == 1u
-                   && ribbon_latest.GetCount() == 16u,
-                   "Ribbon2D 分段帧数量不匹配") && ok;
-        if (ribbon_latest.GetCount() == 16u)
+        Entity *ribbon_entity = make_host("SplineRibbonComponentProbe");
+        SplineMeshComponent *ribbon_component = ribbon_entity
+            ? ribbon_entity->AddComponent<SplineMeshComponent>() : nullptr;
+        ok = Check(ribbon_component != nullptr, "正式 Ribbon2D SplineMeshComponent 挂载失败") && ok;
+        if (ribbon_component)
         {
-            const SplineMeshSection &first = ribbon_latest[0];
-            const SplineMeshSection &last = ribbon_latest[15];
-            ok = Check(std::fabs(first.start_normal.z) < 1e-3f
-                       && std::fabs(first.end_normal.z) < 1e-3f
-                       && first.start_binormal.z > 0.99f
-                       && first.end_binormal.z > 0.99f,
-                       "Ribbon2D 分段帧应为横向水平、法线朝上") && ok;
-            ok = Check(first.start_width < last.end_width
-                       && std::fabs(first.start_width - 0.8f) < 0.05f
-                       && std::fabs(last.end_width - 1.4f) < 0.05f,
-                       "Ribbon2D 分段宽度必须来自 2D 曲线节点属性") && ok;
-        }
+            ribbon_component->primitive_handle = source_handles[3];
+            ribbon_component->bake_mode = SplineBakeMode::Ribbon2D;
+            ribbon_component->forward_axis = SplineForwardAxis::Y;
+            ribbon_component->section_count = 16u;
+            ribbon_component->bake_options.tolerance = 0.02f;
 
-        SplineMeshPipelineStats ribbon_pipe{};
-        pipeline->GetPipelineStats(ribbon_pipe);
-        const uint64_t ribbon_blocks_before = ribbon_pipe.range_stats.block_creations;
-        for (uint32_t i = 0u; ok && i < 8u; ++i)
-        {
-            const float phase = static_cast<float>(i + 1u) * 0.3f;
-            const CurveData animated = MakeRibbon2DCurve(phase);
-            ok = Check(pipeline->PublishRibbon2D(ribbon_id, animated, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
-                       "更新 Ribbon2D 道路失败") && ok;
-            if (ok)
+            ribbon_component->SetCurve(MakeSplineCurve(0.0f, 0.0f, 0.0f));
+            world->Tick(0.016f);
+            ok = Check(ribbon_component->status_reason == SplineMeshStatusReason::InvalidCurve
+                       && pipeline->GetComponentRecordId(ribbon_entity->GetEntityID()) == 0u,
+                       "Ribbon2D 必须拒绝 3D 曲线") && ok;
+
+            ribbon_component->SetCurve(MakeRibbon2DCurve(0.0f));
+            ribbon_component->ribbon_up = math::Vector3f(0.0f, 0.0f, 0.0f);
+            ribbon_component->MarkDirty();
+            world->Tick(0.016f);
+            ok = Check(ribbon_component->status_reason == SplineMeshStatusReason::InvalidSections
+                       && pipeline->GetComponentRecordId(ribbon_entity->GetEntityID()) == 0u,
+                       "Ribbon2D 必须拒绝零 up") && ok;
+
+            ribbon_component->ribbon_up = math::Vector3f(0.0f, 0.0f, 1.0f);
+            ribbon_component->MarkDirty();
+            ok = Check(RenderUntilDrawable(ribbon_entity), "Ribbon2D 调用方材质资源未在重试窗口内就绪") && ok;
+            SplineMeshRecordStats ribbon_stats{};
+            ok = Check(pipeline->GetComponentRecordStats(ribbon_entity->GetEntityID(), ribbon_stats),
+                       "查询 Ribbon2D 统计失败") && ok;
+            ok = Check(ribbon_stats.drawable && ribbon_stats.published_revision >= 1u
+                       && ribbon_stats.section_count == 16u,
+                       "Ribbon2D 道路必须成功发布并可绘制") && ok;
+            ok = Check(ScanPixels(target, pixels), "Ribbon2D 道路读回失败") && ok;
+            ok = Check(pixels.nonblack > 150u,
+                       "Ribbon2D 道路必须产生调用方材质的可见像素") && ok;
+
+            const SplineBakedSnapshot *ribbon_snapshot = bake ? bake->GetSnapshot(ribbon_entity->GetEntityID()) : nullptr;
+            ok = Check(ribbon_snapshot && ribbon_snapshot->valid
+                       && ribbon_snapshot->section_count == 16u
+                       && ribbon_snapshot->instance_count == 1u
+                       && ribbon_snapshot->sections.GetCount() == 16,
+                       "Ribbon2D 分段帧数量不匹配") && ok;
+            if (ribbon_snapshot && ribbon_snapshot->sections.GetCount() == 16)
+            {
+                const SplineMeshSection &first = ribbon_snapshot->sections[0];
+                const SplineMeshSection &last = ribbon_snapshot->sections[15];
+                ok = Check(std::fabs(first.start_normal.z) < 1e-3f
+                           && std::fabs(first.end_normal.z) < 1e-3f
+                           && first.start_binormal.z > 0.99f
+                           && first.end_binormal.z > 0.99f,
+                           "Ribbon2D 分段帧应为横向水平、法线朝上") && ok;
+                ok = Check(first.start_width < last.end_width
+                           && std::fabs(first.start_width - 0.8f) < 0.05f
+                           && std::fabs(last.end_width - 1.4f) < 0.05f,
+                           "Ribbon2D 分段宽度必须来自 2D 曲线节点属性") && ok;
+            }
+
+            SplineMeshPipelineStats ribbon_pipe{};
+            pipeline->GetPipelineStats(ribbon_pipe);
+            const uint64_t ribbon_blocks_before = ribbon_pipe.range_stats.block_creations;
+            for (uint32_t i = 0u; ok && i < 8u; ++i)
+            {
+                const float phase = static_cast<float>(i + 1u) * 0.3f;
+                ribbon_component->SetCurve(MakeRibbon2DCurve(phase));
+                world->Tick(0.016f);
                 ok = RenderFrame() && ok;
+            }
+            pipeline->GetPipelineStats(ribbon_pipe);
+            ok = Check(ok && ribbon_pipe.range_stats.block_creations == ribbon_blocks_before,
+                       "Ribbon2D 稳态更新不得创建新的 Range Pool Block") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 150u,
+                       "Ribbon2D 动态更新后必须继续可见") && ok;
+
+            SplineCollisionSystem ribbon_collision;
+            ok = Check(ribbon_collision.SyncComponents(world, nullptr) == 16u,
+                       "Ribbon2D 必须生成与分段数一致的 16 个碰撞代理体") && ok;
+            const ModelCollisionProxyComponent *ribbon_proxy = GetModelCollisionProxy(ribbon_entity);
+            ok = Check(ribbon_proxy != nullptr && ribbon_proxy->GetBodyCount() == 16u
+                       && ribbon_proxy->GetBody(0) && ribbon_proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
+                       && ribbon_proxy->GetBody(0)->hull_vertex_count == 8u,
+                       "Ribbon2D 分段代理应为 8 顶点定向凸包") && ok;
         }
-        pipeline->GetPipelineStats(ribbon_pipe);
-        ok = Check(ok && ribbon_pipe.range_stats.block_creations == ribbon_blocks_before,
-                   "Ribbon2D 稳态更新不得创建新的 Range Pool Block") && ok;
-        ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 150u,
-                   "Ribbon2D 动态更新后必须继续可见") && ok;
-
-        SplineCollisionSystem ribbon_collision;
-        Entity *ribbon_surface = world->CreateEntity<Entity>("SplineRibbonCollisionProbe");
-        ok = Check(ribbon_surface != nullptr && ribbon_collision.Bind(ribbon_id, ribbon_surface),
-                   "绑定 Ribbon2D 碰撞代理失败") && ok;
-        ok = Check(ribbon_collision.SyncAll(pipeline, nullptr) == 16u,
-                   "Ribbon2D 必须生成与分段数一致的 16 个碰撞代理体") && ok;
-        const ModelCollisionProxyComponent *ribbon_proxy = GetModelCollisionProxy(ribbon_surface);
-        ok = Check(ribbon_proxy != nullptr && ribbon_proxy->GetBodyCount() == 16u
-                   && ribbon_proxy->GetBody(0) && ribbon_proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
-                   && ribbon_proxy->GetBody(0)->hull_vertex_count == 8u,
-                   "Ribbon2D 分段代理应为 8 顶点定向凸包") && ok;
-        ribbon_collision.Unbind(ribbon_id);
-
-        ok = Check(pipeline->RemoveMesh(ribbon_id), "移除 Ribbon2D 道路失败") && ok;
+        if (ribbon_entity)
+            ribbon_entity->RemoveComponent<SplineMeshComponent>();
+        settle_removed();
 
         // ---- InstancedSplineMesh ----
-        ok = Check(pipeline->RemoveMesh(cube_id), "移除 Cube 失败") && ok;
-        const uint32_t instanced_cube_source =
-            pipeline->CreateSourceMesh(source_fixtures[2].entity_id, cube_desc);
-        ok = Check(instanced_cube_source != 0u, "绑定 InstancedSplineMesh 调用方源失败") && ok;
-        const uint32_t inst_id = pipeline->CreateMesh(
-            "InstancedCubes", instanced_cube_source, true, 3u);
-        ok = Check(inst_id != 0u, "创建 InstancedSplineMesh 失败") && ok;
-        for (uint32_t i = 0u; ok && i < 3u; ++i)
+        Entity *instanced_entity = make_host("InstancedSplineCubeComponentProbe");
+        InstancedSplineMeshComponent *instanced_component = instanced_entity
+            ? instanced_entity->AddComponent<InstancedSplineMeshComponent>() : nullptr;
+        ok = Check(instanced_component != nullptr, "正式 InstancedSplineMeshComponent 挂载失败") && ok;
+        if (instanced_component)
         {
-            CurveArray<SplineMeshSection> inst_sections;
-            const float z_off = -1.1f + static_cast<float>(i) * 1.1f;
-            ok = Check(BuildSections(MakeSplineCurve(z_off, 0.0f, 0.4f + static_cast<float>(i)), 10u, pipe_frames, inst_sections),
-                       "构建实例分段帧失败") && ok;
-            if (ok)
-                ok = Check(pipeline->SetInstanceSections(inst_id, i, inst_sections), "设置实例分段帧失败") && ok;
+            instanced_component->primitive_handle = source_handles[2];
+            instanced_component->bake_mode = SplineBakeMode::Curve3D;
+            instanced_component->forward_axis = SplineForwardAxis::Y;
+            instanced_component->section_count = 10u;
+            instanced_component->frame_options = pipe_frames;
+            instanced_component->bake_options.tolerance = 0.02f;
+            for (uint32_t i = 0u; i < 3u; ++i)
+            {
+                const float z_off = -1.1f + static_cast<float>(i) * 1.1f;
+                instanced_component->AddInstance(MakeSplineCurve(z_off, 0.0f, 0.4f + static_cast<float>(i)));
+            }
+            instanced_component->MarkDirty();
+            ok = Check(RenderUntilDrawable(instanced_entity), "实例调用方材质资源未在重试窗口内就绪") && ok;
+            SplineMeshRecordStats inst_stats{};
+            ok = Check(pipeline->GetComponentRecordStats(instanced_entity->GetEntityID(), inst_stats),
+                       "查询实例统计失败") && ok;
+            ok = Check(inst_stats.drawable && inst_stats.instanced && inst_stats.instance_count == 3u
+                       && inst_stats.section_count == 10u,
+                       "InstancedSplineMesh 必须按实例批量发布") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 250u,
+                       "InstancedSplineMesh 必须绘制多个实例") && ok;
+
+            // ---- 物理分段代理（CPU 侧证据，不启动 Jolt） ----
+            SplineCollisionSystem collision;
+            ok = Check(collision.SyncComponents(world, nullptr) == 30u,
+                       "实例批次必须生成 3x10=30 个分段代理体") && ok;
+            const ModelCollisionProxyComponent *proxy = GetModelCollisionProxy(instanced_entity);
+            ok = Check(proxy != nullptr && proxy->GetBodyCount() == 30u,
+                       "碰撞代理体数量必须匹配分段数") && ok;
+            if (proxy && proxy->GetBodyCount() > 0u)
+                ok = Check(proxy->GetBody(0) && proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
+                           && proxy->GetBody(0)->hull_vertex_count == 8u,
+                           "分段代理应为 8 顶点定向凸包") && ok;
+            ok = Check(collision.GetTotalSyncedSegments() == 30u,
+                       "碰撞同步段数统计必须匹配实例分段") && ok;
         }
-        ok = Check(pipeline->CommitInstances(inst_id, cube_params), "提交实例批次失败") && ok;
-        if (ok)
-            ok = Check(RenderUntilDrawable(inst_id), "实例调用方材质资源未在重试窗口内就绪") && ok;
-        SplineMeshRecordStats inst_stats{};
-        ok = Check(pipeline->GetRecordStats(inst_id, inst_stats), "查询实例统计失败") && ok;
-        ok = Check(inst_stats.drawable && inst_stats.instanced && inst_stats.instance_count == 3u
-                   && inst_stats.section_count == 10u, "InstancedSplineMesh 必须按实例批量发布") && ok;
-        ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 250u, "InstancedSplineMesh 必须绘制多个实例") && ok;
-
-        // ---- 物理分段代理（CPU 侧证据，不启动 Jolt） ----
-        SplineCollisionSystem collision;
-        Entity *surface = world->CreateEntity<Entity>("SplineCollisionProbe");
-        ok = Check(surface != nullptr && collision.Bind(inst_id, surface), "绑定物理分段代理失败") && ok;
-        ok = Check(collision.SyncAll(pipeline, nullptr) == 30u, "实例批次必须生成 3x10=30 个分段代理体") && ok;
-        const ModelCollisionProxyComponent *proxy = GetModelCollisionProxy(surface);
-        ok = Check(proxy != nullptr && proxy->GetBodyCount() == 30u, "碰撞代理体数量必须匹配分段数")
-               && ok;
-        if (proxy && proxy->GetBodyCount() > 0u)
-            ok = Check(proxy->GetBody(0) && proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
-                       && proxy->GetBody(0)->hull_vertex_count == 8u, "分段代理应为 8 顶点定向凸包") && ok;
-
-        // 移除全部网格并等待退休收敛。
-        ok = Check(pipeline->RemoveMesh(inst_id), "移除实例批次失败") && ok;
+        if (instanced_entity)
+            instanced_entity->RemoveComponent<InstancedSplineMeshComponent>();
+        settle_removed();
         for (uint32_t frame = 0u; ok && frame < 12u; ++frame)
         {
+            world->Tick(0.016f);
+            ok = RenderFrame() && ok;
             pipeline->GetPipelineStats(pipe);
             if (pipe.pending_retirement == 0u && pipe.live_versions == 0u)
                 break;
-            ok = RenderFrame() && ok;
         }
         pipeline->GetPipelineStats(pipe);
         ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u && pipe.record_count == 0u,
-                   "全部 SplineMesh 移除后版本/记录/Range 必须收敛") && ok;
+                   "全部 SplineMesh 组件移除后版本/记录/Range 必须收敛") && ok;
 
         // ---- 正式 SplineMeshComponent 路径：普通实体 + PrimitiveHandle ----
         if (ok)
@@ -698,7 +726,7 @@ int main()
                         break;
                     component_record_id = pipeline->GetComponentRecordId(component_entity->GetEntityID());
                     SplineMeshRecordStats stats{};
-                    if (component_record_id && pipeline->GetRecordStats(component_record_id, stats) && stats.drawable)
+                    if (component_record_id && pipeline->GetComponentRecordStats(component_entity->GetEntityID(), stats) && stats.drawable)
                     {
                         component_drawable = true;
                         break;
@@ -793,7 +821,7 @@ int main()
                         ok = RenderFrame() && ok;
                         instanced_record_id = pipeline->GetComponentRecordId(instanced_entity->GetEntityID());
                         SplineMeshRecordStats stats{};
-                        if (instanced_record_id && pipeline->GetRecordStats(instanced_record_id, stats)
+                        if (instanced_record_id && pipeline->GetComponentRecordStats(instanced_entity->GetEntityID(), stats)
                             && stats.drawable && stats.instance_count == 2u && stats.section_count == 8u)
                         {
                             instanced_drawable = true;

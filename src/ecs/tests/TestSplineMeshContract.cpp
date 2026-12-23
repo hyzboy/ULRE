@@ -50,8 +50,7 @@ namespace
         AnsiString pipeline_cpp, pipeline_h, collision_cpp, collision_h, systems_cpp,
             defaults, vertex_cfg, resolver, glsl_helper, glsl_mesh, glsl_inst, inline_h,
             instanced_component_h, component_h, curve_h, curve_cpp, collect_h, collect_cpp,
-            snapshot_cpp, bake_system_h, bake_system_cpp, group_policy_h, group_installer_cpp,
-            support_component_h;
+            snapshot_cpp, bake_system_h, bake_system_cpp, group_policy_h, group_installer_cpp;
         if (!ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshRenderPipeline.cpp"), pipeline_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshRenderPipeline.h"), pipeline_h)
          || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineCollisionSystem.cpp"), collision_cpp)
@@ -62,7 +61,6 @@ namespace
          || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshBakeSystem.cpp"), bake_system_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/render/SystemGroupPolicy.h"), group_policy_h)
          || !ReadSource(OS_TEXT("src/ecs/render/vulkan/SplineMeshGroupInstaller.cpp"), group_installer_cpp)
-         || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshComponent.h"), support_component_h)
          || !ReadSource(OS_TEXT("src/ecs/core/DefaultSystems.cpp"), defaults)
          || !ReadSource(OS_TEXT("inc/hgl/mtl/VertexShaderNodeConfig.h"), vertex_cfg)
          || !ReadSource(OS_TEXT("inc/hgl/mtl/VertexNodeConfigResolver.h"), resolver)
@@ -85,14 +83,32 @@ namespace
            && Contains(pipeline_cpp, "lease.Commit(range)"), "SMC-2 immutable BufferRangePool-backed spline ranges");
         Check(Contains(pipeline_cpp, "BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read")
            && Contains(pipeline_cpp, "RangeUseIsRetired"), "SMC-2 GPU use evidence gates range retirement");
-        Check(Contains(pipeline_h, "CreateSourceMesh(EntityID source_entity_id,")
-           && Contains(pipeline_cpp, "source->entity_id = source_entity_id")
+        Check(Contains(pipeline_h, "SyncComponents")
+           && Contains(pipeline_h, "GetComponentRecordStats")
+           && Contains(pipeline_cpp, "SyncComponents")
            && Contains(pipeline_cpp, "EnsureSourceSnapshot")
            && Contains(pipeline_cpp, "MaterialRuntimePipelineTable")
            && !Contains(pipeline_cpp, "CreateTube")
            && !Contains(pipeline_cpp, "CreateCube")
            && !Contains(pipeline_cpp, "CreateRectangle"),
-              "SMC-3 source geometry and material snapshots come from caller-owned entities");
+              "SMC-3 source geometry and material snapshots come from formal components");
+        Check(!Contains(pipeline_h, "CreateSourceMesh")
+           && !Contains(pipeline_h, "CreateMesh(")
+           && !Contains(pipeline_h, "RemoveMesh")
+           && !Contains(pipeline_h, "PublishSections")
+           && !Contains(pipeline_h, "PublishRibbon2D")
+           && !Contains(pipeline_h, "SetInstanceSections")
+           && !Contains(pipeline_h, "CommitInstances")
+           && !Contains(pipeline_h, "GetRecordStats")
+           && !Contains(pipeline_h, "GetLatestSections")
+           && !Contains(pipeline_h, "GetSourceBounds")
+           && !Contains(pipeline_h, "SplineSourceShape")
+           && !Contains(collision_h, "SplineMeshRenderPipeline")
+           && !Contains(collision_h, "SyncAll")
+           && !Contains(collision_h, "SyncMesh")
+           && !Contains(collision_h, "SplineCollisionBindingDesc")
+           && !Contains(collision_cpp, "SplineMeshRenderPipeline"),
+              "SMC-3 legacy low-level SplineMesh API is removed");
         Check(Contains(pipeline_cpp, "OrientationMode::SplineMesh")
            && Contains(pipeline_cpp, "OrientationMode::SplineInstanced"), "SMC-3 single/instanced shader orientations");
         Check(Contains(pipeline_cpp, "instance_stride_sections")
@@ -138,7 +154,8 @@ namespace
            && !Contains(collision_cpp, "JoltPhysicsSystem")
            && !Contains(collision_cpp, "GetVkBuffer") && !Contains(collision_cpp, "GetBufferDeviceAddress"),
               "SMC-6 physics proxies consume CPU sections only and never read GPU BDA");
-        Check(Contains(collision_h, "SyncAll") && Contains(collision_h, "last_synced_revision"),
+        Check(Contains(collision_h, "SyncComponents") && Contains(collision_h, "component_revisions_")
+           && Contains(collision_cpp, "component_revisions_"),
               "SMC-6 collision sync is revision-gated");
 
         Check(Contains(systems_cpp, "ExecutionPhase::RenderBatch")
@@ -147,26 +164,24 @@ namespace
            && Contains(defaults, "SplineMeshBuildSystem")
            && Contains(defaults, "SplineMeshRenderSystem"), "SMC-7 registered in default ECS systems");
         Check(Contains(inline_h, "length_segments"), "SMC-8 InlineGeometry Tube axial segment parameter");
-        Check(Contains(pipeline_h, "Ribbon2D") && Contains(pipeline_cpp, "SplineSourceShape::Ribbon2D")
-           && Contains(pipeline_cpp, "PublishRibbon2D") && Contains(pipeline_cpp, "BuildSplineRibbon2DSections")
-           && Contains(component_h, "enum class SplineBakeMode")
+        Check(Contains(component_h, "enum class SplineBakeMode")
+           && Contains(snapshot_cpp, "BuildSplineRibbon2DSections")
+           && Contains(component_h, "Ribbon2D")
            && Contains(component_h, "Ribbon2D")
            && Contains(component_h, "ComponentRow")
            && !Contains(component_h, "SplineMeshRenderPipeline")
            && !Contains(component_h, "InlineGeometry"),
-              "SMC-9 Ribbon2D source, PublishRibbon2D helper and formal component definition");
+              "SMC-9 Ribbon2D bake mode is driven by formal component snapshots");
         Check(Contains(instanced_component_h, "InstancedSplineMeshComponent")
            && Contains(instanced_component_h, "ComponentType::InstancedSplineMesh"),
               "SMC-9 formal instanced spline component registered");
         (void)instanced_component_h;
         Check(Contains(collision_cpp, "GetLocalSideRange")
-           && Contains(collision_cpp, "GetSourceBounds")
            && Contains(collision_cpp, "source_bounds_min")
            && Contains(collision_cpp, "source_bounds_max")
            && Contains(collision_cpp, "width_factor")
-           && Contains(collision_cpp, "lateral_scale")
-           && !Contains(collision_cpp, "case SplineSourceShape::"),
-              "SMC-10 collision hulls derive all source extents from GeometryData bounds and section width");
+           && Contains(collision_cpp, "lateral_scale"),
+              "SMC-10 collision hulls derive all source extents from baked snapshot bounds and section width");
         Check(Contains(curve_h, "BuildSplineRibbon2DSections")
            && Contains(curve_h, "start_width") && Contains(curve_h, "end_width")
            && Contains(curve_cpp, "ValidateCurve") && Contains(curve_cpp, "Cross(start.tangent, up)")
@@ -184,9 +199,7 @@ namespace
            && Contains(component_h, "SplineForwardAxis forward_axis")
            && !Contains(component_h, "source_id")
            && !Contains(component_h, "mesh_id")
-           && !Contains(component_h, "baked_path")
-           && !Contains(support_component_h, "SplineMeshRenderPipeline")
-           && !Contains(support_component_h, "InlineGeometry"),
+           && !Contains(component_h, "baked_path"),
               "SMC-12 formal SplineMeshComponent carries authoring data only and no backend state");
         Check(Contains(instanced_component_h, "ManagedArray<SplineInstanceItem>")
            && Contains(instanced_component_h, "AddInstance")
@@ -223,7 +236,7 @@ namespace
 
         Check(Contains(pipeline_cpp, "SyncComponents")
            && Contains(pipeline_cpp, "GetComponentRecordId")
-           && Contains(pipeline_cpp, "component_driven")
+           && Contains(pipeline_cpp, "GetComponentRecordStats")
            && Contains(pipeline_cpp, "component_bounds_min")
            && Contains(pipeline_cpp, "IsEntityVisible")
            && Contains(pipeline_cpp, "SyncRecord")
