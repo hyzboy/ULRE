@@ -21,7 +21,7 @@ namespace hgl::ecs
         AnsiString texture_asset_uri;
         bool enabled = true;
         bool cast_shadow = false;
-        bool receive_shadow = true;
+        bool receive_shadow = false;
         scene::render::CardShadowProxyConfig card_shadow_proxy;
 
         ValueArray<scene::ssbo::InstanceTransformRow> rows;

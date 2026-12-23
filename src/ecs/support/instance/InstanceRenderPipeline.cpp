@@ -2586,7 +2586,7 @@ namespace hgl::ecs
             out_retryable = false;
             return false;
         }
-        if (count == 0u || component.capacity == 0u || count > 0x7fffffffu)
+        if (count == 0u || component.capacity == 0u)
         {
             out_status = "invalid capacity";
             out_retryable = false;
@@ -2914,8 +2914,7 @@ namespace hgl::ecs
                 component->status_reason = "disabled";
                 continue;
             }
-            if (component->rows.GetCount() == 0 || component->capacity == 0u
-             || component->rows.GetCount() > static_cast<int>(UINT32_MAX))
+            if (component->rows.GetCount() <= 0 || component->capacity == 0u)
             {
                 RevokeComponentBatch(*record);
                 component->status_reason = component->rows.GetCount() == 0 ? "empty" : "invalid capacity";
@@ -2959,6 +2958,9 @@ namespace hgl::ecs
             bool retryable = true;
             const bool published = ApplyComponentBatch(*component, *record, status, retryable);
             record->last_status = status;
+            component->published_revision = record->published_revision;
+            component->published_count = record->published_count;
+            component->published_capacity = record->published_capacity;
             if (published)
             {
                 component->ready = true;
