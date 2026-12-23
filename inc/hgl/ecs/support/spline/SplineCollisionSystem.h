@@ -6,6 +6,7 @@
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/type/UnorderedMap.h>
 #include<cstdint>
 
 namespace hgl::ecs
@@ -49,11 +50,18 @@ namespace hgl::ecs
         uint32_t SyncAll(SplineMeshRenderPipeline *pipeline, ICollisionProxySink *sink = nullptr);
         uint32_t SyncMesh(SplineMeshRenderPipeline *pipeline, uint32_t mesh_id, ICollisionProxySink *sink = nullptr);
 
+        /// 正式组件路径：只消费 CPU 烘焙快照，不依赖渲染管线或 GPU 版本。
+        uint32_t SyncComponents(ECSContext *world, ICollisionProxySink *sink = nullptr);
+        void ClearComponentState(ECSContext *world, ICollisionProxySink *sink = nullptr);
+
         uint32_t GetBindingCount() const { return static_cast<uint32_t>(bindings_.GetCount()); }
         uint32_t GetTotalSyncedSegments() const;
         bool GetBinding(uint32_t mesh_id, Binding &out) const;
 
     private:
         hgl::ValueArray<Binding> bindings_;
+        hgl::UnorderedMap<EntityID, uint64_t> component_revisions_;
+
+        bool ClearComponentProxy(Entity *entity, ICollisionProxySink *sink);
     };
 }

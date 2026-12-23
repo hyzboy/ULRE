@@ -23,6 +23,11 @@ namespace hgl::ecs
         hgl::curve::SplineDeformParams deform_params{};
 
         hgl::ValueArray<hgl::curve::SplineMeshSection> sections;
+        hgl::ValueArray<hgl::curve::SplineMeshSection> local_sections;
+
+        bool has_source_bounds = false;
+        hgl::math::Vector3f source_bounds_min{0.0f, 0.0f, 0.0f};
+        hgl::math::Vector3f source_bounds_max{0.0f, 0.0f, 0.0f};
 
         bool has_bounds = false;
         hgl::math::Vector3f bounds_min{0.0f, 0.0f, 0.0f};

@@ -258,7 +258,8 @@ namespace hgl::ecs
                                             const hgl::math::Vector3f &source_min,
                                             const hgl::math::Vector3f &source_max,
                                             hgl::ValueArray<hgl::curve::SplineMeshSection> &out_sections,
-                                            hgl::curve::SplineDeformParams &out_params)
+                                            hgl::curve::SplineDeformParams &out_params,
+                                            hgl::ValueArray<hgl::curve::SplineMeshSection> *out_local_sections = nullptr)
         {
             if (component.curve.nodes.IsEmpty())
                 return SplineMeshStatusReason::EmptyCurve;
@@ -301,6 +302,9 @@ namespace hgl::ecs
             if (!ValidateTransform(world_transform, rotation, scale))
                 return SplineMeshStatusReason::UnsupportedTransform;
 
+            if (out_local_sections)
+                *out_local_sections = sections;
+
             for (int i = 0; i < sections.GetCount(); ++i)
             {
                 if (!TransformSection(sections[i], world_transform, rotation, scale))
@@ -324,12 +328,18 @@ namespace hgl::ecs
                 return reason;
 
             hgl::ValueArray<hgl::curve::SplineMeshSection> sections;
+            hgl::ValueArray<hgl::curve::SplineMeshSection> local_sections;
             hgl::curve::SplineDeformParams params{};
-            reason = BakeSections(component, world_transform, source_min, source_max, sections, params);
+            reason = BakeSections(component, world_transform, source_min, source_max,
+                                  sections, params, &local_sections);
             if (reason != SplineMeshStatusReason::None)
                 return reason;
 
             out.sections = sections;
+            out.local_sections = local_sections;
+            out.has_source_bounds = true;
+            out.source_bounds_min = source_min;
+            out.source_bounds_max = source_max;
             out.deform_params = params;
             out.section_count = component.section_count;
             out.instance_count = 1u;
@@ -429,6 +439,7 @@ namespace hgl::ecs
         }
 
         hgl::ValueArray<hgl::curve::SplineMeshSection> flat_sections;
+        hgl::ValueArray<hgl::curve::SplineMeshSection> local_flat_sections;
         hgl::curve::SplineDeformParams params{};
         hgl::curve::SplineDeformParams out_params{};
         bool params_set = false;
@@ -448,9 +459,10 @@ namespace hgl::ecs
             item_view.curve = item->curve;
 
             hgl::ValueArray<hgl::curve::SplineMeshSection> item_sections;
+            hgl::ValueArray<hgl::curve::SplineMeshSection> item_local_sections;
             const SplineMeshStatusReason reason = BakeSections(item_view, world_transform,
                                                                source_bounds_min, source_bounds_max,
-                                                               item_sections, params);
+                                                               item_sections, params, &item_local_sections);
             if (reason != SplineMeshStatusReason::None)
             {
                 out_snapshot.valid = false;
@@ -473,10 +485,17 @@ namespace hgl::ecs
                 params_set = true;
             }
             for (int si = 0; si < item_sections.GetCount(); ++si)
+            {
                 flat_sections.Add(item_sections[si]);
+                local_flat_sections.Add(item_local_sections[si]);
+            }
         }
 
         out_snapshot.sections = flat_sections;
+        out_snapshot.local_sections = local_flat_sections;
+        out_snapshot.has_source_bounds = true;
+        out_snapshot.source_bounds_min = source_bounds_min;
+        out_snapshot.source_bounds_max = source_bounds_max;
         out_snapshot.deform_params = out_params;
         out_snapshot.section_count = component.section_count;
         out_snapshot.instance_count = static_cast<uint32_t>(instance_count);
