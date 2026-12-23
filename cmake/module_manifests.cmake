@@ -219,6 +219,7 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
     "src/ecs/support/impostor/ImpostorBillboardBatch.cpp"
     "src/ecs/support/impostor/ImpostorComponentSystem.cpp"
     "src/ecs/support/impostor/ImpostorLod.cpp"
+    "src/ecs/support/instance/InstanceBatchInternalAccess.h"
     "src/ecs/support/instance/InstanceRenderPipeline.cpp"
     "src/ecs/support/instance/InstanceRenderSystem.cpp"
     "src/ecs/support/instance/ModelBatchSystem.cpp"
