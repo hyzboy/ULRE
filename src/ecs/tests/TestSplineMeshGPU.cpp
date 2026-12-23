@@ -7,6 +7,9 @@
 #include<hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineCollisionSystem.h>
+#include<hgl/ecs/components/SplineMeshComponent.h>
+#include<hgl/ecs/components/InstancedSplineMeshComponent.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
@@ -649,6 +652,138 @@ int main()
         pipeline->GetPipelineStats(pipe);
         ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u && pipe.record_count == 0u,
                    "全部 SplineMesh 移除后版本/记录/Range 必须收敛") && ok;
+
+        // ---- 正式 SplineMeshComponent 路径：普通实体 + PrimitiveHandle ----
+        if (ok)
+        {
+            PrimitiveAssetSpec spec{};
+            spec.schema = 1u;
+            spec.name = "SplineComponentProbe";
+            spec.geometry_path = OS_TEXT("geo:builtin:plane_square");
+            spec.recipe_name = source_recipe->recipe_name.c_str();
+            spec.primitive_type = PrimitiveType::Triangles;
+            PrimitiveAssetRegistry *primitive_registry = graphics->GetPrimitiveAssetRegistry();
+            PrimitiveAsset *component_primitive = primitive_registry
+                ? primitive_registry->GetOrCreate(spec) : nullptr;
+            PrimitiveHandle component_handle = (primitive_registry && component_primitive)
+                ? primitive_registry->HandleOf(component_primitive) : PrimitiveHandle();
+            ok = Check(component_handle.IsValid(), "正式组件测试图元资产注册失败") && ok;
+
+            Entity *component_entity = world->CreateEntity<Entity>("SplineMeshFormalComponentProbe");
+            SplineMeshComponent *component = component_entity
+                ? component_entity->AddComponent<SplineMeshComponent>() : nullptr;
+            ok = Check(component != nullptr && component_entity != nullptr,
+                       "正式 SplineMeshComponent 挂载失败") && ok;
+            if (component && component_handle.IsValid())
+            {
+                auto *material_data = world->RenderData().GetOrCreateMaterialData(component_entity->GetEntityID());
+                ok = Check(material_data != nullptr, "正式组件宿主材质数据创建失败") && ok;
+                if (material_data)
+                    material_data->SetDataResource(material_binding);
+                component->primitive_handle = component_handle;
+                component->curve = MakeSplineCurve(0.0f, 0.0f, 0.0f);
+                component->bake_mode = SplineBakeMode::Curve3D;
+                component->forward_axis = SplineForwardAxis::Y;
+                component->section_count = 16u;
+                component->frame_options = road_frames;
+                component->bake_options.tolerance = 0.02f;
+                component->MarkDirty();
+
+                bool component_drawable = false;
+                uint32_t component_record_id = 0u;
+                for (uint32_t frame = 0u; frame < 32u; ++frame)
+                {
+                    world->Tick(0.016f);
+                    if (!RenderFrame())
+                        break;
+                    component_record_id = pipeline->GetComponentRecordId(component_entity->GetEntityID());
+                    SplineMeshRecordStats stats{};
+                    if (component_record_id && pipeline->GetRecordStats(component_record_id, stats) && stats.drawable)
+                    {
+                        component_drawable = true;
+                        break;
+                    }
+                }
+                ok = Check(component_drawable && component_record_id != 0u,
+                           "正式 SplineMeshComponent 必须无需隐藏源实体直接可绘制") && ok;
+                PixelStats component_pixels{};
+                ok = ScanPixels(target, component_pixels) && ok;
+                ok = Check(component_pixels.nonblack > 100u,
+                           "正式 SplineMeshComponent 必须产生可见像素") && ok;
+
+                // 曲线更新：组件修订驱动重建，无需公开 mesh/source ID。
+                const uint64_t previous_rev = component->published_revision;
+                component->SetCurve(MakeSplineCurve(0.2f, 0.0f, 0.25f));
+                for (uint32_t frame = 0u; ok && frame < 16u; ++frame)
+                {
+                    world->Tick(0.016f);
+                    if (component->published_revision > previous_rev)
+                        break;
+                    ok = RenderFrame() && ok;
+                }
+                ok = Check(component->published_revision > previous_rev,
+                           "正式组件曲线更新必须推进 published_revision") && ok;
+
+                // 共享同一图元句柄的 InstancedSplineMeshComponent：单条与实例化共存。
+                Entity *instanced_entity = world->CreateEntity<Entity>("InstancedSplineMeshFormalComponentProbe");
+                InstancedSplineMeshComponent *instanced = instanced_entity
+                    ? instanced_entity->AddComponent<InstancedSplineMeshComponent>() : nullptr;
+                ok = Check(instanced != nullptr && instanced_entity != nullptr,
+                           "正式 InstancedSplineMeshComponent 挂载失败") && ok;
+                if (instanced)
+                {
+                    auto *instanced_material = world->RenderData().GetOrCreateMaterialData(instanced_entity->GetEntityID());
+                    if (instanced_material)
+                        instanced_material->SetDataResource(material_binding);
+                    instanced->primitive_handle = component_handle;
+                    instanced->bake_mode = SplineBakeMode::Curve3D;
+                    instanced->forward_axis = SplineForwardAxis::Y;
+                    instanced->section_count = 8u;
+                    instanced->frame_options = road_frames;
+                    instanced->bake_options.tolerance = 0.02f;
+                    instanced->AddInstance(MakeSplineCurve(-0.35f, 0.0f, 0.1f));
+                    instanced->AddInstance(MakeSplineCurve(0.35f, 0.0f, 0.6f));
+                    instanced->MarkDirty();
+
+                    bool instanced_drawable = false;
+                    uint32_t instanced_record_id = 0u;
+                    for (uint32_t frame = 0u; ok && frame < 24u; ++frame)
+                    {
+                        world->Tick(0.016f);
+                        ok = RenderFrame() && ok;
+                        instanced_record_id = pipeline->GetComponentRecordId(instanced_entity->GetEntityID());
+                        SplineMeshRecordStats stats{};
+                        if (instanced_record_id && pipeline->GetRecordStats(instanced_record_id, stats)
+                            && stats.drawable && stats.instance_count == 2u && stats.section_count == 8u)
+                        {
+                            instanced_drawable = true;
+                            break;
+                        }
+                    }
+                    ok = Check(instanced_drawable && instanced_record_id != 0u,
+                               "正式 InstancedSplineMeshComponent 必须按实例发布并可绘制") && ok;
+                }
+
+                // 卸载组件后当前记录失效并最终回收。
+                component_entity->RemoveComponent<SplineMeshComponent>();
+                if (instanced_entity)
+                    instanced_entity->RemoveComponent<InstancedSplineMeshComponent>();
+                for (uint32_t frame = 0u; ok && frame < 16u; ++frame)
+                {
+                    world->Tick(0.016f);
+                    ok = RenderFrame() && ok;
+                    pipeline->GetPipelineStats(pipe);
+                    if (pipeline->GetComponentRecordId(component_entity->GetEntityID()) == 0u
+                        && (!instanced_entity || pipeline->GetComponentRecordId(instanced_entity->GetEntityID()) == 0u)
+                        && pipe.pending_retirement == 0u && pipe.live_versions == 0u)
+                        break;
+                }
+                ok = Check(pipeline->GetComponentRecordId(component_entity->GetEntityID()) == 0u
+                           && (!instanced_entity || pipeline->GetComponentRecordId(instanced_entity->GetEntityID()) == 0u)
+                           && pipe.pending_retirement == 0u && pipe.live_versions == 0u,
+                           "正式 SplineMesh/InstancedSplineMesh 卸载后记录/版本必须回收") && ok;
+            }
+        }
 
         if(ok)
         {
