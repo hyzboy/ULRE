@@ -76,7 +76,11 @@ namespace hgl::ecs
 
         void SetSpatialState(WorldSpatialState *s) override { spatial_state = s; }
         WorldSpatialState *GetSpatialState() const override { return spatial_state; }
-        void OnCollisionProxyUpdated(Entity *entity) override { if (entity) CreateOrUpdateBody(entity); }
+        CollisionProxyApplyResult OnCollisionProxyUpdated(Entity *entity) override;
+
+        /// Candidate-first proxy application. On shape/body failure the previous
+        /// valid body is retained; an empty/disabled proxy destroys the old body.
+        CollisionProxyApplyResult ApplyCollisionProxy(Entity *entity);
 
         void Initialize() override;
         void Shutdown() override;

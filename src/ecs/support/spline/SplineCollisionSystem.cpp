@@ -283,16 +283,31 @@ namespace hgl::ecs
         const bool sink_set_changed = !SinksEqual(sinks);
         if (sink_set_changed)
             last_sinks_ = sinks;
+        const bool force_notify = force_resync_;
+        force_resync_ = false;
 
-        const auto notify = [&](Entity *entity, const bool changed)
+        const auto notify = [&](Entity *entity, const bool changed) -> bool
         {
-            if (!entity || (!changed && !sink_set_changed))
-                return;
+            if (!entity || (!changed && !sink_set_changed && !force_notify))
+                return true;
+            bool all_applied = true;
             for (int i = 0; i < sinks.GetCount(); ++i)
             {
-                if (sinks[i].sink)
-                    sinks[i].sink->OnCollisionProxyUpdated(entity);
+                if (!sinks[i].sink)
+                    continue;
+                const CollisionProxyApplyResult result = sinks[i].sink->OnCollisionProxyUpdated(entity);
+                if (!IsCollisionProxyApplySuccess(result))
+                {
+                    all_applied = false;
+                    MLogWarningF(ECSSupport,
+                                 "[SplineCollisionSystem] backend rejected proxy update: result={} entity={}",
+                                 GetCollisionProxyApplyResultName(result),
+                                 static_cast<uint32_t>(entity->GetEntityID().index));
+                }
             }
+            if (!all_applied)
+                force_resync_ = true;
+            return all_applied;
         };
 
         uint32_t total_segments = 0u;
@@ -324,10 +339,11 @@ namespace hgl::ecs
                 if (state)
                 {
                     changed = RemoveOwnedBodies(GetModelCollisionProxy(entity)) > 0u;
+                    if (!notify(entity, changed))
+                        return;
                     component_states_.DeleteByKey(entity_id);
                 }
                 component->collision_revision = 0u;
-                notify(entity, changed);
                 return;
             }
 
@@ -350,9 +366,9 @@ namespace hgl::ecs
 
             if (!rebuild)
             {
-                component->collision_revision = serial;
+                if (notify(entity, false))
+                    component->collision_revision = serial;
                 total_segments += state->expected_bodies;
-                notify(entity, false);
                 return;
             }
 
@@ -361,9 +377,11 @@ namespace hgl::ecs
                 proxy = entity->AddComponent<ModelCollisionProxyComponent>();
             if (!proxy)
             {
+                const bool notified = notify(entity, removed > 0u);
+                if (!notified)
+                    return;
                 component_states_.DeleteByKey(entity_id);
                 component->collision_revision = 0u;
-                notify(entity, removed > 0u);
                 return;
             }
 
@@ -391,9 +409,17 @@ namespace hgl::ecs
 
             if (added == 0u)
             {
+                if (!notify(entity, removed > 0u))
+                    return;
                 component_states_.DeleteByKey(entity_id);
                 component->collision_revision = 0u;
-                notify(entity, removed > 0u);
+                return;
+            }
+
+            if (!notify(entity, true))
+            {
+                // Keep the old SourceState/revision; the next tick must rebuild and
+                // retry the backend with the same candidate rather than report success.
                 return;
             }
 
@@ -409,7 +435,6 @@ namespace hgl::ecs
 
             component->collision_revision = serial;
             total_segments += added;
-            notify(entity, true);
         };
 
         ValueArray<SplineMeshComponent *> single_components;
@@ -455,9 +480,9 @@ namespace hgl::ecs
             Entity *entity = world->GetEntity(dead[i]);
             const bool changed = entity
                 && RemoveOwnedBodies(GetModelCollisionProxy(entity)) > 0u;
+            if (changed && !notify(entity, true))
+                continue;
             component_states_.DeleteByKey(dead[i]);
-            if (changed)
-                notify(entity, true);
         }
 
         component_segments_ = total_segments;

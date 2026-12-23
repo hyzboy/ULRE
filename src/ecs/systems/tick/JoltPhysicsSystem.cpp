@@ -281,45 +281,39 @@ namespace hgl::ecs
 
     uint32_t JoltPhysicsSystem::CreateOrUpdateBody(Entity *entity)
     {
-        if (!entity || !impl)
+        if (!IsCollisionProxyApplySuccess(ApplyCollisionProxy(entity)))
             return 0xFFFFFFFFu;
+
+        auto *rb = GetRigidBody(entity);
+        return rb && rb->IsValidBody() ? rb->jolt_body_id : 0xFFFFFFFFu;
+    }
+
+    CollisionProxyApplyResult JoltPhysicsSystem::OnCollisionProxyUpdated(Entity *entity)
+    {
+        return ApplyCollisionProxy(entity);
+    }
+
+    CollisionProxyApplyResult JoltPhysicsSystem::ApplyCollisionProxy(Entity *entity)
+    {
+        if (!entity)
+            return CollisionProxyApplyResult::InvalidProxy;
+        if (!impl)
+            return CollisionProxyApplyResult::NotInitialized;
 
         auto *proxy = GetModelCollisionProxy(entity);
-        if (!proxy || !proxy->HasCollision())
-            return 0xFFFFFFFFu;
-
-        // 若实体尚未挂载 RigidBodyComponent，按 Transform 的静态/动态特性自动补齐
         auto *rb = GetRigidBody(entity);
-        WorldSpatialState *spatial = GetSpatialState();
-        if (!rb)
+        if (!proxy || !proxy->HasCollision())
         {
-            rb = entity->AddComponent<RigidBodyComponent>();
-            if (!rb)
-                return 0xFFFFFFFFu;
-
-            if (spatial)
-            {
-                TransformAccessor transform = spatial->GetTransformByEntity(entity->GetEntityID());
-                if (transform.IsValid() && transform.IsMovable())
-                {
-                    rb->motion_type = BodyMotionType::Kinematic;
-                }
-                else
-                {
-                    rb->motion_type = BodyMotionType::Static;
-                }
-            }
+            if (rb && rb->IsValidBody())
+                DestroyBody(rb);
+            return CollisionProxyApplyResult::Removed;
         }
 
-        // 若已有物理刚体，先销毁旧体
-        if (rb->IsValidBody())
-        {
-            DestroyBody(rb);
-        }
-
-        // 构造 JPH Shape
+        // Build the replacement shape before touching any live body. This keeps
+        // the previous valid body intact when shape creation fails.
         JPH::Ref<JPH::StaticCompoundShapeSettings> compound = new JPH::StaticCompoundShapeSettings();
         const uint32_t body_count = proxy->GetBodyCount();
+        uint32_t valid_shape_count = 0u;
 
         for (uint32_t i = 0; i < body_count; ++i)
         {
@@ -333,6 +327,7 @@ namespace hgl::ecs
             {
                 JPH::Quat rot = JPH::Quat::sEulerAngles(ToJPH(body->local_rotation));
                 compound->AddShape(ToJPH(body->local_center), rot, new JPH::BoxShapeSettings(ToJPH(body->half_extents)));
+                ++valid_shape_count;
                 break;
             }
             case ModelCollisionShape::Capsule:
@@ -342,6 +337,7 @@ namespace hgl::ecs
                 JPH::Quat align_z = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), 0.5f * JPH::JPH_PI);
                 JPH::Quat rot = JPH::Quat::sEulerAngles(ToJPH(body->local_rotation)) * align_z;
                 compound->AddShape(ToJPH(body->local_center), rot, new JPH::CapsuleShapeSettings(body->half_height, body->radius));
+                ++valid_shape_count;
                 break;
             }
             case ModelCollisionShape::ConvexHull:
@@ -352,10 +348,9 @@ namespace hgl::ecs
                     JPH::Array<JPH::Vec3> points;
                     points.reserve(body->hull_vertex_count);
                     for (uint32_t v = 0; v < body->hull_vertex_count; ++v)
-                    {
                         points.push_back(ToJPH(verts[v]));
-                    }
                     compound->AddShape(ToJPH(body->local_center), JPH::Quat::sIdentity(), new JPH::ConvexHullShapeSettings(points));
+                    ++valid_shape_count;
                 }
                 break;
             }
@@ -365,20 +360,33 @@ namespace hgl::ecs
             }
         }
 
+        if (valid_shape_count == 0u)
+            return CollisionProxyApplyResult::InvalidProxy;
+
         JPH::Shape::ShapeResult shapeResult = compound->Create(*impl->temp_allocator);
         if (!shapeResult.IsValid())
         {
             MLogErrorF(ECSTick,"[JoltPhysicsSystem] Failed to create shape for Entity {}: {}",
                       entity->GetEntityID().index, shapeResult.GetError().c_str());
-            return 0xFFFFFFFFu;
+            return CollisionProxyApplyResult::ShapeCreationFailed;
         }
 
         JPH::Ref<JPH::Shape> shape = shapeResult.Get();
 
-        // 初始世界变换
+        // Resolve the motion/transform without mutating the component yet.
+        RigidBodyComponent defaults;
+        const RigidBodyComponent &props = rb ? *rb : defaults;
+        WorldSpatialState *spatial = GetSpatialState();
+        BodyMotionType desired_motion = props.motion_type;
+        if (!rb && spatial)
+        {
+            TransformAccessor transform = spatial->GetTransformByEntity(entity->GetEntityID());
+            if (transform.IsValid() && transform.IsMovable())
+                desired_motion = BodyMotionType::Kinematic;
+        }
+
         glm::vec3 world_pos(0.0f);
         glm::quat world_rot = glm::identity<glm::quat>();
-
         if (spatial)
         {
             TransformAccessor transform = spatial->GetTransformByEntity(entity->GetEntityID());
@@ -389,53 +397,73 @@ namespace hgl::ecs
             }
         }
 
-        // 运动学与碰撞层匹配
         JPH::ObjectLayer layer = Layers::NON_MOVING;
-        if (rb->is_sensor)
-        {
+        if (props.is_sensor)
             layer = Layers::SENSOR;
-        }
-        else if (rb->motion_type != BodyMotionType::Static)
-        {
+        else if (desired_motion != BodyMotionType::Static)
             layer = Layers::MOVING;
-        }
 
         JPH::EMotionType motion_type = JPH::EMotionType::Static;
-        if (rb->motion_type == BodyMotionType::Kinematic)
+        if (desired_motion == BodyMotionType::Kinematic)
             motion_type = JPH::EMotionType::Kinematic;
-        else if (rb->motion_type == BodyMotionType::Dynamic)
+        else if (desired_motion == BodyMotionType::Dynamic)
             motion_type = JPH::EMotionType::Dynamic;
 
         JPH::BodyCreationSettings settings(shape, ToJPH(world_pos), ToJPH(world_rot), motion_type, layer);
-        settings.mFriction = rb->friction;
-        settings.mRestitution = rb->restitution;
-        settings.mLinearDamping = rb->linear_damping;
-        settings.mAngularDamping = rb->angular_damping;
-        settings.mGravityFactor = rb->gravity_factor;
-        settings.mIsSensor = rb->is_sensor;
-        settings.mAllowSleeping = rb->allow_sleeping;
+        settings.mFriction = props.friction;
+        settings.mRestitution = props.restitution;
+        settings.mLinearDamping = props.linear_damping;
+        settings.mAngularDamping = props.angular_damping;
+        settings.mGravityFactor = props.gravity_factor;
+        settings.mIsSensor = props.is_sensor;
+        settings.mAllowSleeping = props.allow_sleeping;
         settings.mUserData = EntityIDToU64(entity->GetEntityID());
-
-        if (rb->motion_type == BodyMotionType::Dynamic && rb->mass > 0.0f)
+        if (desired_motion == BodyMotionType::Dynamic && props.mass > 0.0f)
         {
             settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-            settings.mMassPropertiesOverride.mMass = rb->mass;
+            settings.mMassPropertiesOverride.mMass = props.mass;
         }
 
         JPH::BodyInterface &bi = impl->physics_system->GetBodyInterface();
-        JPH::EActivation activation = (rb->motion_type == BodyMotionType::Static) ? JPH::EActivation::DontActivate : JPH::EActivation::Activate;
-        JPH::BodyID body_id = bi.CreateAndAddBody(settings, activation);
+        JPH::EActivation activation = (desired_motion == BodyMotionType::Static)
+            ? JPH::EActivation::DontActivate : JPH::EActivation::Activate;
 
-        if (body_id.IsInvalid())
+        JPH::Body *candidate_body = bi.CreateBody(settings);
+        if (!candidate_body)
         {
-            MLogErrorF(ECSTick,"[JoltPhysicsSystem] Failed to CreateAndAddBody for Entity {}", entity->GetEntityID().index);
-            return 0xFFFFFFFFu;
+            MLogErrorF(ECSTick,"[JoltPhysicsSystem] Failed to CreateBody for Entity {}", entity->GetEntityID().index);
+            return CollisionProxyApplyResult::BodyCreationFailed;
+        }
+        const JPH::BodyID candidate = candidate_body->GetID();
+
+        bi.AddBody(candidate, activation);
+        if (!bi.IsAdded(candidate))
+        {
+            bi.DestroyBody(candidate);
+            return CollisionProxyApplyResult::BodyCreationFailed;
         }
 
-        rb->jolt_body_id = body_id.GetIndexAndSequenceNumber();
-        rb->physics_system = this;
+        RigidBodyComponent *target = rb;
+        if (!target)
+        {
+            target = entity->AddComponent<RigidBodyComponent>();
+            if (!target)
+            {
+                bi.RemoveBody(candidate);
+                bi.DestroyBody(candidate);
+                return CollisionProxyApplyResult::BodyCreationFailed;
+            }
+            target->motion_type = desired_motion;
+        }
 
-        return rb->jolt_body_id;
+        // Swap only after the candidate is successfully added. DestroyBody checks
+        // the old id independently, so the replacement never aliases it.
+        if (target->IsValidBody() && target->jolt_body_id != candidate.GetIndexAndSequenceNumber())
+            DestroyBody(target);
+
+        target->jolt_body_id = candidate.GetIndexAndSequenceNumber();
+        target->physics_system = this;
+        return CollisionProxyApplyResult::Applied;
     }
 
     void JoltPhysicsSystem::DestroyBody(Entity *entity)

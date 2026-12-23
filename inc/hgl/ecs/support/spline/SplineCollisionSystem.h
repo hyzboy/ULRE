@@ -73,6 +73,7 @@ namespace hgl::ecs
 
         hgl::UnorderedMap<EntityID, SourceState> component_states_;
         ValueArray<SinkRef> last_sinks_;
+        bool force_resync_ = false;
         uint32_t component_segments_ = 0u;
     };
 }

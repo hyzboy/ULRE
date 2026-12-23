@@ -159,11 +159,12 @@ namespace
 
         TestCollisionSink() : System("TestCollisionSink") {}
 
-        void OnCollisionProxyUpdated(Entity *entity) override
+        CollisionProxyApplyResult OnCollisionProxyUpdated(Entity *entity) override
         {
             ++update_count;
             if (entity)
                 last_entity = entity->GetEntityID();
+            return CollisionProxyApplyResult::Applied;
         }
     };
 
