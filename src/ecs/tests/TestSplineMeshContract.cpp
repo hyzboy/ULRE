@@ -49,7 +49,7 @@ namespace
     {
         AnsiString pipeline_cpp, pipeline_h, collision_cpp, collision_h, systems_cpp,
             defaults, vertex_cfg, resolver, glsl_helper, glsl_mesh, glsl_inst, inline_h,
-            component_h, curve_h, curve_cpp, collect_h, collect_cpp;
+            instanced_component_h, component_h, curve_h, curve_cpp, collect_h, collect_cpp;
         if (!ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshRenderPipeline.cpp"), pipeline_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshRenderPipeline.h"), pipeline_h)
          || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineCollisionSystem.cpp"), collision_cpp)
@@ -62,7 +62,8 @@ namespace
          || !ReadSource(OS_TEXT("ShaderLibrary/module/vertex/transform_spline_mesh.glsl"), glsl_mesh)
          || !ReadSource(OS_TEXT("ShaderLibrary/module/vertex/transform_spline_instanced.glsl"), glsl_inst)
          || !ReadSource(OS_TEXT("inc/hgl/scene/geo/InlineGeometry.h"), inline_h)
-         || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshComponent.h"), component_h)
+         || !ReadSource(OS_TEXT("inc/hgl/ecs/components/SplineMeshComponent.h"), component_h)
+         || !ReadSource(OS_TEXT("inc/hgl/ecs/components/InstancedSplineMeshComponent.h"), instanced_component_h)
          || !ReadSource(OS_TEXT("CMMath/inc/hgl/curve/CurvePath.h"), curve_h)
          || !ReadSource(OS_TEXT("CMMath/src/curve/CurvePath.cpp"), curve_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/systems/render/collect/RenderCollectSystem.h"), collect_h)
@@ -140,8 +141,16 @@ namespace
         Check(Contains(inline_h, "length_segments"), "SMC-8 InlineGeometry Tube axial segment parameter");
         Check(Contains(pipeline_h, "Ribbon2D") && Contains(pipeline_cpp, "SplineSourceShape::Ribbon2D")
            && Contains(pipeline_cpp, "PublishRibbon2D") && Contains(pipeline_cpp, "BuildSplineRibbon2DSections")
-           && Contains(component_h, "case SplineSourceShape::Ribbon2D:"),
-              "SMC-9 Ribbon2D source, PublishRibbon2D helper and Y-forward component mapping");
+           && Contains(component_h, "enum class SplineBakeMode")
+           && Contains(component_h, "Ribbon2D")
+           && Contains(component_h, "ComponentRow")
+           && !Contains(component_h, "SplineMeshRenderPipeline")
+           && !Contains(component_h, "InlineGeometry"),
+              "SMC-9 Ribbon2D source, PublishRibbon2D helper and formal component definition");
+        Check(Contains(instanced_component_h, "InstancedSplineMeshComponent")
+           && Contains(instanced_component_h, "ComponentType::InstancedSplineMesh"),
+              "SMC-9 formal instanced spline component registered");
+        (void)instanced_component_h;
         Check(Contains(collision_cpp, "GetLocalSideRange")
            && Contains(collision_cpp, "GetSourceBounds")
            && Contains(collision_cpp, "source_bounds_min")
