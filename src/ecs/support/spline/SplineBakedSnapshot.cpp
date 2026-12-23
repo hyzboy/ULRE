@@ -25,8 +25,7 @@ namespace hgl::ecs
 
         bool ValidateRange(const float start, const float end)
         {
-            return IsFinite(start) && IsFinite(end)
-                && start >= 0.0f && end <= 1.0f && end > start;
+            return hgl::curve::ValidateSplineDeformRange(start, end);
         }
 
         bool ValidateTransform(const glm::mat4 &matrix, glm::mat3 &out_rotation, float &out_scale)

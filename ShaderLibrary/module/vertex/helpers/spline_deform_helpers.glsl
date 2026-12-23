@@ -89,14 +89,21 @@ float SplineAxisCoordinate(vec3 local_position, uint forward_axis)
     return local_position.y;
 }
 
-SplineGPUFrame SplineEvaluateFrame(SplineGPUHeader h, float local_axis, uint instance_index)
+// Mirrors CMMath GetSplineDeformDistance: d = mix(range_start, range_end, t).
+// Host validation guarantees finite values and 0 <= range_start < range_end <= 1.
+float SplineDeformDistance(SplineGPUHeader h, float local_axis)
 {
-    SplineGPUFrame f;
     float span = h.local_axis_max - h.local_axis_min;
     float t = (abs(span) > 1e-8) ? clamp((local_axis - h.local_axis_min) / span, 0.0, 1.0) : 0.0;
     float rs = clamp(h.range_start, 0.0, 1.0);
     float re = clamp(h.range_end, 0.0, 1.0);
-    float d_norm = mix(rs, re, t);
+    return mix(rs, re, t);
+}
+
+SplineGPUFrame SplineEvaluateFrame(SplineGPUHeader h, float local_axis, uint instance_index)
+{
+    SplineGPUFrame f;
+    float d_norm = SplineDeformDistance(h, local_axis);
 
     uint count = max(h.section_count, 1u);
     float section_f = d_norm * float(count);
