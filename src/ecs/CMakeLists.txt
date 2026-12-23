@@ -388,6 +388,7 @@ add_ulre_unit_test(TestResourceVersionGroup tests/TestResourceVersionGroup.cpp
 add_ulre_unit_test(TestWorldRetirementQueue tests/TestWorldRetirementQueue.cpp
                    LIBS ULRE.ECS.Core)
 add_ulre_unit_test(TestSplineDeformMapping tests/TestSplineDeformMapping.cpp LIBS CMMath)
+add_ulre_unit_test(TestSplineBatchAbi tests/TestSplineBatchAbi.cpp)
 
 # c06-fault-injection：跨资源的确定性故障门禁（槽表分配/释放失败、闭入容量耗尽、
 # 多消费者份额、类间隔离）。设备无关，链同一份 UseEvidenceCore。
