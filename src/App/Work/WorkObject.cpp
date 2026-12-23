@@ -144,6 +144,39 @@ namespace hgl::app
                                      ToOSString(uri), row_index, out);
     }
 
+    bool WorkObject::GetMaterialDataBinding(const char *uri, const uint32_t row_index,
+                                            ::hgl::mtl::MaterialDataRowBinding &out)
+    {
+        if (!uri || !uri[0])
+        {
+            out.Fail(::hgl::mtl::MaterialDataRowBindingStatus::InvalidUri,
+                     "material data row binding: URI is empty");
+            MLogErrorF(App, "[WorkObject] 无法解析数据块 URI：URI 为空");
+            return false;
+        }
+
+        auto *graphics = GetGraphicsContext();
+        if (!graphics)
+        {
+            out.Fail(::hgl::mtl::MaterialDataRowBindingStatus::RegistryUnavailable,
+                     "material data row binding: GraphicsContext is not ready");
+            MLogErrorF(App, "[WorkObject] 无法解析数据块 URI：GraphicsContext 未就绪 uri={}", uri);
+            return false;
+        }
+
+        auto *blocks = graphics->GetMaterialDataBlockRegistry();
+        if (!blocks)
+        {
+            out.Fail(::hgl::mtl::MaterialDataRowBindingStatus::RegistryUnavailable,
+                     "material data row binding: MaterialDataBlockRegistry is not ready");
+            MLogErrorF(App, "[WorkObject] 无法解析数据块 URI：MaterialDataBlockRegistry 未就绪 uri={}", uri);
+            return false;
+        }
+
+        return blocks->GetRowBinding(GetManager<scene::GlobalSSBOBufferRegistry>(),
+                                     ToOSString(uri), row_index, out);
+    }
+
     bool WorkObject::LoadRecipeFile(const OSString &path)
     {
         auto *graphics = GetGraphicsContext();

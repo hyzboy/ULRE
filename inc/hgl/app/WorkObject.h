@@ -25,6 +25,7 @@ namespace hgl::scene
 namespace hgl::mtl
 {
     struct MaterialRecipe;
+    class MaterialDataRowBinding;
 }
 
 namespace hgl::ecs { class ECSContext; }
@@ -124,6 +125,17 @@ namespace hgl::app
          */
         bool GetMaterialDataBinding(const char *uri, uint32_t row_index,
                                     scene::GlobalSSBOBinding &out);
+
+        /**
+         * @brief 按 `mtldata` URI + 行号取得**受管**材质数据行绑定。
+         *
+         * 与上一条 `GlobalSSBOBinding` 重载的分工：本入口把数据块身份与消费者份额一并
+         * 交给 `MaterialDataRowBinding`，由其析构（或 `Reset()`）在收尾时归还；行校验、
+         * 整块幂等上传与失败报告都由注册表统一完成。失败时 `out` 为无效绑定，且
+         * `out.GetStatus()` / `out.GetFailureReason()` 给出显式原因。
+         */
+        bool GetMaterialDataBinding(const char *uri, uint32_t row_index,
+                                    ::hgl::mtl::MaterialDataRowBinding &out);
 
         bool LoadRecipeFile(const OSString &path);
         bool LoadRecipeDirectory(const OSString &path);

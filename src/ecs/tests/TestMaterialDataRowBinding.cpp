@@ -16,6 +16,7 @@
  */
 
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialDataRowBinding.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 #include <hgl/io/FileInputStream.h>
@@ -24,6 +25,7 @@
 #include <hgl/type/String.h>
 
 #include <cstring>
+#include <utility>
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
@@ -35,6 +37,29 @@ namespace mtl = hgl::mtl;
 using hgl::scene::GlobalSSBOBinding;
 using hgl::scene::GlobalSSBOType;
 using hgl::render::vulkan::ActiveRowPool;
+
+namespace hgl::mtl
+{
+    struct MaterialDataRowBindingTestAccess
+    {
+        static void Seed(MaterialDataRowBinding &binding,
+                         const MaterialDataHandle handle,
+                         ResourceHolderShare<MaterialDataTag> &share,
+                         const scene::GlobalSSBOBinding &row_binding,
+                         const uint32 row_index,
+                         const uint32 row_count)
+        {
+            binding.Reset();
+            binding.block_handle = handle;
+            binding.block_share = std::move(share);
+            binding.binding = row_binding;
+            binding.row_index = row_index;
+            binding.row_count = row_count;
+            binding.status = MaterialDataRowBindingStatus::Ok;
+            binding.failure_reason.Clear();
+        }
+    };
+}//namespace hgl::mtl
 
 namespace
 {
@@ -67,6 +92,15 @@ roughness = 0.90
 base_color = [0.10, 0.30, 0.50, 1.00]
 metallic = 0.90
 roughness = 0.20
+)";
+
+    const char *kBrokenBlock = R"(
+schema = 1
+name = "broken_rows"
+target = "PBRSurface"
+
+[[rows]]
+metallic_v2 = 0.5
 )";
 
     /// PBRSpheres 已经用上的那份真文件（证明同一门面对「文件 + 名字」都成立）。
@@ -190,6 +224,117 @@ roughness = 0.20
         return true;
     }
 
+    // ── 受管行绑定：显式失败报告（无需 GPU 的失败路径） ──────────────────────
+    bool TestManagedBindingFailureReports()
+    {
+        mtl::MaterialDataBlockRegistry registry;
+        ResourceHolderRegistry<MaterialDataTag> holders;
+        registry.SetHolders(&holders);
+
+        registry.RegisterFromToml(OS_TEXT("<mem>"), kTwoRowBlock,
+                                  static_cast<int>(strlen(kTwoRowBlock)));
+        registry.RegisterFromToml(OS_TEXT("res/material/broken.material_data.toml"),
+                                  kBrokenBlock, static_cast<int>(strlen(kBrokenBlock)));
+
+        mtl::MaterialDataRowBinding binding;
+
+        Check(!registry.GetRowBinding(nullptr, OSString(), 0u, binding)
+                  && binding.HasFailure()
+                  && binding.GetStatus() == mtl::MaterialDataRowBindingStatus::InvalidUri
+                  && !binding.GetFailureReason().IsEmpty()
+                  && !binding.IsValid(),
+              "受管绑定：空 URI ⇒ InvalidUri 且带原因");
+
+        Check(!registry.GetRowBinding(nullptr, OS_TEXT("@no_such_block"), 0u, binding)
+                  && binding.GetStatus() == mtl::MaterialDataRowBindingStatus::LoadFailed
+                  && !binding.GetFailureReason().IsEmpty(),
+              "受管绑定：未知 URI ⇒ LoadFailed 且带原因");
+
+        Check(!registry.GetRowBinding(nullptr, OS_TEXT("res/material/broken.material_data.toml"),
+                                      0u, binding)
+                  && binding.GetStatus() == mtl::MaterialDataRowBindingStatus::BlockFailed
+                  && !binding.GetFailureReason().IsEmpty(),
+              "受管绑定：失败态数据块 ⇒ BlockFailed 且带原因");
+
+        Check(!registry.GetRowBinding(nullptr, OS_TEXT("@manual_rows"), 2u, binding)
+                  && binding.GetStatus() == mtl::MaterialDataRowBindingStatus::RowOutOfRange
+                  && !binding.GetFailureReason().IsEmpty(),
+              "受管绑定：越界行号在上传前被拒 ⇒ RowOutOfRange");
+
+        Check(!registry.GetRowBinding(nullptr, OS_TEXT("@manual_rows"), 0u, binding)
+                  && binding.GetStatus() == mtl::MaterialDataRowBindingStatus::PoolUnavailable
+                  && !binding.GetFailureReason().IsEmpty(),
+              "受管绑定：缺 SSBO 池 ⇒ PoolUnavailable 且带原因");
+
+        Check(binding.HasFailure() && !binding.IsValid() && holders.LiveShareCount() == 0,
+              "受管绑定失败不发行份额");
+
+        return true;
+    }
+
+    // ── 受管行绑定：幂等提交、份额持有与析构/显式归还 ────────────────────────
+    bool TestManagedBindingOwnership()
+    {
+        mtl::MaterialDataBlockRegistry registry;
+        ResourceHolderRegistry<MaterialDataTag> holders;
+        registry.SetHolders(&holders);
+
+        registry.RegisterFromToml(OS_TEXT("<mem>"), kTwoRowBlock,
+                                  static_cast<int>(strlen(kTwoRowBlock)));
+
+        const MaterialDataHandle handle = registry.GetOrLoadURIHandle(OS_TEXT("@manual_rows"));
+        if (!handle.IsValid())
+            return false;
+
+        {
+            ResourceHolderShare<MaterialDataTag> share;
+            if (!registry.AcquireShare(handle, share))
+                return false;
+
+            GlobalSSBOBinding fake_row{};
+            fake_row.ssbo_type = GlobalSSBOType::PBRSurface;
+            fake_row.ssbo_id = 7u;
+            fake_row.data_index = 42u;
+
+            mtl::MaterialDataRowBinding binding;
+            mtl::MaterialDataRowBindingTestAccess::Seed(binding, handle, share, fake_row, 0u, 2u);
+
+            Check(binding.IsValid() && !binding.HasFailure()
+                      && binding.GetBlockHandle() == handle
+                      && binding.GetRowIndex() == 0u && binding.GetRowCount() == 2u
+                      && binding.GetBinding().data_index == 42u
+                      && holders.LiveShareCount() == 1,
+                  "受管绑定持有一份消费者份额与行绑定");
+
+            // 同一数据块同一行的重复请求幂等成功：不重取份额、不重上传（无池也直接成功）。
+            Check(registry.GetRowBinding(nullptr, OS_TEXT("@manual_rows"), 0u, binding)
+                      && binding.IsValid() && holders.LiveShareCount() == 1,
+                  "受管绑定重复请求幂等且不重复取份额");
+
+            // 有消费者份额时退休必须等待；释放后才允许真正退休。
+            Check(registry.RequestRelease(handle) == RetireAcceptStatus::Accepted,
+                  "受管绑定：退休请求受理");
+            Check(registry.PumpRetirement() == 0 && registry.Resolve(handle) != nullptr,
+                  "受管绑定在世 ⇒ 份额阻挡退休");
+
+            mtl::MaterialDataRowBinding moved(std::move(binding));
+            Check(!binding.IsValid() && moved.IsValid() && holders.LiveShareCount() == 1,
+                  "受管绑定移动不丢失也不重复归还份额");
+
+            moved.Reset();
+            Check(!moved.IsValid() && holders.LiveShareCount() == 0,
+                  "受管绑定 Reset 归还份额");
+            moved.Reset();
+            Check(holders.LiveShareCount() == 0, "受管绑定 Reset 幂等");
+        }
+
+        Check(holders.LiveShareCount() == 0 && registry.PumpRetirement() == 1
+                  && registry.Resolve(handle) == nullptr,
+              "受管绑定析构后数据块可退休");
+
+        return true;
+    }
+
     // ── B 层：`GetGlobalSSBOBindingAt` 源码口径 ──────────────────────────────
     bool TestLeaseGetterContract()
     {
@@ -272,6 +417,41 @@ roughness = 0.20
         Check(ContainsToken(src, "blocks->GetRowBinding("),
               "框架层只转发，不另开第二条绑定路径");
 
+        Check(ContainsToken(src, "MaterialDataRowBinding &out")
+                  && ContainsToken(src, "MaterialDataRowBindingStatus::RegistryUnavailable")
+                  && ContainsToken(src, "MaterialDataRowBindingStatus::InvalidUri"),
+              "框架层受管重载显式报告上下文/URI 失败");
+
+        return true;
+    }
+
+    bool TestManagedBindingSourceContract()
+    {
+        AnsiString hdr, cpp;
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/MaterialDataRowBinding.h"), hdr)
+            || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/MaterialDataRowBinding.cpp"), cpp))
+        {
+            GLogError(u8"TestMaterialDataRowBinding: 读不到受管行绑定源码（需在仓库根目录运行）");
+            return false;
+        }
+
+        Check(ContainsToken(hdr, "~MaterialDataRowBinding() { Reset(); }"),
+              "受管行绑定析构时释放所有权");
+        Check(ContainsToken(hdr, "block_share.Release();"),
+              "受管行绑定 Reset 归还消费者份额");
+
+        const char *fn = "MaterialDataBlockRegistry::GetRowBinding";
+
+        Check(ContainsToken(cpp, fn), "注册表实现受管 GetRowBinding");
+        Check(OrderedIn(cpp, fn, "row_index >= row_count", "if (!pool)"),
+              "受管绑定先做行校验再判池");
+        Check(OrderedIn(cpp, fn, "AcquireShare(handle, share)", "live->Upload(pool)"),
+              "受管绑定先取份额再幂等上传");
+        Check(ContainsToken(cpp, "out.IsValid() && out.block_handle == handle && out.row_index == row_index"),
+              "受管绑定同一行重复请求幂等");
+        Check(ContainsToken(cpp, "out.Fail(MaterialDataRowBindingStatus::RowOutOfRange"),
+              "受管绑定越界行显式报告");
+
         return true;
     }
 }//namespace
@@ -283,9 +463,12 @@ int main()
     Check(TestNullPoolLeavesOutUntouched(), "池为空 ⇒ 失败且不写 out");
     Check(TestUnknownUriLeavesOutUntouched(), "URI 认不出 ⇒ 解析为空且不写 out");
     Check(TestRealGridFileThroughUri(), "真网格文件经 mtldata:file: 门面可读");
+    Check(TestManagedBindingFailureReports(), "受管行绑定失败显式报告");
+    Check(TestManagedBindingOwnership(), "受管行绑定持有/幂等/归还");
     Check(TestLeaseGetterContract(), "GetGlobalSSBOBindingAt 源码口径");
     Check(TestRegistryFacadeContract(), "GetRowBinding 顺序契约");
     Check(TestWorkObjectHelperContract(), "WorkObject 转发契约");
+    Check(TestManagedBindingSourceContract(), "受管行绑定源码契约");
 
     if (g_failed > 0)
     {

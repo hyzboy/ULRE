@@ -197,27 +197,24 @@ roughness = 0.20
         Check(ContainsToken(src, "gc->GetMaterialDataBlockRegistry()"),
               "builder 从 GraphicsContext 取数据块注册表");
 
-        Check(ContainsToken(src, "blocks->GetOrLoadURI(block_uri)"),
-              "builder 走 URI 门面拿数据块（自己不碰文件格式）");
+        Check(ContainsToken(src, "blocks->GetRowBinding(pool, block_uri, row_index, row_binding)"),
+              "builder 走注册表受管行绑定入口（行校验与整块幂等上传归于注册表）");
 
-        // 顺序：必须先整块上传，再查行号 —— 反过来会被未上传的 InvalidRowID 骗过。
-        Check(OrderedIn(src, fn, "block->Upload(pool)", "block->GetRowCount()"),
-              "先 Upload 再判越界");
+        Check(OrderedIn(src, fn, "GetRowBinding(pool, block_uri, row_index, row_binding)",
+                        "return WithMaterialDataResource(row_binding.GetBinding());"),
+              "先取得受管行绑定，再落到唯一授权入口");
 
-        Check(ContainsToken(src, "binding.data_index = block->RowIDAt(row_index);"),
-              "行号取块内下标映射到的池行号");
-
-        Check(ContainsToken(src, "binding.ssbo_id    = block->GetSSBOId();"),
-              "ssbo_id 取块租约的池 id");
-
-        Check(ContainsToken(src, "return WithMaterialDataResource(binding);"),
+        Check(ContainsToken(src, "return WithMaterialDataResource(row_binding.GetBinding());"),
               "落库复用唯一授权入口（不另开绑定路径）");
 
-        // 三种失败都必须显式 Fail（不得静默把实体建出来）。
-        Check(ContainsToken(src, "WithMaterialDataRow: GetOrLoadURI")
-                  && ContainsToken(src, "WithMaterialDataRow: Upload")
-                  && ContainsToken(src, "WithMaterialDataRow: row index out of range"),
-              "三条失败分支都显式 Fail");
+        // 失败时必须显式报告状态与原因，并让 builder 进入失败态（不得静默把实体建出来）。
+        Check(ContainsToken(src, "GetMaterialDataRowBindingStatusName(row_binding.GetStatus())")
+                  && ContainsToken(src, "row_binding.GetFailureReason().c_str()")
+                  && ContainsToken(src, "Fail(\"WithMaterialDataRow: row binding failed\")"),
+              "失败分支显式报告状态/原因并 Fail");
+
+        Check(ContainsToken(src, "WithMaterialDataRow: no MaterialDataBlockRegistry"),
+              "缺注册表/池也显式 Fail");
 
         return true;
     }

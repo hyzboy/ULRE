@@ -35,6 +35,7 @@
 #include <hgl/asset/AssetURI.h>
 #include <hgl/core/AssetDomainFacade.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockAsset.h>
+#include <hgl/scene/vulkan/assets/MaterialDataRowBinding.h>
 #include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
@@ -198,6 +199,24 @@ namespace hgl::mtl
                            const OSString            &uri,
                            uint32                     row_index,
                            scene::GlobalSSBOBinding         &out);
+
+        /**
+         * 受管行绑定：URI + 行号 ⇒ 一份持有数据块身份与消费者份额的行绑定。
+         *
+         * 依次完成 URI 解析、失败态检查、行号校验、份额取得、整块幂等上传与行绑定
+         * 组装；任一步失败都返回 `false`，原因写入 `out.GetStatus()` /
+         * `out.GetFailureReason()`（`out` 同时被复位为无效状态）。同一数据块同一行的
+         * 重复请求幂等返回成功，不重复上传也不重复取份额。
+         *
+         * @param pool      全局池；块首次在此上传（同一块重复调用只上传一次）
+         * @param uri       数据块 URI（写法同 `GetOrLoadURI`）
+         * @param row_index 块内行号（从 0 起；越界即失败）
+         * @param out       成功时持有行绑定；失败时携带显式失败报告
+         */
+        bool GetRowBinding(scene::GlobalSSBOBufferRegistry *pool,
+                           const OSString            &uri,
+                           uint32                     row_index,
+                           MaterialDataRowBinding   &out);
 
         /// 按块名查（`spec.name`；无名块查不到）
         MaterialDataBlockAsset *FindByName(const char *name);

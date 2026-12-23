@@ -302,32 +302,18 @@ namespace hgl::ecs
             return *this;
         }
 
-        hgl::mtl::MaterialDataBlockAsset *block = blocks->GetOrLoadURI(block_uri);
-        if (!block)
+        hgl::mtl::MaterialDataRowBinding row_binding;
+        if (!blocks->GetRowBinding(pool, block_uri, row_index, row_binding))
         {
-            Fail("WithMaterialDataRow: GetOrLoadURI");
+            MLogErrorF(ECSRender,"[RenderableBuilder] WithMaterialDataRow failed: uri={} row={} status={} reason={}",
+                       block_uri.c_str(), row_index,
+                       hgl::mtl::GetMaterialDataRowBindingStatusName(row_binding.GetStatus()),
+                       row_binding.GetFailureReason().c_str());
+            Fail("WithMaterialDataRow: row binding failed");
             return *this;
         }
 
-        // 整块上传是幂等的：已经上船的块直接返回 true，只有新块才真占地。
-        if (!block->Upload(pool))
-        {
-            Fail("WithMaterialDataRow: Upload");
-            return *this;
-        }
-
-        if (row_index >= block->GetRowCount())
-        {
-            Fail("WithMaterialDataRow: row index out of range");
-            return *this;
-        }
-
-        hgl::scene::GlobalSSBOBinding binding{};
-        binding.ssbo_type  = block->GetGlobalSSBOType();
-        binding.ssbo_id    = block->GetSSBOId();
-        binding.data_index = block->RowIDAt(row_index);
-
-        return WithMaterialDataResource(binding);
+        return WithMaterialDataResource(row_binding.GetBinding());
     }
 
     RenderableBuilder &RenderableBuilder::WithModelTemplate(uint32_t template_id)
