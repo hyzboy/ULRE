@@ -236,6 +236,39 @@ namespace hgl::ecs
         if (IsValidTransformID(parent))
             storage->RemoveChild(parent, id);
 
+        // 销毁父行不能留下悬垂父链：直接子级改挂根，并让整棵子树重新求值/上传。
+        std::vector<TransformID> direct_children;
+        storage->CopyChildren(id, direct_children);
+        for (const TransformID child : direct_children)
+        {
+            if (!storage->IsLiveRow(child))
+                continue;
+
+            if (storage->GetParent(child) == id)
+                storage->SetParent(child, INVALID_TRANSFORM_ID);
+
+            storage->RemoveChild(id, child);
+            storage->TouchChange(child, ToChangeMask(TransformChange::Parent) |
+                                       ToChangeMask(TransformChange::WorldMatrix));
+            storage->SetDirty(child, true);
+
+            std::vector<TransformID> pending;
+            storage->CopyChildren(child, pending);
+            while (!pending.empty())
+            {
+                const TransformID descendant = pending.back();
+                pending.pop_back();
+                if (!storage->IsLiveRow(descendant))
+                    continue;
+
+                storage->TouchChange(descendant, ToChangeMask(TransformChange::WorldMatrix));
+                storage->SetDirty(descendant, true);
+                std::vector<TransformID> grand;
+                storage->CopyChildren(descendant, grand);
+                pending.insert(pending.end(), grand.begin(), grand.end());
+            }
+        }
+
         storage->Deallocate(id);
 
         if (observer)

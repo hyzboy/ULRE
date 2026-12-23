@@ -357,7 +357,11 @@ namespace hgl::ecs
         const math::Matrix4f identity = math::Identity4f;
         uint32_t one_draw = 1u;
         identity_l2w_ = device_->CreateSSBO("ECS:SplineMesh:IdentityL2W", sizeof(math::Matrix4f));
-        identity_l2w_index_ = device_->CreateSSBO("ECS:SplineMesh:IdentityL2WIndex", sizeof(uint32_t));
+        // Instanced draws address the index table with gl_InstanceIndex up to the material-row cap.
+        // Every entry maps to identity L2W row 0; a single-row table would be read out of bounds.
+        constexpr VkDeviceSize identity_index_bytes =
+            static_cast<VkDeviceSize>(kMaxMaterialInstanceRows) * sizeof(uint32_t);
+        identity_l2w_index_ = device_->CreateSSBO("ECS:SplineMesh:IdentityL2WIndex", identity_index_bytes);
         draw_count_buffer_ = device_->CreateINBO("ECS:SplineMesh:DrawCount", sizeof(uint32_t), &one_draw);
         if(!identity_l2w_ || !identity_l2w_index_ || !draw_count_buffer_)
         {
@@ -374,13 +378,13 @@ namespace hgl::ecs
         hgl::mem_copy(static_cast<math::Matrix4f *>(p), &identity, 1u);
         identity_l2w_->GetGPUBuffer()->Unmap();
 
-        p = MapBuffer(identity_l2w_index_, 0, sizeof(uint32_t));
+        p = MapBuffer(identity_l2w_index_, 0, identity_index_bytes);
         if(!p)
         {
             Shutdown();
             return false;
         }
-        *static_cast<uint32_t *>(p) = 0u;
+        hgl::mem_zero(static_cast<uint32_t *>(p), static_cast<size_t>(kMaxMaterialInstanceRows));
         identity_l2w_index_->GetGPUBuffer()->Unmap();
 
 

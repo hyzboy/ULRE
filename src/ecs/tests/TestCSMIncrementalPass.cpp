@@ -7555,7 +7555,7 @@ int main(int argc, char** argv)
                                                                          sizeof(kEntityRowContracts[0]))))
             return failed;
 
-        // 计数式：变换行的**三条**写入路径（无变换 / 无槽 / 正常）必须各接一处（Contains 分不出 1 还是 3）
+        // 计数式：sc-xf 起无变换 / 未就绪 / 无槽 / 正常统一到单一写入点，一处 VerifyAfterWrite 覆盖全部路径。
         {
             std::string ts_src;
             {
@@ -7574,10 +7574,10 @@ int main(int argc, char** argv)
 
             const uint32_t hits = CountSubstring(ts_src, "VerifyAfterWrite(entity");
 
-            if (hits != 3)
+            if (hits != 1)
             {
-                GLogError(u8"Test 49 Failed: 变换行写入点必须三条路径各接一处对拍 —— "
-                          u8"'VerifyAfterWrite(entity' 出现 %u 次（期望 3）", hits);
+                GLogError(u8"Test 49 Failed: 变换行必须走统一写入点并接一处对拍 —— "
+                          u8"'VerifyAfterWrite(entity' 出现 %u 次（期望 1）", hits);
                 return 49;
             }
         }

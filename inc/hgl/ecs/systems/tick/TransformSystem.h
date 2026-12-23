@@ -80,6 +80,8 @@ namespace hgl::ecs
 
     private:
 
+        /// 槽位表句柄身份是否相对上次提交发生变化（同大小替换/复用空洞也必须发现）。
+        bool HasSlotLayoutChanged() const;
         bool ShouldUpdateTransform(const TransformID id, uint32_t update_mask);
         void MarkTransformSeen(const TransformID id);
         void UpdateTransformRow(const TransformID id);

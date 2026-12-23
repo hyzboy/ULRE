@@ -41,8 +41,8 @@ namespace hgl::ecs
         if (!world)
             return;
 
-        const uint32_t dynamic_base = GetDynamicBaseIndex();
-        const uint32_t prev_dynamic_base = GetPrevDynamicBaseIndex();
+        // 未就绪/未分配 ⇒ 全部写失效行 0（消费侧据此跳过），不能用未初始化的 L2W 行冒充单位矩阵。
+        const bool ready = transform_buffer && transform_buffer->GetTransformDataBuffer() != nullptr;
 
         world->ForEachAliveEntity([&](Entity *entity)
         {
@@ -52,29 +52,32 @@ namespace hgl::ecs
             const EntityID owner = entity->GetEntityID();
             const TransformID transform_id = world->Spatial().GetTransformID(owner);
 
-            if (!IsValidTransformID(transform_id))
-            {
-                world->EntityRenderState().EntityGPU().SetTransformRow(owner, 0, 0);
-                world->EntityRenderState().EntityGPU().VerifyAfterWrite(entity, "TransformSystem::WriteEntityTransformRows");   // §2.2 问题 2(a)
-                return;
-            }
-
+            uint32_t row = 0;
+            uint32_t prev_row = 0;
             const TransformAccessor transform = world->Spatial().GetTransformByEntity(owner);
-            const bool movable = transform.IsMovable();
+
             uint32_t slot = 0;
-
-            if (!world->Spatial().TryGetTransformSlot(transform_id, movable, slot))
+            if (ready && IsValidTransformID(transform_id) && transform.IsValid())
             {
-                world->EntityRenderState().EntityGPU().SetTransformRow(owner, 0, 0);
-                world->EntityRenderState().EntityGPU().VerifyAfterWrite(entity, "TransformSystem::WriteEntityTransformRows");   // §2.2 问题 2(a)
-                return;
-            }
+                const bool movable = transform.IsMovable();
+                const bool has_slot = world->Spatial().TryGetTransformSlot(transform_id, movable, slot);
 
-            // L2W 行号约定（具名权威 = `inc/hgl/ecs/support/transform/TransformAssignmentBuffer.h`）：
-            // 静态 = `kFirstObjectL2WSlot + slot`（行 0 恒为单位矩阵）/ 动态 = 基址(环布局) + slot
-            // 历史前帧行号：静态前后一致，动态从上一环帧槽基址寻址（TAA motion vector 前帧变换寻址）
-            const uint32_t row = movable ? (dynamic_base + slot) : (kFirstObjectL2WSlot + slot);
-            const uint32_t prev_row = movable ? (prev_dynamic_base + slot) : (kFirstObjectL2WSlot + slot);
+                if (has_slot)
+                {
+                    // L2W 行号约定（具名权威 = `inc/hgl/ecs/support/transform/TransformAssignmentBuffer.h`）：
+                    // 静态 = `kFirstObjectL2WSlot + slot`（行 0 恒为单位矩阵）/ 动态 = 基址(环布局) + slot
+                    // 历史前帧行号：静态前后一致，动态从上一环帧槽基址寻址（TAA motion vector 前帧变换寻址）
+                    const bool row_ok = movable
+                        ? (transform_buffer->TryGetDynamicRow(slot, row) &&
+                           transform_buffer->TryGetPrevDynamicRow(slot, prev_row))
+                        : transform_buffer->TryGetStaticRow(slot, row);
+
+                    if (row_ok && !movable)
+                        prev_row = row;
+                    else if (!row_ok)
+                        row = prev_row = 0;
+                }
+            }
 
             world->EntityRenderState().EntityGPU().SetTransformRow(owner, row, prev_row);
             world->EntityRenderState().EntityGPU().VerifyAfterWrite(entity, "TransformSystem::WriteEntityTransformRows");   // §2.2 问题 2(a)
@@ -198,11 +201,9 @@ namespace hgl::ecs
         // （历史上：pass 循环每 pass 一次 + RenderDrawOnly，每次 ~2ms 全量重写）退化
         // 为版本增量路径：跳过静态扫描块与结构重排，动态段不再强制全量——
         // 帧内改值的写者（如 LineRenderPipeline 自行 Update+Submit）仍由版本对账落盘。
-        // 槽位表长度同帧增减（加/删实体、mobility 翻转）⇒ 回全量路径（重填同一切片幂等）。
+        // 槽位表句柄身份变化（含同大小替换/复用空洞、mobility 翻转）⇒ 回全量路径并刷新映射。
         const uint32_t frame_epoch = transform_buffer ? transform_buffer->GetFrameEpoch() : 0u;
-        const bool slot_layout_changed =
-            (static_cast<uint32_t>(world->Spatial().GetStaticTransforms().size())  != last_static_slot_count) ||
-            (static_cast<uint32_t>(world->Spatial().GetMovableTransforms().size()) != last_dynamic_slot_count);
+        const bool slot_layout_changed = HasSlotLayoutChanged();
         const bool full_fill = (frame_epoch == 0u) || (frame_epoch != last_full_fill_epoch) || slot_layout_changed;
 
         if (full_fill)
@@ -289,7 +290,7 @@ namespace hgl::ecs
         const bool static_layout_changed = prev_static_handles != static_handles;
         const bool dynamic_layout_changed = prev_dynamic_handles != dynamic_handles;
 
-        if (static_count != last_static_count || static_layout_changed)
+        if (slot_layout_changed || static_count != last_static_count || static_layout_changed)
             static_dirty = true;
 
         // Dynamic transforms are written into a per-frame ring segment.
@@ -496,6 +497,46 @@ namespace hgl::ecs
             return 0;
 
         return transform_buffer->GetPrevDynamicBaseIndex();
+    }
+
+    bool TransformSystem::HasSlotLayoutChanged() const
+    {
+        if (!world)
+            return false;
+
+        const auto &static_slots = world->Spatial().GetStaticTransforms();
+        const auto &movable_slots = world->Spatial().GetMovableTransforms();
+
+        if (static_cast<uint32_t>(static_slots.size()) != last_static_slot_count ||
+            static_cast<uint32_t>(movable_slots.size()) != last_dynamic_slot_count)
+            return true;
+
+        int live_static = 0;
+        for (uint32_t slot = 0u; slot < static_cast<uint32_t>(static_slots.size()); ++slot)
+        {
+            const TransformID id = static_slots[slot];
+            if (!IsValidTransformID(id))
+                continue;
+            ++live_static;
+            const uint32_t *mapped = static_slot_map.GetValuePointer(id);
+            if (!mapped || *mapped != slot)
+                return true;
+        }
+        if (live_static != static_slot_map.GetCount())
+            return true;
+
+        int live_movable = 0;
+        for (uint32_t slot = 0u; slot < static_cast<uint32_t>(movable_slots.size()); ++slot)
+        {
+            const TransformID id = movable_slots[slot];
+            if (!IsValidTransformID(id))
+                continue;
+            ++live_movable;
+            const uint32_t *mapped = dynamic_slot_map.GetValuePointer(id);
+            if (!mapped || *mapped != slot)
+                return true;
+        }
+        return live_movable != dynamic_slot_map.GetCount();
     }
 
     bool TransformSystem::TryGetTransformSlot(TransformDataStorage::HandleID handle, bool movable, uint32_t& out_slot) const

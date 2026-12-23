@@ -107,7 +107,7 @@ namespace hgl
                 const TransformID child = stack.back();
                 stack.pop_back();
 
-                if (!IsValidTransformID(child) || child >= static_cast<TransformID>(storage->GetCount()))
+                if (!storage->IsLiveRow(child))
                     continue;
 
                 storage->SetDirty(child,true);
@@ -242,6 +242,14 @@ namespace hgl
 
             const TransformID new_parent = (parent == id) ? INVALID_TRANSFORM_ID : parent;   // 自我成环直接忽略
 
+            // 失效/已释放的行不能成为父节点：接受它会留下悬垂父链，让子级继续乘上旧矩阵。
+            if (IsValidTransformID(new_parent) && !storage->IsLiveRow(new_parent))
+            {
+                MLogErrorF(ECSSupport,"[TransformAccessor] SetParent 拒绝失效/已释放的父行：child={} parent={} —— 父链保持不变",
+                           static_cast<uint32_t>(id), static_cast<uint32_t>(new_parent));
+                return;
+            }
+
             // 2026-10-11（审计 · 批 1.1 B2）：**祖先环检测**。原实现只拒自环，
             // `A.SetParent(B)` 后再 `B.SetParent(A)` 就造出环，而下面的 `MarkLocalChanged`
             // 后代遍历既无 visited 也无深度上限 ⇒ 探针实测第二次调用 >3s 不返回（真死循环）。
@@ -264,6 +272,8 @@ namespace hgl
                     }
 
                     walker = storage->GetParent(walker);
+                    if (IsValidTransformID(walker) && !storage->IsLiveRow(walker))
+                        break;
                 }
             }
 

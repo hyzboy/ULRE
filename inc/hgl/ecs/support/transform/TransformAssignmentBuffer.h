@@ -90,6 +90,7 @@ namespace hgl::ecs
 
         void WriteDirtyIndicesInternal(const char* label,
                                        uint32_t base_index,
+                                       uint32_t slot_budget,
                                        const TransformDataStorage& storage,
                                        const ValueArray<TransformDataStorage::HandleID>& handles,
                                        const std::vector<uint32_t>& dirty_indices);
@@ -110,6 +111,12 @@ namespace hgl::ecs
         uint32_t GetDynamicBaseIndex() const;
         /// 上一帧动态段基址（TAA motion vector 前帧变换寻址）
         uint32_t GetPrevDynamicBaseIndex() const;
+
+        /// 当前帧槽的行地址解析；槽越界或未配置预算即拒绝（不退回单位行，也不越界寻址）。
+        bool TryGetStaticRow(uint32_t slot, uint32_t &out_row) const;
+        bool TryGetDynamicRow(uint32_t slot, uint32_t &out_row) const;
+        bool TryGetPrevDynamicRow(uint32_t slot, uint32_t &out_row) const;
+        bool IsRowInBounds(uint32_t row) const { return transform_buffer_max_count != 0u && row < transform_buffer_max_count; }
 
         /// 每帧槽包含 MainEarly、前帧、MainLate 和 Shadow 四段独立矩阵。
         static constexpr uint32_t kModelExpansionRowsPerSlot = 4u * ULRE_MAX_VISIBLE_ENTITIES;

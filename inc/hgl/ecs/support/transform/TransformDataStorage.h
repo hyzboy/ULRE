@@ -438,6 +438,12 @@ namespace hgl
                 return generations[id];
             }
 
+            /// 只有已分配且未释放的行才可用于读写/上传；无效或已换代的句柄必须被消费侧拒绝。
+            bool IsLiveRow(HandleID id) const
+            {
+                return id < static_cast<HandleID>(generations.GetCount()) && generations[id] != 0;
+            }
+
             bool IsWriteArmed(HandleID id) const
             {
                 return (id < static_cast<HandleID>(write_armed.GetCount())) && write_armed[id] != 0;
@@ -771,7 +777,7 @@ namespace hgl
                     {
                         visited[curr] = 1;
                         HandleID p = parent_indices[curr];
-                        if (p == INVALID_HANDLE || p >= static_cast<HandleID>(count) || p == static_cast<HandleID>(curr))
+                        if (p == INVALID_HANDLE || !IsLiveRow(p) || p == static_cast<HandleID>(curr))
                             break;
 
                         if (visited[p] == 2)
@@ -797,7 +803,7 @@ namespace hgl
                         if (cur_d > max_depth)
                             max_depth = static_cast<uint16_t>(cur_d);
                         HandleID p = parent_indices[curr];
-                        if (p == INVALID_HANDLE || p >= static_cast<HandleID>(count))
+                        if (p == INVALID_HANDLE || !IsLiveRow(p))
                             break;
                         curr = static_cast<int>(p);
                         --cur_d;
@@ -866,7 +872,7 @@ namespace hgl
                     // 局部矩阵当场合成（寄存器局部变量），不再写回常驻数组
                     const glm::mat4 local = ComposeLocalMatrix(positions[idx],rotations[idx],scales[idx]);
 
-                    if (p != INVALID_HANDLE && p < static_cast<HandleID>(world_matrices.GetCount()))
+                    if (IsLiveRow(p) && p < static_cast<HandleID>(world_matrices.GetCount()))
                     {
                         world_matrices[idx] = world_matrices[p] * local;
                     }
@@ -892,14 +898,14 @@ namespace hgl
 
                     // ⚠️ `parent_dirty` 不能省：存储层不做子树标脏（Set* 只写自己一行），
                     //    "父动子跟" 只能靠这里传播（Test 5 就是这条路的回归门）。
-                    const bool parent_dirty = (p != INVALID_HANDLE && p < static_cast<HandleID>(matrixDirty.GetCount()))
-                                            ? (matrixDirty[p] != 0) : false;
+                    const bool parent_live = IsLiveRow(p) && p < static_cast<HandleID>(matrixDirty.GetCount());
+                    const bool parent_dirty = parent_live ? (matrixDirty[p] != 0) : false;
 
                     if (matrixDirty[idx] || parent_dirty)
                     {
                         const glm::mat4 local = ComposeLocalMatrix(positions[idx],rotations[idx],scales[idx]);
 
-                        if (p != INVALID_HANDLE && p < static_cast<HandleID>(world_matrices.GetCount()))
+                        if (parent_live && p < static_cast<HandleID>(world_matrices.GetCount()))
                         {
                             world_matrices[idx] = world_matrices[p] * local;
                         }

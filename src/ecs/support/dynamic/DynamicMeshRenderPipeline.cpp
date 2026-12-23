@@ -337,6 +337,8 @@ namespace hgl::ecs
         const math::Matrix4f identity = math::Identity4f;
         uint32_t one_draw = 1u;
         identity_l2w_ = device_->CreateSSBO("ECS:DynamicMesh:IdentityL2W", sizeof(math::Matrix4f));
+        // DynamicMesh dispatches exactly one instance per record (task groupCountY = 1), so the
+        // single-entry index table is only ever addressed with gl_InstanceIndex 0.
         identity_l2w_index_ = device_->CreateSSBO("ECS:DynamicMesh:IdentityL2WIndex", sizeof(uint32_t));
         draw_count_buffer_ = device_->CreateINBO("ECS:DynamicMesh:DrawCount", sizeof(uint32_t), &one_draw);
 

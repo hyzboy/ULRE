@@ -59,10 +59,12 @@ namespace hgl::ecs
         };
 
         static std::vector<IndexRange> BuildMergedRangesFromIndices(const std::vector<uint32_t>& dirty_indices,
-                                                                     const uint32_t handle_count)
+                                                                     const uint32_t handle_count,
+                                                                     const uint32_t slot_budget)
         {
             std::vector<IndexRange> result;
-            if (dirty_indices.empty() || handle_count == 0)
+            const uint32_t limit = hgl_min(handle_count, slot_budget);
+            if (dirty_indices.empty() || limit == 0)
                 return result;
 
             std::vector<uint32_t> sorted = dirty_indices;
@@ -74,7 +76,7 @@ namespace hgl::ecs
 
             for (const uint32_t idx : sorted)
             {
-                if (idx >= handle_count)
+                if (idx >= limit)
                     continue;
 
                 if (run_start == std::numeric_limits<uint32_t>::max())
@@ -173,6 +175,45 @@ namespace hgl::ecs
         return ring_layout.GetPrevBaseIndex(max_static_rows + kFirstObjectL2WSlot, max_dynamic_rows);
     }
 
+    bool TransformAssignmentBuffer::TryGetStaticRow(const uint32_t slot, uint32_t &out_row) const
+    {
+        if (slot >= max_static_rows)
+            return false;
+
+        const uint32_t row = kFirstObjectL2WSlot + slot;
+        if (transform_buffer_max_count != 0u && !IsRowInBounds(row))
+            return false;
+
+        out_row = row;
+        return true;
+    }
+
+    bool TransformAssignmentBuffer::TryGetDynamicRow(const uint32_t slot, uint32_t &out_row) const
+    {
+        if (slot >= max_dynamic_rows)
+            return false;
+
+        const uint32_t row = GetDynamicBaseIndex() + slot;
+        if (transform_buffer_max_count != 0u && !IsRowInBounds(row))
+            return false;
+
+        out_row = row;
+        return true;
+    }
+
+    bool TransformAssignmentBuffer::TryGetPrevDynamicRow(const uint32_t slot, uint32_t &out_row) const
+    {
+        if (slot >= max_dynamic_rows)
+            return false;
+
+        const uint32_t row = GetPrevDynamicBaseIndex() + slot;
+        if (transform_buffer_max_count != 0u && !IsRowInBounds(row))
+            return false;
+
+        out_row = row;
+        return true;
+    }
+
     uint32_t TransformAssignmentBuffer::GetModelExpansionBaseIndex() const
     {
         // T3.1：展开段整块排在「恒等槽 + 静态段 + 动态段环」**之后**，再按帧槽切份
@@ -205,6 +246,7 @@ namespace hgl::ecs
 
     void TransformAssignmentBuffer::WriteDirtyIndicesInternal(const char* label,
                                                               uint32_t base_index,
+                                                              uint32_t slot_budget,
                                                               const TransformDataStorage& storage,
                                                               const ValueArray<TransformDataStorage::HandleID>& handles,
                                                               const std::vector<uint32_t>& dirty_indices)
@@ -216,7 +258,8 @@ namespace hgl::ecs
         if (!tbuf)
             return;
 
-        const auto merged_ranges = BuildMergedRangesFromIndices(dirty_indices, static_cast<uint32_t>(handles.size()));
+        const auto merged_ranges = BuildMergedRangesFromIndices(
+            dirty_indices, static_cast<uint32_t>(handles.size()), slot_budget);
         if (merged_ranges.empty())
             return;
 
@@ -275,8 +318,8 @@ namespace hgl::ecs
             {
                 const auto handle = handles[first + i];
 
-                // 槽位表含空洞 ⇒ 空洞行不写（保持上次内容）
-                if (handle == TransformDataStorage::INVALID_HANDLE)
+                // 空洞/已释放或越界行不写：失效句柄不能把旧矩阵重新写回有效行。
+                if (!storage.IsLiveRow(handle))
                     continue;
 
                 const glm::mat4 world_matrix = storage.GetWorldMatrix(handle);
@@ -298,14 +341,14 @@ namespace hgl::ecs
                                                             const ValueArray<TransformDataStorage::HandleID>& handles,
                                                             const std::vector<uint32_t>& dirty_indices)
     {
-        WriteDirtyIndicesInternal("Static", kFirstObjectL2WSlot, storage, handles, dirty_indices);
+        WriteDirtyIndicesInternal("Static", kFirstObjectL2WSlot, max_static_rows, storage, handles, dirty_indices);
     }
 
     void TransformAssignmentBuffer::WriteDynamicDirtyIndices(const TransformDataStorage& storage,
                                                              const ValueArray<TransformDataStorage::HandleID>& handles,
                                                              const std::vector<uint32_t>& dirty_indices)
     {
-        WriteDirtyIndicesInternal("Dynamic", GetDynamicBaseIndex(), storage, handles, dirty_indices);
+        WriteDirtyIndicesInternal("Dynamic", GetDynamicBaseIndex(), max_dynamic_rows, storage, handles, dirty_indices);
     }
 
     void TransformAssignmentBuffer::Clear()

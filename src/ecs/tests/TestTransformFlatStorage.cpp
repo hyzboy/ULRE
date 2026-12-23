@@ -509,7 +509,8 @@ int main(int argc, char** argv)
             { "inc/hgl/ecs/support/spatial/WorldSpatialState.h", "TryGetTransformSlot", 1, "稳定槽位查询缺失（应由 Spatial 领域提供）" },
             // 批 1.3 C6：遍历统一走 `ForEach*Transform` 后，槽号改由 slot_map 反查（2 处遍历）
             // ⇒ 该符号用点由 4 涨到 6；针的意图（每帧派生自世界槽位表、不许退化成排名映射）不变。
-            { "src/ecs/systems/tick/TransformSystem.cpp", "static_slot_map",           6, "槽位映射缺失（每帧派生自世界槽位表）" },
+            // sc-xf：同帧同大小槽位替换检测（HasSlotLayoutChanged）新增 2 处映射身份核对。
+            { "src/ecs/systems/tick/TransformSystem.cpp", "static_slot_map",           8, "槽位映射缺失（每帧派生自世界槽位表）" },
             { "src/ecs/support/transform/TransformAccessor.cpp",    "MigrateTransform",          1, "换边未通知世界（只改 mobility 字节 ⇒ 实例拿默认行、全画在原点）" },
 
             // T8.5：局部矩阵常驻缓存与二级标脏字段**必须零残留**（行内存 223 B → 158 B 的验收点）
