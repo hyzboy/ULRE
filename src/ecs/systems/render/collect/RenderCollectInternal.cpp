@@ -13,6 +13,7 @@
 #include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/GeometryAsset.h>
 #include <hgl/scene/module/RenderPassManager.h>
@@ -84,6 +85,41 @@ namespace hgl::ecs
                 if (!registry)
                     return GeometryData::PrimitiveAssetView();
                 return GeometryData::PrimitiveAssetView(registry->BorrowPrimitive(handle));
+            }
+
+            bool EnsureBorrowedGeometryRowReady(ECSContext *world,
+                                                const scene::PrimitiveAsset *asset,
+                                                uint32_t &out_geometry_id)
+            {
+                out_geometry_id = 0u;
+                if (!world || !asset)
+                    return false;
+
+                const scene::Geometry *geometry = asset->GetGeometry();
+                if (!geometry)
+                    return false;
+
+                uint32_t geometry_id = geometry->GetPublishedGeometryID();
+                if (geometry_id == 0u)
+                {
+                    scene::GraphicsContext *graphics =
+                        world->Environment().GetGraphicsContext();
+                    scene::GlobalSSBOBufferRegistry *pool =
+                        graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+                    ::hgl::render::vulkan::Device *device =
+                        world->Environment().GetGPUDevice();
+                    if (!pool || !device)
+                        return false;
+
+                    const_cast<scene::Geometry *>(geometry)
+                        ->EnsureMeshDrawParams(pool, device);
+                    geometry_id = geometry->GetPublishedGeometryID();
+                }
+                if (geometry_id == 0u)
+                    return false;
+
+                out_geometry_id = geometry_id;
+                return true;
             }
 
             const ::hgl::mtl::MaterialRecipe *ResolvePrimitiveAssetMaterialRecipe(

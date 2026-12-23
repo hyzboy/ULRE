@@ -26,6 +26,7 @@
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
+#include "../systems/render/collect/RenderCollectInternal.h"
 #include<hgl/math/Projection.h>
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
@@ -380,8 +381,8 @@ int main()
                         geometry_registry->GetOrLoadURI(ToOSString(geometry_uris[i]), &source_format);
                     geometry = geometry_asset ? geometry_asset->GetGeometry() : nullptr;
                 }
+                // 不在此手调 EnsureMeshDrawParams：生产收集/快照路径必须为借用几何补行并复读。
                 ok = Check(geometry
-                           && geometry->EnsureMeshDrawParams(global_ssbo, graphics->GetDevice())
                            && CreateSourceFixture(geometry, source_recipe, source_fixtures[i]),
                            "创建 Spline 运行时源图元失败") && ok;
                 if(ok)
@@ -398,6 +399,56 @@ int main()
                         source_fixtures[i].primitive, primitive_id);
                     ok = Check(source_handles[i].IsValid(), "注册 Spline 运行时图元失败") && ok;
                 }
+            }
+        }
+
+        if (ok)
+        {
+            // 用不带 BufferManager 的创建器造一个尚未补行的真实几何，验证失败可重试。
+            GeometryCreater unregistered_creater(
+                graphics->GetDevice(), source_format, nullptr);
+            inline_geometry::TubeCreateInfo unregistered_info{};
+            unregistered_info.length = 1.0f;
+            unregistered_info.outer_radius = 0.5f;
+            unregistered_info.inner_radius = 0.25f;
+            unregistered_info.segments = 8u;
+            unregistered_info.length_segments = 8u;
+            Geometry *unregistered =
+                inline_geometry::CreateTube(&unregistered_creater, &unregistered_info);
+            Geometry *source_geometry = unregistered
+                ? geometry_registry->AdoptRuntimeGeometry(
+                      unregistered, U8String(u8"runtime/spline-test/unregistered-row"),
+                      "[SplineMeshGPU]")
+                : nullptr;
+            PrimitiveAsset source_asset(source_geometry, source_recipe, PrimitiveType::Triangles);
+            const scene::PrimitiveAsset *asset = &source_asset;
+            ok = Check(source_geometry && source_asset.IsValid()
+                       && source_geometry->GetPublishedGeometryID() == 0u,
+                       "Spline 无 GeometryData 源几何初始未补 MeshDrawParams 行") && ok;
+
+            uint32_t row_id = 0u;
+            if (ok)
+            {
+                scene::RenderContext *saved_render_context =
+                    world->Environment().GetRenderContext();
+                world->Environment().SetGraphicsContext(nullptr);
+                world->Environment().SetRenderContext(nullptr);
+                const bool failed_without_context =
+                    !hgl::ecs::detail::render_collect::EnsureBorrowedGeometryRowReady(
+                        world, asset, row_id)
+                    && row_id == 0u
+                    && source_geometry->GetPublishedGeometryID() == 0u;
+                world->Environment().SetGraphicsContext(graphics);
+                world->Environment().SetRenderContext(saved_render_context);
+                ok = Check(failed_without_context,
+                           "缺少图形上下文时借用几何补行失败且保持可重试") && ok;
+
+                ok = Check(hgl::ecs::detail::render_collect::EnsureBorrowedGeometryRowReady(
+                               world, asset, row_id)
+                           && row_id != 0u
+                           && source_geometry->GetPublishedGeometryID() == row_id
+                           && global_ssbo->GetMeshDrawParamsRow(row_id) != nullptr,
+                           "恢复图形上下文后补行重试成功并复读发布行号") && ok;
             }
         }
 

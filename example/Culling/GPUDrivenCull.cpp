@@ -183,16 +183,7 @@ public:
         if (!cube_geometry)
             return false;
 
-        // 池行必须就位：剔除与绘制都按 geometry_id 索引 MeshDrawParams 行
-        //（与 GeometryAABB **一号双表**，行号 = geometry_id）。
-        cube_geometry->EnsureMeshDrawParams(ssbo_registry, device);
-
-        if (cube_geometry->GetGeometryID() == 0)
-        {
-            GLogError(u8"[GPUDrivenCull] 立方体几何未拿到 MeshDrawParams 行号（geometry_id==0）");
-            return false;
-        }
-
+        // MeshDrawParams 行由正式收集路径在首次消费时补行并复读，示例不做手调。
         return true;
     }
 

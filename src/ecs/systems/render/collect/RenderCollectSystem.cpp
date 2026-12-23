@@ -64,44 +64,6 @@ namespace hgl::ecs
         // （正常情况下一两帧内就收敛），超过后降频到每 kShadowRetryBumpPeriod 帧一次，
         // 并在跨越阈值时报一次错——既不刷屏也不放弃自愈。
 
-        /// B3-iii：几何"就绪"的判据从"每帧武装每实体 CPU 几何副本"收敛为**行就位**
-        /// （`geometry_id != 0`，即 `MeshDrawParams` 行已由几何创建期写入）。
-        /// 无 asset / 无几何 ⇒ true（没有几何要渲染，与旧实现同语义）；行缺失则就地补一次再复读。
-        bool EnsureGeometryRowReady(ECSContext *world,Entity *owner)
-        {
-            GeometryData *geometry_comp = FindGeometryOf(owner);
-            if (!geometry_comp)
-                return true;
-
-            // 4d：作用域借用 —— 视图活到函数尾，覆盖 EnsureMeshDrawParams 与下方复读；
-            // GetGeometryID() 内部对同一句柄的重入借用在计数制租约下安全。
-            const auto prim_view = geometry_comp->BorrowPrimitiveAsset();
-            const auto *asset = prim_view.Get();
-            if (!asset || !asset->GetGeometry())
-                return true;
-
-            if (geometry_comp->GetGeometryID() != 0)
-                return true;
-
-            auto *gc = world ? world->Environment().GetGraphicsContext() : nullptr;
-            auto *pool = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
-            auto *dev = world ? world->Environment().GetGPUDevice() : nullptr;
-
-            if (!pool || !dev)
-                return false;
-
-            const_cast<scene::Geometry *>(asset->GetGeometry())->EnsureMeshDrawParams(pool,dev);
-
-            if (geometry_comp->GetGeometryID() == 0)
-            {
-                MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] 几何行未就位：owner={}",
-                          GetOwnerName(owner));
-                return false;
-            }
-
-            return true;
-        }
-
         // ─────────────────────────────────────────────────────────────
         // A7a：收集判定的**唯一判据** = `RenderStrategyTable`（v2 §9.2 P2）。
         //

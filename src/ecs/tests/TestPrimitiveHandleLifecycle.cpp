@@ -951,12 +951,12 @@ namespace
         Check(ContainsToken(geo_src, "const auto view = BorrowPrimitiveAsset();"),
               "PC4D 值方法必须在视图作用域内解包");
 
-        // 6 个消费文件：全部经 BorrowPrimitiveAsset，零 GetPrimitiveAsset( 裸持。
+        // 5 个消费文件：全部经 BorrowPrimitiveAsset 或其统一解析助手，零裸 getter。
+        // RenderCollectSystem.cpp 不再直接借用图元，统一消费经 collect 内部解析助手。
         const OSString paths[] = {
             OS_TEXT("src/ecs/support/pipeline/PrimitiveState.cpp"),
             OS_TEXT("src/ecs/support/hierarchy2d/Sprite2DSyncSystem.cpp"),
             OS_TEXT("src/ecs/systems/render/collect/RenderCollectInternal.cpp"),
-            OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
             OS_TEXT("src/ecs/systems/render/collect/RenderCollect_PrimitiveNormalize.cpp"),
             OS_TEXT("src/ecs/support/debug/DebugViewPass.cpp"),
         };
@@ -968,7 +968,8 @@ namespace
                 Check(false, "PC4D 消费端源文件必须可读（从仓库根运行本测试）");
                 continue;
             }
-            Check(ContainsToken(src, "BorrowPrimitiveAsset("),
+            Check(ContainsToken(src, "BorrowPrimitiveAsset(")
+                  || ContainsToken(src, "BorrowPrimitiveAssetForResolution("),
                   "PC4D 消费端必须经视图借用");
             Check(!ContainsToken(src, "GetPrimitiveAsset("),
                   "PC4D 消费端必须零裸 getter 持");

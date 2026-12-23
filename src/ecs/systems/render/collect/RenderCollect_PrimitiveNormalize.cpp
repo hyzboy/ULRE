@@ -307,15 +307,21 @@ namespace hgl::ecs
         auto *registry = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
 
         // 单图元实体按自身材质 slot 物化，并共享几何模板。
-        GeometryData *geom_comp = FindGeometryOf(entity);
-        // 4d：作用域借用 —— 视图活到函数尾；BuildSinglePrimitiveModelTemplate 是同步
-        // 调用，只把值写进模板行、不留存 asset 指针，租约覆盖即足够。
-        const auto prim_view = geom_comp ? geom_comp->BorrowPrimitiveAsset()
-                                         : GeometryData::PrimitiveAssetView{};
+        // 统一借用真实几何（含无 GeometryData 的 Spline 源），补行并复读发布行号。
+        // 借用视图活到函数尾；BuildSinglePrimitiveModelTemplate 同步消费模板行。
+        const auto prim_view = BorrowPrimitiveAssetForResolution(entity);
         const scene::PrimitiveAsset *prim_asset = prim_view.Get();
         scene::Geometry *geo = prim_asset ? prim_asset->GetGeometry() : nullptr;
         if (!geo || !registry)
             return false;
+        uint32_t geometry_id = 0u;
+        if (!EnsureBorrowedGeometryRowReady(world, prim_asset, geometry_id)
+            || geometry_id == 0u)
+        {
+            MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] 几何行未就位，等待下次收集重试：owner={}",
+                         GetOwnerName(entity));
+            return false;
+        }
 
         MaterialRuntimeSlot &material_slot = world->RenderData().GetOrCreateMaterialRuntimeSlot(entity->GetEntityID());
         if (!EnsureForwardProgram(entity, material_slot))

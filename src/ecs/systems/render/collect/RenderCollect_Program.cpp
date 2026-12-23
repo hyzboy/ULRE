@@ -1513,16 +1513,17 @@ namespace hgl::ecs
             return false;
 
         uint32_t geometry_id = 0u;
+        if (!EnsureBorrowedGeometryRowReady(world, resolved_asset, geometry_id))
+            return false;
+
         hgl::math::AABB local_bounds;
         bool has_local_bounds = false;
         if (geometry)
         {
-            geometry_id = geometry->GetGeometryID();
             has_local_bounds = geometry->GetLocalAABB(local_bounds);
         }
         else
         {
-            geometry_id = resolved_asset->GetGeometry()->GetPublishedGeometryID();
             local_bounds = resolved_asset->GetGeometry()->GetBoundingVolumes().aabb;
             has_local_bounds = true;
         }

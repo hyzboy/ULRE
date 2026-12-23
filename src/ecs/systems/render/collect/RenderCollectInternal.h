@@ -51,6 +51,13 @@ namespace hgl::ecs
             /// 统一资产解析：普通图元走 GeometryData，SplineMesh 组件走其 PrimitiveHandle。
             GeometryData::PrimitiveAssetView BorrowPrimitiveAssetForResolution(Entity *entity);
 
+            /// Ensure the MeshDrawParams row of borrowed real geometry (including
+            /// GeometryData-less Spline sources), then re-read its published row id.
+            /// Missing resources/failed registration return false and stay retryable.
+            bool EnsureBorrowedGeometryRowReady(ECSContext *world,
+                                                const scene::PrimitiveAsset *asset,
+                                                uint32_t &out_geometry_id);
+
             hgl::PrimitiveHandle GetSplinePrimitiveHandleForResolution(Entity *entity);
 
             const ::hgl::mtl::MaterialRecipe *ResolvePrimitiveAssetMaterialRecipe(
