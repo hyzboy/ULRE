@@ -66,8 +66,8 @@ namespace hgl::ecs
         bool pipeline_registered = false;   ///< named render pipeline exists in the world registry
         bool systems_present = false;       ///< all required domain systems are registered
         bool systems_enabled = false;       ///< all required domain systems are registered and enabled
-        /// Pipeline exposes per-entity mount records (Spline). DynamicMesh currently has no
-        /// entity/mount -> pipeline record binding, so its mount state relies on component metadata.
+        /// Pipeline exposes per-entity mount records whose full identity and 64-bit revisions
+        /// can be observed without exposing mutable pipeline storage (DynamicMesh and Spline).
         bool mount_record_observable = false;
 
         uint32_t required_system_count = 0;

@@ -1,8 +1,11 @@
 #pragma once
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include<hgl/ecs/core/ComponentMountObserver.h>
 #include<hgl/ecs/core/entity/ComponentRow.h>
+#include<hgl/ecs/support/transform/TransformReadBinding.h>
 #include<hgl/ecs/render/FamilyPresentationFacts.h>
+#include<hgl/math/geometry/Frustum.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/render/DynamicMesh.h>
 #include<hgl/mtl/PipelineConfig.h>
@@ -11,6 +14,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/render/vulkan/VkFwd.h>
 #include<hgl/render/vulkan/ResourceVersionAuthority.h>
+#include<hgl/render/vulkan/buffer/BufferRangePool.h>
 
 #include<cstdint>
 
@@ -116,6 +120,7 @@ namespace hgl::ecs
         bool culled = false;
         bool pending_build = false;
         bool retry_waiting = false;
+        bool transform_bound = false;
         bool last_sync_ok = true;
         scene::DynamicMeshStatus last_status = scene::DynamicMeshStatus::Ok;
         DynamicMeshMountFailure last_failure = DynamicMeshMountFailure::None;
@@ -149,7 +154,7 @@ namespace hgl::ecs
      * draw command、indirect command），全部准备成功后才切换。旧版本关闭用途准入，按
      * ResourceUseIndex 汇合的录制/在途用途证据退休；证据未收敛时保留并可重试。
      */
-    class DynamicMeshRenderPipeline final : public RenderPipelineBase
+    class DynamicMeshRenderPipeline final : public RenderPipelineBase, public ComponentMountObserver
     {
     public:
 
@@ -205,6 +210,7 @@ namespace hgl::ecs
         bool ObserveMountedComponent(const ComponentRow::Identity &identity);
         bool HandleComponentMountInvalidated(const ComponentRow::Identity &identity);
         bool SetMountVisible(const ComponentRow::Identity &identity, bool visible);
+        bool OnComponentMountInvalidated(const ComponentRow::Identity &identity) override;
         bool GetMountStats(const ComponentRow::Identity &identity, DynamicMeshMountStats &out) const;
         /// 资源池可用状态改变后允许重试最近一次可重试失败；输入不变时不会自行忙等重试。
         void NotifyGeometryResourceStateChanged();
@@ -355,6 +361,8 @@ namespace hgl::ecs
             uint32_t draw_index_count = 0u;
             uint32_t draw_groups = 0u;
             scene::BoundingVolumes published_bounds{};
+            TransformReadBinding transform_binding;
+            bool transform_bound = false;
         };
 
         struct MountGeometryCandidate
@@ -392,6 +400,7 @@ namespace hgl::ecs
         bool shutdown_requested_ = false;
         VersionUseMode version_use_mode_ = VersionUseMode::PerItem;
         ::hgl::render::vulkan::ResourceVersionAuthority version_authority_;
+        ::hgl::render::vulkan::BufferRangePool transform_index_pool_;
         uint32_t prepared_frame_ = UINT32_MAX;
         uint32_t next_id_ = 1u;
 
@@ -481,6 +490,8 @@ namespace hgl::ecs
         bool PublishMountCandidate(MountRecord &record, MountGeometryCandidate &candidate);
         void DiscardMountCandidate(MountGeometryCandidate &candidate);
         bool SyncMountRecord(MountRecord &record);
-        void RefreshMountRecordFromWorld(const ComponentRow::Identity &identity);
+        bool ResolveMountTransformBinding(MountRecord &record);
+        void RefreshMountVisibilityAndTransforms();
+        bool MountBoundsCulled(const MountRecord &record, const math::Frustum &frustum) const;
     };
 }

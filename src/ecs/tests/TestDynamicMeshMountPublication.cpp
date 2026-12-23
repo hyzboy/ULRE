@@ -117,21 +117,22 @@ int main()
               "re-enabled input attempts latest request");
 
         // Hidden pauses presentation only; it does not clear input or mark clear.
-        Check(pipeline.SetMountVisible(identity, false), "mount hidden");
+        world.Spatial().SetEntityVisible(identity.entity, false);
+        pipeline.RunBuild();
         Check(pipeline.GetMountStats(identity, st)
               && !st.visible && !st.drawable && st.pending_build
-              && st.cpu_vertex_count == 3u,
-              "hidden pauses presentation but keeps pending geometry");
-        pipeline.RunBuild();
-        Check(pipeline.GetMountStats(identity, st) && st.build_attempts == 3u,
-              "hide neither triggers a retry nor clears retry gating");
+              && st.cpu_vertex_count == 3u && st.build_attempts == 3u,
+              "hidden pauses presentation without retry or geometry change");
         pipeline.NotifyGeometryResourceStateChanged();
         pipeline.RunBuild();
         Check(pipeline.GetMountStats(identity, st)
               && st.build_attempts == 4u && !st.visible && st.pending_build,
               "hidden pending geometry builds on resource state change");
-        Check(pipeline.SetMountVisible(identity, true), "mount shown");
-        Check(pipeline.GetMountStats(identity, st) && st.visible, "show keeps record");
+        world.Spatial().SetEntityVisible(identity.entity, true);
+        pipeline.RunBuild();
+        Check(pipeline.GetMountStats(identity, st) && st.visible
+              && st.pending_build && st.build_attempts == 4u,
+              "show resumes without rebuilding geometry");
 
         // Full 64-bit request revisions are stored and compared without truncation.
         component->requested_revision = 0x100000005ull;
@@ -214,6 +215,9 @@ int main()
         // Same-entity immediate remount and old invalidation never touch the new mount.
         const ComponentRow::Identity old_identity = identity;
         entity->RemoveComponent<DynamicMeshComponent>();
+        DynamicMeshMountStats old_stats{}, new_stats{};
+        Check(!pipeline.GetMountStats(old_identity, old_stats),
+              "component observer removes old mount record synchronously");
         DynamicMeshComponent *replacement = entity->AddComponent<DynamicMeshComponent>();
         Check(replacement != nullptr, "remounted component exists");
         const ComponentRow::Identity new_identity = replacement ? replacement->GetIdentity(ComponentType::DynamicMesh)
@@ -222,15 +226,11 @@ int main()
         if (replacement)
             SetTriangle(replacement);
         Check(pipeline.ObserveMountedComponent(new_identity), "new mount observed");
-        Check(pipeline.HandleComponentMountInvalidated(old_identity),
-              "old mount invalidation matched its own record");
-        DynamicMeshMountStats old_stats{}, new_stats{};
-        Check(!pipeline.GetMountStats(old_identity, old_stats), "old identity record removed");
+        Check(!pipeline.HandleComponentMountInvalidated(old_identity),
+              "stale invalidation cannot match or remove the new mount");
         Check(pipeline.GetMountStats(new_identity, new_stats)
               && new_stats.exists && new_stats.mounted && new_stats.pending_build,
               "new mount unaffected by stale invalidation");
-        Check(!pipeline.HandleComponentMountInvalidated(old_identity),
-              "stale invalidation is not re-claimed by a newer mount");
 
         // Identity validation failure removes the record automatically.
         entity->DetachAllComponents();

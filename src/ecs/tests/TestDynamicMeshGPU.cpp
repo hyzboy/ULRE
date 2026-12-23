@@ -5,6 +5,8 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/components/DynamicMeshComponent.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
+#include<hgl/ecs/render/WorldDomainQuery.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
 #include<hgl/time/Time.h>
@@ -893,6 +895,12 @@ int main()
             ok = Check(mounted != nullptr, "挂载组件创建失败") && ok;
             const ComponentRow::Identity mount_id = mounted
                 ? mounted->GetIdentity(ComponentType::DynamicMesh) : ComponentRow::Identity{};
+            const TransformID mount_transform_id = mounted_entity
+                ? world->Spatial().CreateTransform(mounted_entity->GetEntityID(), Mobility::Movable)
+                : INVALID_TRANSFORM_ID;
+            TransformAccessor mount_transform = world->Spatial().GetTransform(mount_transform_id);
+            ok = Check(IsValidTransformID(mount_transform_id) && mount_transform.IsValid(),
+                       "挂载宿主变换创建失败") && ok;
             ok = Check(mounted && SetMountTriangle(mounted, false) == DynamicMeshStatus::Ok
                        && pipeline->ObserveMountedComponent(mount_id),
                        "挂载动态网格输入失败") && ok;
@@ -903,13 +911,92 @@ int main()
             auto *first_mount_version = DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id);
             ok = Check(pipeline->GetMountStats(mount_id, mstats)
                        && mstats.published_revision == 2u && mstats.requested_revision == 2u
-                       && mstats.drawable && mstats.last_sync_ok && mstats.build_attempts == 1u
-                       && first_mount_version != nullptr,
+                       && mstats.drawable && mstats.transform_bound && mstats.last_sync_ok
+                       && mstats.build_attempts == 1u && first_mount_version != nullptr,
                        "挂载记录首版发布失败") && ok;
             if (ok)
                 ok = Check(ScanPixels(target, pixels), "挂载首帧读回失败") && ok;
             ok = Check(pixels.dominant_red > 20u && pixels.dominant_green == 0u,
                        "挂载首版必须绘制红色三角形") && ok;
+
+            DomainMountStatus domain_status = world->QueryDomainMount(
+                mounted_entity->GetEntityID(), ComponentType::DynamicMesh);
+            ok = Check(domain_status.state == DomainMountState::Published
+                       && domain_status.reason == DomainQueryReason::None
+                       && domain_status.record_exists && domain_status.drawable
+                       && !domain_status.dirty
+                       && domain_status.requested_revision == 2u
+                       && domain_status.published_revision == 2u
+                       && domain_status.pipeline_revision == 2u,
+                       "域查询必须读取同代真实挂载记录") && ok;
+
+            // 移动只更新变换绑定与剔除，不得重建几何五成员或上传新版本。
+            DynamicMeshPipelineStats pipe_before_move{};
+            pipeline->GetPipelineStats(pipe_before_move);
+            const uint64_t geometry_creations_before_move = pipe_before_move.version_buffer_creations;
+            const uint64_t geometry_attempts_before_move = mstats.build_attempts;
+            mount_transform.SetLocalPosition(glm::vec3(20.0f, 0.0f, 0.0f));
+            if (ok)
+                ok = RenderFrame() && ok;
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.culled && mstats.drawable && mstats.transform_bound
+                       && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) == first_mount_version
+                       && mstats.build_attempts == geometry_attempts_before_move,
+                       "宿主移动必须更新逐视图剔除且保留同版本") && ok;
+            pipeline->GetPipelineStats(pipe_before_move);
+            ok = Check(pipe_before_move.version_buffer_creations == geometry_creations_before_move,
+                       "宿主移动不得创建/上传几何成员") && ok;
+
+            mount_transform.SetLocalPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+            if (ok)
+                ok = RenderFrame() && ok;
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && !mstats.culled && mstats.drawable
+                       && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) == first_mount_version
+                       && mstats.build_attempts == geometry_attempts_before_move,
+                       "移动回视锥只恢复可见性不得重建版本") && ok;
+
+            // 父级隐藏继承到挂载；隐藏/恢复只撤销或恢复呈现，不触碰几何版本。
+            Entity *parent_entity = world->CreateEntity<Entity>("DynamicMeshMountParent");
+            const TransformID parent_transform_id = parent_entity
+                ? world->Spatial().CreateTransform(parent_entity->GetEntityID(), Mobility::Static)
+                : INVALID_TRANSFORM_ID;
+            ok = Check(parent_entity && IsValidTransformID(parent_transform_id),
+                       "挂载宿主父实体创建失败") && ok;
+            if (ok)
+                mount_transform.SetParent(parent_transform_id);
+            if (ok)
+                ok = RenderFrame() && ok;
+            if (ok)
+            {
+                world->Spatial().SetEntityVisible(parent_entity->GetEntityID(), false);
+                ok = RenderFrame() && ok;
+            }
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && !mstats.visible && !mstats.drawable
+                       && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) == first_mount_version
+                       && mstats.build_attempts == geometry_attempts_before_move,
+                       "父级隐藏必须暂停挂载呈现且不重建几何") && ok;
+            domain_status = world->QueryDomainMount(
+                mounted_entity->GetEntityID(), ComponentType::DynamicMesh);
+            ok = Check(domain_status.state == DomainMountState::Published
+                       && domain_status.record_exists && !domain_status.drawable
+                       && !domain_status.dirty
+                       && domain_status.published_revision == 2u,
+                       "隐藏只影响旧版 drawable，不影响已完成请求状态") && ok;
+            if (ok)
+            {
+                world->Spatial().SetEntityVisible(parent_entity->GetEntityID(), true);
+                ok = RenderFrame() && ok;
+            }
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.visible && mstats.drawable
+                       && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) == first_mount_version
+                       && mstats.build_attempts == geometry_attempts_before_move,
+                       "父级恢复可见必须恢复挂载呈现且不重建几何") && ok;
+            pipeline->GetPipelineStats(pipe_before_move);
+            ok = Check(pipe_before_move.version_buffer_creations == geometry_creations_before_move,
+                       "隐藏恢复不得创建/上传几何成员") && ok;
 
             // 资源失败保留旧完整版本与最新失败原因；无状态变化不重复重试。
             if (ok)
@@ -997,6 +1084,14 @@ int main()
                        && !mstats.drawable && mstats.cpu_vertex_count == 0u
                        && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) == nullptr,
                        "合法清空必须立即撤销挂载呈现") && ok;
+            domain_status = world->QueryDomainMount(
+                mounted_entity->GetEntityID(), ComponentType::DynamicMesh);
+            ok = Check(domain_status.state == DomainMountState::Published
+                       && domain_status.reason == DomainQueryReason::EmptyInput
+                       && domain_status.record_exists && !domain_status.drawable
+                       && !domain_status.dirty
+                       && domain_status.published_revision == clear_revision,
+                       "空集必须报告 EmptyInput 且不可绘制") && ok;
             for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
             {
                 if (!RenderFrame())
@@ -1025,6 +1120,12 @@ int main()
                        && mstats.requested_revision == retain_revision
                        && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) == nullptr,
                        "禁用必须撤销呈现并保留作者输入") && ok;
+            domain_status = world->QueryDomainMount(
+                mounted_entity->GetEntityID(), ComponentType::DynamicMesh);
+            ok = Check(domain_status.state == DomainMountState::Disabled
+                       && domain_status.reason == DomainQueryReason::Disabled
+                       && !domain_status.drawable,
+                       "禁用挂载在域查询中报告 Disabled") && ok;
             if (ok)
             {
                 mounted->enabled = true;
@@ -1037,6 +1138,13 @@ int main()
                        && mstats.drawable && mstats.build_attempts >= 2u
                        && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) != nullptr,
                        "禁用保留输入恢复后必须重建可绘制版本") && ok;
+            domain_status = world->QueryDomainMount(
+                mounted_entity->GetEntityID(), ComponentType::DynamicMesh);
+            ok = Check(domain_status.state == DomainMountState::Published
+                       && domain_status.record_exists && domain_status.drawable
+                       && !domain_status.dirty
+                       && domain_status.published_revision == retain_revision,
+                       "恢复后域查询必须反映真实发布记录") && ok;
 
             // 卸载撤销全部挂载状态并归还 GPU 版本。
             if (mounted)

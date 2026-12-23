@@ -56,8 +56,8 @@ namespace
               && !caps.systems_present && !caps.systems_enabled
               && caps.required_system_count == 2u
               && caps.assembly == DomainAssemblyState::NotAssembled
-              && !caps.mount_record_observable,
-              "DynamicMesh capability starts unassembled before any mount");
+              && caps.mount_record_observable,
+              "DynamicMesh capability starts unassembled and mounts are observable");
 
         RenderGroupStatus group = world.QueryRenderGroup(SystemGroupID::DynamicMesh);
         Check(group.valid && group.group == SystemGroupID::DynamicMesh
@@ -84,8 +84,8 @@ namespace
               && caps.required_system_count == 2u && caps.enabled_required_system_count == 2u
               && caps.group_tracked_system_count == 2u
               && caps.group_enabled_tracked_system_count == 2u
-              && !caps.mount_record_observable,
-              "DynamicMesh group installs on mount and remains record-unobservable");
+              && caps.mount_record_observable,
+              "DynamicMesh group installs on mount with observable mount records");
 
         group = world.QueryRenderGroup(SystemGroupID::DynamicMesh);
         Check(group.installed && group.active && group.component_count == 1u
@@ -99,14 +99,14 @@ namespace
 
         DomainMountStatus status = world.QueryDomainMount(entity_id, ComponentType::DynamicMesh);
         Check(status.state == DomainMountState::Pending
-              && status.reason == DomainQueryReason::None
+              && status.reason == DomainQueryReason::EmptyInput
               && status.assembly == DomainAssemblyState::Assembled
               && status.has_mount && status.identity == first_identity
               && !status.record_exists && !status.drawable && status.dirty
               && status.requested_revision == 1u && status.published_revision == 0u
               && status.vertex_count == 0u && status.index_count == 0u
               && status.source_status == static_cast<uint8_t>(scene::DynamicMeshStatus::Ok),
-              "DynamicMesh fresh mount is Pending with component metadata");
+              "DynamicMesh fresh mount reports Pending before any real record exists");
 
         DomainMountQuery query{};
         query.entity = entity_id;
@@ -145,11 +145,12 @@ namespace
               "DynamicMesh valid Set after failure accepted");
         component->published_revision = component->requested_revision;
         status = world.QueryDomainMount(entity_id, ComponentType::DynamicMesh);
-        Check(status.state == DomainMountState::Published
-              && !status.dirty && status.reason == DomainQueryReason::None
-              && status.published_revision == 3u
+        Check(status.state == DomainMountState::Pending
+              && status.dirty && status.reason == DomainQueryReason::None
+              && status.published_revision == 0u && !status.record_exists && !status.drawable
+              && status.requested_revision == 3u
               && status.source_status == static_cast<uint8_t>(scene::DynamicMeshStatus::Ok),
-              "DynamicMesh publication metadata reports Published");
+              "component metadata cannot fake a published mount record");
 
         component->enabled = false;
         status = world.QueryDomainMount(entity_id, ComponentType::DynamicMesh);

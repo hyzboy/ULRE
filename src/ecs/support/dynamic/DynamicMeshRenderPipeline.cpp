@@ -2,6 +2,8 @@
 #include<hgl/ecs/components/DynamicMeshComponent.h>
 #include<hgl/ecs/core/ECSCoreContext.h>
 #include<hgl/ecs/render/SystemGroupPolicy.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
+#include<hgl/ecs/support/transform/TransformID.h>
 #include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
@@ -85,10 +87,14 @@ namespace hgl::ecs
     DynamicMeshRenderPipeline::DynamicMeshRenderPipeline(ECSContext *context)
         : context_(context)
     {
+        if(context_)
+            context_->AddComponentMountObserver(this);
     }
 
     DynamicMeshRenderPipeline::~DynamicMeshRenderPipeline()
     {
+        if(context_)
+            context_->RemoveComponentMountObserver(this);
         Shutdown();
 
         if(shutdown_deferred_)
@@ -379,6 +385,11 @@ namespace hgl::ecs
         return true;
     }
 
+    bool DynamicMeshRenderPipeline::OnComponentMountInvalidated(const ComponentRow::Identity &identity)
+    {
+        return HandleComponentMountInvalidated(identity);
+    }
+
     bool DynamicMeshRenderPipeline::GetMountStats(const ComponentRow::Identity &identity, DynamicMeshMountStats &out) const
     {
         const MountRecord *record = FindMountRecord(identity);
@@ -390,10 +401,12 @@ namespace hgl::ecs
         out.mounted = record->mounted;
         out.enabled = record->enabled;
         out.visible = record->visible;
-        out.drawable = record->mounted && record->enabled && record->visible && record->current && record->drawable;
+        out.drawable = record->mounted && record->enabled && record->visible
+            && record->current && record->drawable && record->transform_bound;
         out.culled = record->culled;
         out.pending_build = record->pending_build;
         out.retry_waiting = record->retry_waiting;
+        out.transform_bound = record->transform_bound;
         out.last_sync_ok = record->last_sync_ok;
         out.last_status = record->last_status;
         out.last_failure = record->last_failure;
@@ -641,6 +654,19 @@ namespace hgl::ecs
             device_ = gc->GetDevice();
         if(!device_)
             return false;
+
+        ::hgl::render::vulkan::BufferRangePoolConfig transform_pool_config;
+        transform_pool_config.initial_block_bytes = 4096ull;
+        transform_pool_config.max_total_bytes = 1024ull * 1024ull;
+        transform_pool_config.max_ranges = 1024u;
+        transform_pool_config.alignment = 16u;
+        if(!transform_index_pool_.Init(device_, transform_pool_config,
+                                       "ECS:DynamicMesh:TransformIndexPool"))
+        {
+            MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] 无法初始化变换索引范围池");
+            Shutdown();
+            return false;
+        }
 
         ShaderProgramManager *mat_mgr = gc->GetMaterialManager();
         if(!mat_mgr)
@@ -1798,6 +1824,109 @@ namespace hgl::ecs
         return true;
     }
 
+    bool DynamicMeshRenderPipeline::ResolveMountTransformBinding(MountRecord &record)
+    {
+        record.transform_binding = TransformReadBinding{};
+        record.transform_bound = false;
+        if(!context_ || !transform_index_pool_.IsReady())
+            return false;
+
+        const TransformID transform_id = context_->Spatial().GetTransformID(record.identity.entity);
+        TransformID handles[1];
+        const TransformID *handle_ptr = nullptr;
+        uint32_t handle_count = 0u;
+        bool allow_identity = false;
+        if(IsValidTransformID(transform_id))
+        {
+            handles[0] = transform_id;
+            handle_ptr = handles;
+            handle_count = 1u;
+        }
+        else
+        {
+            allow_identity = true;
+        }
+
+        AnsiString reason;
+        if(!ResolveTransformReadBinding(*context_, transform_index_pool_,
+                                        handle_ptr, handle_count, 0u, allow_identity,
+                                        record.transform_binding, reason))
+            return false;
+        record.transform_bound = record.transform_binding.IsValid();
+        return record.transform_bound;
+    }
+
+    void DynamicMeshRenderPipeline::RefreshMountVisibilityAndTransforms()
+    {
+        if(!context_)
+            return;
+
+        context_->ForEachAliveEntity([this](const Entity *entity)
+        {
+            if(!entity)
+                return;
+            const DynamicMeshComponent *component = entity->GetComponent<DynamicMeshComponent>();
+            if(!component)
+                return;
+            ObserveMountedComponent(component->GetIdentity(ComponentType::DynamicMesh));
+        });
+
+        for(int i = mount_records_.GetCount() - 1; i >= 0; --i)
+        {
+            MountRecord *record = mount_records_[i];
+            if(!record)
+                continue;
+            const ComponentRow::Identity identity = record->identity;
+            if(!context_->IsComponentIdentityCurrent<DynamicMeshComponent>(identity))
+                HandleComponentMountInvalidated(identity);
+        }
+
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            MountRecord *record = mount_records_[i];
+            if(!record || !record->mounted)
+                continue;
+            const EntityID entity_id = record->identity.entity;
+            const bool visible = context_->Spatial().IsEntityVisible(entity_id)
+                && !context_->Spatial().IsEntityMainPassSuppressed(entity_id);
+            SetMountVisible(record->identity, visible);
+            if(transform_index_pool_.IsReady())
+                ResolveMountTransformBinding(*record);
+        }
+        if(transform_index_pool_.IsReady())
+            transform_index_pool_.Collect();
+    }
+
+    bool DynamicMeshRenderPipeline::MountBoundsCulled(const MountRecord &record, const math::Frustum &frustum) const
+    {
+        if(!record.current)
+            return true;
+
+        const BoundingVolumes &bv = record.current->bounds;
+        if(!bv.aabb.IsValid())
+            return false;
+
+        math::Vector3f center = bv.bsphere.center;
+        float radius = bv.bsphere.radius;
+        if(context_)
+        {
+            const TransformAccessor transform =
+                context_->Spatial().GetTransformByEntity(record.identity.entity);
+            if(transform.IsValid())
+            {
+                const glm::mat4 world = transform.GetWorldMatrix();
+                const glm::vec4 wc = world * glm::vec4(center.x, center.y, center.z, 1.0f);
+                center = math::Vector3f(wc.x, wc.y, wc.z);
+                const float sx = glm::length(glm::vec3(world[0]));
+                const float sy = glm::length(glm::vec3(world[1]));
+                const float sz = glm::length(glm::vec3(world[2]));
+                const float scale = (sx > sy ? (sx > sz ? sx : sz) : (sy > sz ? sy : sz));
+                radius *= scale;
+            }
+        }
+        return frustum.SphereIn(center, radius) == math::Frustum::Scope::OUTSIDE;
+    }
+
     bool DynamicMeshRenderPipeline::SyncMountRecord(MountRecord &record)
     {
         if(!MountRecordNeedsBuild(record))
@@ -1832,16 +1961,9 @@ namespace hgl::ecs
         if(shutdown_requested_)
             return;
 
-        // Refresh mounted records before any GPU early-out: identity, enabled,
-        // clear, and the latest request must be observed even with no geometry to build.
-        for(int i = mount_records_.GetCount() - 1; i >= 0; --i)
-        {
-            MountRecord *record = mount_records_[i];
-            if(!record)
-                continue;
-            const ComponentRow::Identity identity = record->identity;
-            ObserveMountedComponent(identity);
-        }
+        // Mount scan, invalidation, hierarchy visibility and transform resolution must
+        // run before any geometry early-out so movement/hide/show never upload geometry.
+        RefreshMountVisibilityAndTransforms();
 
         bool need_gpu = false;
         for(int i = 0; i < records_.GetCount(); ++i)
@@ -1894,6 +2016,10 @@ namespace hgl::ecs
             }
             return;
         }
+
+        // Initialization creates the transform index pool after the earlier scan;
+        // resolve mount bindings now so the first published version can draw this frame.
+        RefreshMountVisibilityAndTransforms();
 
         uint64 profile_dirty_records = 0;
         for(int i = 0; i < records_.GetCount(); ++i)
@@ -2013,17 +2139,13 @@ namespace hgl::ecs
 
             record->culled = false;
             if(!record->mounted || !record->enabled || !record->visible
-             || !record->current || !record->drawable)
+             || !record->current || !record->drawable || !record->transform_bound)
                 continue;
 
-            const BoundingVolumes &bv = record->current->bounds;
-            if(frustum_valid && bv.aabb.IsValid())
+            if(frustum_valid && MountBoundsCulled(*record, frustum))
             {
-                if(frustum.SphereIn(bv.bsphere.center, bv.bsphere.radius) == math::Frustum::Scope::OUTSIDE)
-                {
-                    record->culled = true;
-                    continue;
-                }
+                record->culled = true;
+                continue;
             }
 
             any_candidate = true;
@@ -2079,7 +2201,9 @@ namespace hgl::ecs
 
         uint64 profile_draw_count = 0;
         uint64 profile_draw_groups = 0;
-        const auto draw_version = [&](Version *version, const uint64_t sort_id) -> void
+        const auto draw_version = [&](Version *version, const uint64_t sort_id,
+                                      const bool raw_transform, const uint64_t raw_l2w,
+                                      const uint64_t raw_l2w_index) -> void
         {
             if(!version)
                 return;
@@ -2111,8 +2235,9 @@ namespace hgl::ecs
                     }
                     used =
                         record_shared_use(draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count", 0u)
-                     && record_shared_use(identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w", 1u)
-                     && record_shared_use(identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index", 2u);
+                     && (raw_transform
+                         || (record_shared_use(identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w", 1u)
+                             && record_shared_use(identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index", 2u)));
                 }
                 else
                 {
@@ -2123,8 +2248,9 @@ namespace hgl::ecs
                      && detail::RecordBufferReadUse(cmd, version->command_buffer->GetResourceIdentity(), "DynamicMesh:draw-command")
                      && detail::RecordBufferReadUse(cmd, version->task_buffer->GetResourceIdentity(), "DynamicMesh:task-indirect")
                      && record_shared_use(draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count", 0u)
-                     && record_shared_use(identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w", 1u)
-                     && record_shared_use(identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index", 2u);
+                     && (raw_transform
+                         || (record_shared_use(identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w", 1u)
+                             && record_shared_use(identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index", 2u)));
                 }
             }
             if(!used)
@@ -2138,20 +2264,35 @@ namespace hgl::ecs
                 profile::RenderProfileScope record_scope(profile_runtime,
                     profile::RenderProfileMetric::ElementRecord, record_context);
 
-                scene::PushRootAddresses(cmd,
-                                         device_,
-                                         material_->GetPipelineLayout(),
-                                         addr_global,
-                                         addr_world,
-                                         command_gpu,
-                                         l2w_gpu,
-                                         l2w_index_gpu,
-                                         nullptr,
-                                         0u,
-                                         nullptr,
-                                         nullptr,
-                                         nullptr,
-                                         active_cam_row);
+                if(raw_transform)
+                {
+                    scene::PushRootAddressesWithRawTransform(cmd,
+                                                             device_,
+                                                             material_->GetPipelineLayout(),
+                                                             addr_global,
+                                                             addr_world,
+                                                             command_gpu,
+                                                             raw_l2w,
+                                                             raw_l2w_index,
+                                                             active_cam_row);
+                }
+                else
+                {
+                    scene::PushRootAddresses(cmd,
+                                             device_,
+                                             material_->GetPipelineLayout(),
+                                             addr_global,
+                                             addr_world,
+                                             command_gpu,
+                                             l2w_gpu,
+                                             l2w_index_gpu,
+                                             nullptr,
+                                             0u,
+                                             nullptr,
+                                             nullptr,
+                                             nullptr,
+                                             active_cam_row);
+                }
 
                 cmd->DrawMeshTasksIndirectCount(task_gpu->GetVkDeviceBuffer(), 0,
                                                 count_gpu->GetVkDeviceBuffer(), 0, 1u);
@@ -2165,15 +2306,30 @@ namespace hgl::ecs
             Record *record = records_[i];
             if(!record || !record->active || !record->current || !record->drawable || record->culled)
                 continue;
-            draw_version(record->current, record->id);
+            draw_version(record->current, record->id, false, 0u, 0u);
         }
         for(int i = 0; i < mount_records_.GetCount(); ++i)
         {
             MountRecord *record = mount_records_[i];
             if(!record || !record->mounted || !record->enabled || !record->visible
-             || !record->current || !record->drawable || record->culled)
+             || !record->current || !record->drawable || record->culled
+             || !record->transform_bound)
                 continue;
-            draw_version(record->current, record->identity.generation);
+            if(!context_->IsComponentIdentityCurrent<DynamicMeshComponent>(record->identity))
+                continue;
+            const Entity *entity = context_->GetEntity(record->identity.entity);
+            const DynamicMeshComponent *component =
+                entity ? entity->GetComponent<DynamicMeshComponent>() : nullptr;
+            if(!component || !component->enabled
+             || !context_->Spatial().IsEntityVisible(record->identity.entity)
+             || context_->Spatial().IsEntityMainPassSuppressed(record->identity.entity))
+                continue;
+
+            uint64_t matrix_addr = 0u;
+            uint64_t index_addr = 0u;
+            if(!record->transform_binding.BindForRecord(*context_, cmd, matrix_addr, index_addr))
+                continue;
+            draw_version(record->current, record->identity.generation, true, matrix_addr, index_addr);
         }
 
         if(frame_telemetry_enabled_)
@@ -2226,6 +2382,7 @@ namespace hgl::ecs
             || identity_l2w_
             || identity_l2w_index_
             || draw_count_buffer_
+            || transform_index_pool_.IsReady()
             || retire_pump_activity_held_
             || !records_.IsEmpty()
             || !mount_records_.IsEmpty()
@@ -2337,6 +2494,22 @@ namespace hgl::ecs
         {
             shutdown_deferred_ = true;
             MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：共享缓冲身份注销未收敛，资源保留");
+            return;
+        }
+
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            if(mount_records_[i])
+            {
+                mount_records_[i]->transform_binding = TransformReadBinding{};
+                mount_records_[i]->transform_bound = false;
+            }
+        }
+        if(transform_index_pool_.IsReady()
+         && !transform_index_pool_.Shutdown(terminal_close_proof))
+        {
+            shutdown_deferred_ = true;
+            MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：变换索引范围证据未收敛，资源保留");
             return;
         }
 

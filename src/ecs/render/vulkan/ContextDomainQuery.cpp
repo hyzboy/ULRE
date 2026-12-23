@@ -85,7 +85,8 @@ namespace
         return DomainQueryReason::AssemblyIncomplete;
     }
 
-    void QueryDynamicMeshMount(const Entity &entity,
+    void QueryDynamicMeshMount(const ECSContext &world,
+                               const Entity &entity,
                                const ComponentRow::Identity &expected_identity,
                                const DomainCapabilities &caps,
                                DomainMountStatus &out)
@@ -109,12 +110,39 @@ namespace
         out.identity = identity;
         out.has_mount = true;
 
+        const DynamicMeshRenderPipeline *pipeline = nullptr;
+        if (const RenderPipelineBase *base = FindRegisteredPipeline(world, DynamicMeshRenderPipeline::kName))
+            pipeline = dynamic_cast<const DynamicMeshRenderPipeline *>(base);
+
+        DynamicMeshMountStats record{};
+        const bool have_record = pipeline && pipeline->GetMountStats(identity, record);
+
         out.requested_revision = component->requested_revision;
-        out.published_revision = component->published_revision;
         out.vertex_count = component->data.GetVertexCount();
         out.index_count = component->data.GetIndexCount();
         out.source_status = static_cast<uint8_t>(component->last_status);
-        out.dirty = component->published_revision < component->requested_revision;
+        out.record_exists = have_record;
+        if (have_record)
+        {
+            out.requested_revision = record.requested_revision;
+            out.published_revision = record.published_revision;
+            out.pipeline_revision = record.published_revision;
+            out.retirement_pending = record.retirement_pending;
+            out.drawable = record.drawable && record.transform_bound;
+            out.dirty = record.pending_build
+                || record.requested_revision != record.published_revision;
+            out.vertex_count = record.cpu_vertex_count;
+            out.index_count = record.cpu_index_count;
+            if (record.last_failure == DynamicMeshMountFailure::InvalidInput
+                && record.last_status != scene::DynamicMeshStatus::Ok)
+                out.source_status = static_cast<uint8_t>(record.last_status);
+        }
+        else
+        {
+            out.published_revision = 0u;
+            out.dirty = true;
+            out.drawable = false;
+        }
 
         if (caps.assembly != DomainAssemblyState::Assembled)
         {
@@ -123,29 +151,78 @@ namespace
             return;
         }
 
-        if (!component->enabled)
+        if (!component->enabled || (have_record && !record.enabled))
         {
             out.state = DomainMountState::Disabled;
             out.reason = DomainQueryReason::Disabled;
+            out.drawable = false;
             return;
         }
 
-        if (component->last_status != scene::DynamicMeshStatus::Ok)
+        if (component->last_status != scene::DynamicMeshStatus::Ok
+            || (have_record && record.last_failure == DynamicMeshMountFailure::InvalidInput))
         {
             out.state = DomainMountState::Failed;
-            out.reason = MapDynamicMeshStatus(component->last_status);
+            const scene::DynamicMeshStatus status =
+                component->last_status != scene::DynamicMeshStatus::Ok
+                    ? component->last_status : record.last_status;
+            out.reason = MapDynamicMeshStatus(status);
             return;
         }
 
-        if (component->published_revision != 0u
-            && component->published_revision >= component->requested_revision)
+        const bool empty_input = out.vertex_count == 0u && out.index_count == 0u;
+        if (empty_input)
+        {
+            out.drawable = false;
+            if (have_record && record.last_sync_ok
+                && record.last_failure == DynamicMeshMountFailure::None
+                && !record.pending_build
+                && record.published_revision == record.requested_revision)
+            {
+                out.state = DomainMountState::Published;
+                out.reason = DomainQueryReason::EmptyInput;
+                out.dirty = false;
+            }
+            else
+            {
+                out.state = DomainMountState::Pending;
+                out.reason = DomainQueryReason::EmptyInput;
+                out.dirty = true;
+            }
+            return;
+        }
+
+        if (!have_record)
+        {
+            out.state = DomainMountState::Pending;
+            out.drawable = false;
+            out.dirty = true;
+            return;
+        }
+
+        if (record.last_failure == DynamicMeshMountFailure::ResourceUnavailable
+            || record.last_failure == DynamicMeshMountFailure::NoInitialVersion)
+        {
+            out.state = DomainMountState::Pending;
+            out.reason = DomainQueryReason::WaitingResources;
+            out.dirty = true;
+            return;
+        }
+
+        if (record.last_sync_ok
+            && record.last_failure == DynamicMeshMountFailure::None
+            && !record.pending_build
+            && record.published_revision == record.requested_revision)
         {
             out.state = DomainMountState::Published;
+            out.reason = DomainQueryReason::None;
             out.dirty = false;
         }
         else
         {
             out.state = DomainMountState::Pending;
+            out.reason = DomainQueryReason::None;
+            out.dirty = true;
         }
     }
 
@@ -362,7 +439,7 @@ namespace hgl::ecs
         {
             case ComponentType::DynamicMesh:
                 out.supported = true;
-                out.mount_record_observable = false;
+                out.mount_record_observable = true;
                 out.pipeline_registered = FindRegisteredPipeline(*this, DynamicMeshRenderPipeline::kName) != nullptr;
                 ProbeRequiredSystem<DynamicMeshBuildSystem>(*this, required, present, enabled_required);
                 ProbeRequiredSystem<DynamicMeshRenderSystem>(*this, required, present, enabled_required);
@@ -468,7 +545,7 @@ namespace hgl::ecs
         }
 
         if (query.component_type == ComponentType::DynamicMesh)
-            QueryDynamicMeshMount(*entity, query.expected_identity, caps, out);
+            QueryDynamicMeshMount(*this, *entity, query.expected_identity, caps, out);
         else
             QuerySplineMeshMount(*this, *entity, query.component_type, query.expected_identity, caps, out);
 

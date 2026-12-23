@@ -121,4 +121,36 @@ namespace hgl::scene
 
         cmd->PushConstants(layout, &ra, sizeof(ra));
     }
+
+    /// Per-record callers that already registered raw BDA reads through a BufferRangePool
+    /// (for example TransformReadBinding) push those verified addresses directly instead of
+    /// deriving an address from an unrelated whole-buffer pointer.
+    inline void PushRootAddressesWithRawTransform(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+                                                  ::hgl::render::vulkan::Device *dev,
+                                                  const VkPipelineLayout layout,
+                                                  const uint64_t addr_global_addresses,
+                                                  const uint64_t addr_world_addresses,
+                                                  ::hgl::render::vulkan::GPUBuffer *mesh_draw_params,
+                                                  const uint64_t raw_l2w_address,
+                                                  const uint64_t raw_l2w_index_address,
+                                                  const uint32_t camera_row)
+    {
+        if (!cmd || !dev || !layout || raw_l2w_address == 0 || raw_l2w_index_address == 0
+            || (raw_l2w_address % 16u) != 0 || (raw_l2w_index_address % 16u) != 0)
+            return;
+
+        ::hgl::mtl::RootAddresses ra{};
+        ra.addr_global_addresses = addr_global_addresses;
+        ra.addr_world_addresses = addr_world_addresses;
+        if (mesh_draw_params)
+            ra.addr_batch_mesh_draw_params =
+                dev->GetBufferDeviceAddressAligned16(mesh_draw_params->GetVkDeviceBuffer());
+        ra.addr_l2w = raw_l2w_address;
+        ra.addr_l2w_index = raw_l2w_index_address;
+        ra.camera_row = camera_row;
+        ra.draw_pass_flags = static_cast<uint32_t>(
+            hgl::shader::contract::DrawPassFlag::EnableMeshletHiz);
+        ra.reference_camera_row = camera_row;
+        cmd->PushConstants(layout, &ra, sizeof(ra));
+    }
 }//namespace hgl::scene
