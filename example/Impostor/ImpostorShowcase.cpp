@@ -27,6 +27,10 @@
 //   IMP_BAKED_URI=<URI>          baked 模式的发布资产 URI（默认 imp:pack(res):impostor/FlightHelmet）
 //   IMP_EXPORT=1 / IMP_EXPORT_DIR=dir  生成快照后显式导出 PNG/TGA 与元数据
 //   IMP_FRAMES=N / IMP_SELFCHECK=1 / IMP_DUMP=tag / IMP_DUMP_FRAME=N  公共有界运行、自检与真实帧回读落盘钩子
+//   IMP_READY_FRAMES=N          自检等待目标就绪的帧期限（默认 240；超时或部分完成失败）
+//   IMP_SETTLE_FRAMES=N         目标就绪后继续稳定 N 帧再采样摘要（默认 2）
+//   自检目标条件：原模型流送就绪；实时生成 Ready 且快照视图 50/50 就绪（或预烘焙加载 Ready）；
+//   Billboard 批次/实例行已建立、当前方向实际绘制且选中/混合视图已就绪（Live 还要求 LOD 选中 Impostor）。
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/ecs/render/vulkan/Context.h>
@@ -213,13 +217,17 @@ class ImpostorShowcaseApp final : public ulre_example::ExampleAppBase
 public:
     ImpostorShowcaseApp()
     {
+        // 自检不使用固定第 8 帧：由 OnTick 等待生成/加载、视图与显示批次就绪，
+        // 稳定后再安装帧摘要钩子（见 CheckSelfCheckReadiness / UpdateSelfCheck）。
         SetupExampleConfig({
             "IMP",
             "impdump",
             "IMPSELF",
+            0xFFFFFFFFu,
             8,
-            8,
-            { 1280, 720, 0, 2, 0ull }
+            // Debug 像素锚：就绪(frame 13)后稳定 2 帧的 frame 15 实测，#1/#2 均为
+            // 0x6434A2C2873366A6；Release 按统一配置口径只钉尺寸/distinct 下限。
+            { 1280, 720, 0, 200, 0x6434A2C2873366A6ull }
         });
     }
 
@@ -295,6 +303,22 @@ private:
     AutoDelete<ImpostorAssetLoader> loader_;
     ImpostorAssetLoadState last_load_state_ = ImpostorAssetLoadState::Idle;
     bool load_failed_logged_ = false;
+
+    enum class SelfCheckReadiness : uint8_t
+    {
+        Waiting,
+        Ready,
+        Failed,
+    };
+
+    bool selfcheck_waiting_ = false;
+    bool selfcheck_hook_installed_ = false;
+    bool selfcheck_failed_ = false;
+    uint32_t selfcheck_ready_frame_ = 0u;
+    uint32_t selfcheck_ready_deadline_ = 240u;
+    uint32_t selfcheck_settle_frames_ = 2u;
+    uint32_t selfcheck_ready_views_ = 0u;
+    uint32_t selfcheck_selected_layer_ = 0u;
 
     float cam_dist_ = 3.0f;
     float cam_yaw_ = -90.0f;
@@ -1191,6 +1215,260 @@ private:
         }
     }
 
+    static void OnSelfCheckDigestComplete(void *user_data, bool passed)
+    {
+        static_cast<ImpostorShowcaseApp *>(user_data)->NotifyExampleSelfCheckResult(passed);
+    }
+
+    void FailSelfCheck(const AnsiString &reason)
+    {
+        if (selfcheck_failed_)
+            return;
+
+        selfcheck_failed_ = true;
+        NotifyExampleSelfCheckResult(false);
+        GLogError(u8"[%s] FAIL：%s", resolved_selfcheck_tag.c_str(), reason.c_str());
+        RequestExit(1);
+    }
+
+    SelfCheckReadiness CheckSelfCheckReadiness(AnsiString &reason)
+    {
+        reason.Clear();
+
+        if (forest_mode_)
+        {
+            reason = "森林模式自检尚未定义目标就绪判据";
+            return SelfCheckReadiness::Failed;
+        }
+
+        if (!model_ready_logged_)
+        {
+            if (model_failed_logged_ || (model_ref_ && model_ref_->failed_reported))
+            {
+                reason = "原模型加载失败";
+                return SelfCheckReadiness::Failed;
+            }
+            reason = "原模型尚未就绪（几何/材质流送未完成）";
+            return SelfCheckReadiness::Waiting;
+        }
+
+        if (mode_ == ShowMode::Baked)
+        {
+            if (!loader_)
+            {
+                reason = "预烘焙加载器未启动";
+                return SelfCheckReadiness::Failed;
+            }
+            if (last_load_state_ == ImpostorAssetLoadState::Failed)
+            {
+                reason = AnsiString("预烘焙加载失败 reason=") + ReasonName(loader_->GetReason());
+                return SelfCheckReadiness::Failed;
+            }
+            if (last_load_state_ != ImpostorAssetLoadState::Ready)
+            {
+                reason = AnsiString("预烘焙加载未完成 state=")
+                    + GetImpostorAssetLoadStateName(last_load_state_)
+                    + " channels=" + AnsiString::numberOf(loader_->GetReadyChannelCount())
+                    + "/" + AnsiString::numberOf(loader_->GetRequiredChannelCount());
+                return SelfCheckReadiness::Waiting;
+            }
+        }
+        else
+        {
+            if (!job_manager_ || live_job_id_ == 0u)
+            {
+                reason = "实时生成任务未提交";
+                return SelfCheckReadiness::Failed;
+            }
+
+            ImpostorJobInfo info{};
+            if (!job_manager_->GetJob(live_job_id_, info))
+            {
+                reason = "实时生成任务不可查询";
+                return SelfCheckReadiness::Waiting;
+            }
+            if (info.status == ImpostorStatus::Failed || info.status == ImpostorStatus::Cancelled)
+            {
+                reason = AnsiString("实时生成任务结束 status=") + GetImpostorStatusName(info.status)
+                    + " reason=" + ReasonName(info.reason);
+                return SelfCheckReadiness::Failed;
+            }
+            if (info.total_views == 0u || info.total_views != layer_count_)
+            {
+                reason = AnsiString("生成视图数与目标布局不一致 total=")
+                    + AnsiString::numberOf(info.total_views)
+                    + " expected=" + AnsiString::numberOf(layer_count_);
+                return SelfCheckReadiness::Failed;
+            }
+            if (info.status != ImpostorStatus::Ready
+                && spec_.strategy != ImpostorGenerationStrategy::OnDemand)
+            {
+                reason = AnsiString("实时生成尚未完成 status=") + GetImpostorStatusName(info.status)
+                    + " ready=" + AnsiString::numberOf(info.ready_views)
+                    + "/" + AnsiString::numberOf(info.total_views);
+                return SelfCheckReadiness::Waiting;
+            }
+            if (spec_.strategy != ImpostorGenerationStrategy::OnDemand
+                && (info.completed_views != info.total_views || info.ready_views != info.total_views))
+            {
+                reason = AnsiString("实时生成仅部分完成 completed=")
+                    + AnsiString::numberOf(info.completed_views)
+                    + " ready=" + AnsiString::numberOf(info.ready_views)
+                    + "/" + AnsiString::numberOf(info.total_views);
+                return SelfCheckReadiness::Failed;
+            }
+            if (!info.has_snapshot)
+            {
+                reason = "生成任务尚未发布快照";
+                return SelfCheckReadiness::Waiting;
+            }
+        }
+
+        if (!snapshot_ || !snapshot_->IsValid())
+        {
+            reason = "快照尚不可用或无效";
+            return SelfCheckReadiness::Waiting;
+        }
+
+        const uint32_t snapshot_layers = static_cast<uint32_t>(snapshot_->layout.views.GetCount());
+        if (layer_count_ == 0u || snapshot_layers != layer_count_)
+        {
+            reason = AnsiString("快照层数与目标布局不一致 layers=")
+                + AnsiString::numberOf(snapshot_layers)
+                + " expected=" + AnsiString::numberOf(layer_count_);
+            return SelfCheckReadiness::Failed;
+        }
+
+        const uint32_t ready_views = snapshot_->GetReadyViewCount();
+        if (spec_.strategy != ImpostorGenerationStrategy::OnDemand && ready_views != layer_count_)
+        {
+            reason = AnsiString("快照视图仅部分就绪 ready=")
+                + AnsiString::numberOf(ready_views)
+                + "/" + AnsiString::numberOf(layer_count_);
+            return SelfCheckReadiness::Failed;
+        }
+        if (ready_views == 0u)
+        {
+            reason = "快照无可用视图";
+            return SelfCheckReadiness::Waiting;
+        }
+
+        if (!batch_ || !batch_->IsValid() || batch_instance_ == UINT32_MAX)
+        {
+            reason = "Impostor 显示批次尚未建立";
+            return SelfCheckReadiness::Waiting;
+        }
+        if (static_cast<const ImpostorSnapshot *>(batch_->GetSnapshot())
+            != static_cast<const ImpostorSnapshot *>(snapshot_))
+        {
+            reason = "显示批次快照与最新快照不一致";
+            return SelfCheckReadiness::Waiting;
+        }
+
+        const ImpostorBillboardBatch::InstanceState *state = batch_->GetInstanceState(batch_instance_);
+        if (!state)
+        {
+            reason = "Impostor 显示实例行尚未建立";
+            return SelfCheckReadiness::Waiting;
+        }
+        if (!state->quad.draw_billboard)
+        {
+            reason = AnsiString("当前方向未绘制 Billboard fallback=")
+                + (state->fallback_to_model ? "1" : "0")
+                + " reason=" + ReasonName(state->reason);
+            return SelfCheckReadiness::Waiting;
+        }
+        if (state->quad.layer >= snapshot_layers || !snapshot_->IsViewReady(state->quad.layer))
+        {
+            reason = AnsiString("选中视图尚未就绪 layer=") + AnsiString::numberOf(state->quad.layer)
+                + "/" + AnsiString::numberOf(snapshot_layers);
+            return SelfCheckReadiness::Waiting;
+        }
+        for (uint32_t i = 0u; i < state->quad.blend_count && i < 3u; ++i)
+        {
+            const uint32_t layer = state->quad.blend_layers[i];
+            if (layer >= snapshot_layers || !snapshot_->IsViewReady(layer))
+            {
+                reason = AnsiString("混合视图尚未就绪 layer=") + AnsiString::numberOf(layer)
+                    + "/" + AnsiString::numberOf(snapshot_layers);
+                return SelfCheckReadiness::Waiting;
+            }
+        }
+
+        if (mode_ == ShowMode::Live)
+        {
+            if (!lod_ || !lod_->IsValid())
+            {
+                reason = "LOD 控制器尚未建立";
+                return SelfCheckReadiness::Waiting;
+            }
+            const ImpostorLodDecision &decision = lod_->GetDecision();
+            if (!decision.use_impostor)
+            {
+                reason = "LOD 当前选择原模型，未进入 Impostor 显示路径";
+                return SelfCheckReadiness::Waiting;
+            }
+        }
+
+        selfcheck_ready_views_ = ready_views;
+        selfcheck_selected_layer_ = state->quad.layer;
+        return SelfCheckReadiness::Ready;
+    }
+
+    void UpdateSelfCheck()
+    {
+        if (!selfcheck_waiting_ || selfcheck_hook_installed_ || selfcheck_failed_)
+            return;
+
+        const uint32_t frame = example_frame_seen;
+        AnsiString reason;
+        const SelfCheckReadiness status = CheckSelfCheckReadiness(reason);
+
+        if (status == SelfCheckReadiness::Failed)
+        {
+            FailSelfCheck(reason);
+            return;
+        }
+        if (status != SelfCheckReadiness::Ready)
+        {
+            selfcheck_ready_frame_ = 0u;
+            if (frame >= selfcheck_ready_deadline_)
+            {
+                AnsiString message = "就绪超时（期限 ";
+                message += AnsiString::numberOf(selfcheck_ready_deadline_);
+                message += " 帧）：";
+                message += reason;
+                FailSelfCheck(message);
+            }
+            return;
+        }
+
+        if (selfcheck_ready_frame_ == 0u)
+        {
+            selfcheck_ready_frame_ = frame;
+            GLogInfo(u8"[IMPSELF] 目标就绪 frame=%u layers=%u ready_views=%u batch=%u instance=%u layer=%u draw_billboard=1",
+                     frame, layer_count_, selfcheck_ready_views_,
+                     batch_ ? batch_->GetBatchIndex() : UINT32_MAX,
+                     batch_instance_, selfcheck_selected_layer_);
+        }
+
+        if (frame < selfcheck_ready_frame_ + selfcheck_settle_frames_)
+            return;
+
+        auto *srt = dynamic_cast<SwapchainRenderTarget *>(GetActiveRenderTarget());
+        if (!srt)
+        {
+            FailSelfCheck("当前渲染目标不是交换链，无法执行帧摘要自检");
+            return;
+        }
+
+        InstallFrameDigestHook(srt, example_config.expected_digest, resolved_selfcheck_tag.c_str(),
+                               &ImpostorShowcaseApp::OnSelfCheckDigestComplete, this);
+        selfcheck_hook_installed_ = true;
+        GLogInfo(u8"[IMPSELF] 稳定采样 frame=%u ready_frame=%u settle=%u",
+                 frame, selfcheck_ready_frame_, selfcheck_settle_frames_);
+    }
+
     void PerformExport()
     {
         if (!export_requested_ || export_done_ || !snapshot_ || !snapshot_->IsValid())
@@ -1310,6 +1588,12 @@ public:
         }
 
         BuildSpecFromEnv();
+        if (IsSelfCheckEnabled())
+        {
+            selfcheck_waiting_       = true;
+            selfcheck_ready_deadline_ = static_cast<uint32_t>(EnvInt("IMP_READY_FRAMES", 240, 1, 100000));
+            selfcheck_settle_frames_  = static_cast<uint32_t>(EnvInt("IMP_SETTLE_FRAMES", 2, 0, 60));
+        }
         EnsureEnvironment();
         if (!InitModelStreaming())
             return false;
@@ -1377,6 +1661,12 @@ public:
             UpdateLod();
         if (export_requested_ && !export_done_ && snapshot_ && !forest_mode_)
             PerformExport();
+    }
+
+    void OnTick(double) override
+    {
+        if (IsSelfCheckEnabled())
+            UpdateSelfCheck();
     }
 };
 

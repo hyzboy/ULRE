@@ -70,3 +70,11 @@ CSM 退出时材质程序 `CascadeShadowMap.AlphaTest` / `purpose=2` 曾留下 8
 `ExampleRunBase` 原先只按帧号安装摘要钩子并依赖帧预算 `RequestExit(0)`；启用自检但帧上限早于检查帧时（如 RTT 4 帧自检），检查从未执行却以 0 退出。现在自检启用即登记必需检查，摘要钩子只在真正得出 PASS/FAIL（或读回失败）时上报一次终态；同一帧的本地检查通过 `RequireExampleSelfCheck()` / `NotifyExampleSelfCheckResult()` 计入。`IsDestroy()` 退出边界要求全部必需检查实际完成且通过，否则锁存失败退出码并记录缺失项；未开启自检的普通定帧运行不产生检查要求。RTT 的离屏读回与固定帧主摘要现为同帧两项必需检查，MultiWindowRT 禁用基类固定摘要时由本地 `CheckWindows()` 上报结果。
 
 有界验证（Debug）：新增 `TestExampleSelfCheckGate` 纯逻辑回归 26 项断言全部通过，覆盖 4 帧预算早于检查帧失败、12 帧检查完成通过、帧上限与检查帧同帧、同帧多检查全部通过/一项失败、仅部分完成失败，以及失败后 `RequestExit(0)` 不清零退出码；`RTT_FRAMES=4 RTT_SELFCHECK=1` 退出 1（日志记录 `已完成 0/2`）且设备关闭为 `status=Closed`；`RTT_FRAMES=12 RTT_SELFCHECK=1` 两项检查均 PASS、退出 0，摘要与既有基线一致；`RTT_FRAMES=4`（无自检）退出 0；`MWR_FRAMES=8 MWR_SELFCHECK=1` 退出 1，`MWR_FRAMES=20 MWR_SELFCHECK=1` 本地自检通过、退出 0。Release 亦验证 RTT 4 帧自检退出 1、12 帧两项检查 PASS 并退出 0，门禁单测通过。以上仅为该配置下的定向验证，不代表全量 CTest 或完整构建矩阵。
+
+## 后续复核：Impostor 按就绪条件采样
+
+`ImpostorShowcase` 原先在第 8 帧固定读取摘要，而默认 50 层实时生成实际约在第 13 帧才发布完整快照并建立 Billboard 批次；同时期望摘要为零，Debug 必然失败而 Release 只按 `distinct>=2` 可能在不完整/回退画面下通过。
+
+现在自检不再使用基类固定帧钩子，而是逐帧验证目标条件：原模型流送就绪；实时生成任务 `Ready`、`total/completed/ready_views` 与目标布局一致且为 50 层，快照有效、层数一致、所需视图全部就绪（预烘焙模式则等待加载器 `Ready`）；Billboard 批次有效、绑定最新快照、实例行存在且当前方向 `draw_billboard=1`、选中与混合层均已就绪（Live 另要求 LOD 选择 Impostor）。条件满足后记录就绪帧，再等待 `IMP_SETTLE_FRAMES`（默认 2）帧才安装帧摘要钩子；`IMP_READY_FRAMES`（默认 240）内未就绪则超时失败，生成/加载失败或仅部分完成立即失败并输出具体原因。森林模式尚无目标就绪判据，自检明确失败而不假通过。Debug 摘要锚更新为就绪后 frame 15 两次连跑一致的 `0x6434A2C2873366A6`（1280x720、distinct>=200），不是固定第 8 帧或零摘要。
+
+有界验证：Debug/Release 各连续两次 `IMP_FRAMES=80 IMP_SELFCHECK=1` 均在 frame 13 就绪（layers=50 ready_views=50 batch=0 instance=0 layer=28 draw_billboard=1）、frame 15 采样，`[IMPSELF] PASS` 且退出 0、关闭为 `status=Closed`；Debug 摘要 `0x6434A2C2873366A6`（distinct=256、mean_luma=0.0872、max_luma=1.0），Release 按既有配置口径不钉像素、实测摘要 `0xC8938910B6809A44` 稳定且结构判据通过。Debug/Release 的 `IMP_READY_FRAMES=5 IMP_FRAMES=80 IMP_SELFCHECK=1` 均退出 1，日志明确报告 `就绪超时（期限 5 帧）：实时生成尚未完成 status=capturing ready=20/50` 并完成设备关闭。以上仅为该配置下的定向验证，不代表全量 CTest 或完整构建矩阵。
