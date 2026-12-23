@@ -224,22 +224,19 @@ public:
                 if (offscreen->GetRenderTarget())
                     offscreen->GetRenderTarget()->SetEnvironmentProfile(offscreen_env_profile);
 
-                // 离屏世界的主光：8:30 的方向/颜色 + 强度 ×4。离屏世界没有 LightSystem
-                // ⇒ 直接写它的**光源行**（行表归世界所有，不需要系统在场）。
                 if (auto *world = offscreen->GetWorld())
                 {
-                    if (auto *row = world->RenderData().Lights().Row(scene::kMainLightRowIndex))
-                    {
-                        scene::LightRow light = *row;
-
-                        light.direction_intensity = math::Vector4f(sun.direction.x, sun.direction.y, sun.direction.z, 4.0f);
-                        light.color_angle.x = sun.color.r;
-                        light.color_angle.y = sun.color.g;
-                        light.color_angle.z = sun.color.b;
-
-                        world->RenderData().Lights().SetRow(scene::kMainLightRowIndex, light);
-                    }
+                    auto light_system = world->GetSystem<LightSystem>();
+                    if (!light_system)
+                        light_system = world->RegisterSystem<LightSystem>();
+                    if (!light_system)
+                        return LogStageFail("OffscreenPass::Init", "subworld LightSystem unavailable");
+                    light_system->SetMainLightTime(8.0f, 30.0f, 0.0f);
+                    light_system->SetMainLightColor(Color4f(sun.color.r, sun.color.g, sun.color.b, 1.0f));
+                    light_system->SetMainLightIntensity(4.0f);
                 }
+                else
+                    return LogStageFail("OffscreenPass::Init", "subworld missing");
             }
         }
 
