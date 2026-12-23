@@ -13,6 +13,7 @@ namespace hgl::ecs
         Removed,
         NotInitialized,
         InvalidProxy,
+        UnsupportedTransform,
         ShapeCreationFailed,
         BodyCreationFailed,
     };
@@ -30,6 +31,7 @@ namespace hgl::ecs
         case CollisionProxyApplyResult::Removed: return "Removed";
         case CollisionProxyApplyResult::NotInitialized: return "NotInitialized";
         case CollisionProxyApplyResult::InvalidProxy: return "InvalidProxy";
+        case CollisionProxyApplyResult::UnsupportedTransform: return "UnsupportedTransform";
         case CollisionProxyApplyResult::ShapeCreationFailed: return "ShapeCreationFailed";
         case CollisionProxyApplyResult::BodyCreationFailed: return "BodyCreationFailed";
         }

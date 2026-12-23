@@ -1270,6 +1270,8 @@ if(ULRE_ENABLE_JOLT)
         LIBS Jolt::Jolt)
     add_ecs_test(TestCollisionProxySink tests/TestCollisionProxySink.cpp
         LIBS Jolt::Jolt)
+    add_ecs_test(TestJoltHostScale tests/TestJoltHostScale.cpp
+        LIBS Jolt::Jolt)
 
     # 范例 1~4 场景层（PhysicsScenarios）的无头数值验证：堆叠/斜坡滑滚/运动学平台/射线与传感器
     add_ecs_test(TestPhysicsScenarios tests/TestPhysicsScenarios.cpp
@@ -3770,6 +3772,14 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(
             TestCollisionProxySink
+            PROPERTIES LABELS "ecs;physics" TIMEOUT 120)
+
+        add_test(
+            NAME TestJoltHostScale
+            COMMAND TestJoltHostScale
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestJoltHostScale
             PROPERTIES LABELS "ecs;physics" TIMEOUT 120)
 
         add_test(

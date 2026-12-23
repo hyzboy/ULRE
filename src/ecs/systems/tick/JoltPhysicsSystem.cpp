@@ -3,6 +3,9 @@
 #include <hgl/ecs/core/ECSCoreContext.h>
 #include <hgl/ecs/support/spatial/WorldSpatialState.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
+#include <hgl/ecs/support/spline/SplineCollisionSystem.h>
+#include <hgl/type/UnorderedMap.h>
+#include <hgl/util/hash/FNV1a.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 
@@ -31,6 +34,7 @@
 #include <unordered_set>
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 
 namespace hgl::ecs
 {
@@ -196,9 +200,145 @@ namespace hgl::ecs
         return EntityID(static_cast<uint32_t>(val >> 16), static_cast<uint16_t>(val & 0xFFFF));
     }
 
+    struct SplineHostTransform
+    {
+        bool has_transform = false;
+        bool valid = true;
+        glm::vec3 position = glm::vec3(0.0f);
+        glm::quat rotation = glm::identity<glm::quat>();
+        glm::vec3 scale = glm::vec3(1.0f);
+    };
+
+    static bool NearlyEqual(const float a, const float b)
+    {
+        return std::fabs(a - b) <= 1e-5f * std::max(1.0f, std::max(std::fabs(a), std::fabs(b)));
+    }
+
+    static bool SameVec3(const glm::vec3 &a, const glm::vec3 &b)
+    {
+        return NearlyEqual(a.x, b.x) && NearlyEqual(a.y, b.y) && NearlyEqual(a.z, b.z);
+    }
+
+    static bool SameQuat(const glm::quat &a, const glm::quat &b)
+    {
+        const float dot = glm::dot(glm::normalize(a), glm::normalize(b));
+        return std::fabs(std::fabs(dot) - 1.0f) <= 1e-4f;
+    }
+
+    static bool ResolveSplineHostTransform(const WorldSpatialState *spatial,
+                                           const EntityID entity_id,
+                                           SplineHostTransform &out)
+    {
+        out = SplineHostTransform{};
+        if (!spatial)
+            return true;
+
+        const TransformAccessor transform = const_cast<WorldSpatialState *>(spatial)->GetTransformByEntity(entity_id);
+        if (!transform.IsValid())
+            return true;
+
+        out.has_transform = true;
+        const glm::mat4 world = transform.GetWorldMatrix();
+        for (int column = 0; column < 4; ++column)
+            for (int row = 0; row < 4; ++row)
+                if (!std::isfinite(world[column][row]))
+                {
+                    out.valid = false;
+                    return false;
+                }
+
+        const glm::vec3 c0(world[0]);
+        const glm::vec3 c1(world[1]);
+        const glm::vec3 c2(world[2]);
+        const float l0 = glm::length(c0);
+        const float l1 = glm::length(c1);
+        const float l2 = glm::length(c2);
+        if (!(l0 > 1e-5f) || !(l1 > 1e-5f) || !(l2 > 1e-5f)
+            || !std::isfinite(l0) || !std::isfinite(l1) || !std::isfinite(l2))
+        {
+            out.valid = false;
+            return false;
+        }
+
+        const float scale = (l0 + l1 + l2) / 3.0f;
+        const float linear_tolerance = 1e-4f * scale;
+        const float ortho_tolerance = 1e-4f * l0 * l1;
+        const float det = glm::dot(c0, glm::cross(c1, c2));
+        if (std::fabs(l0 - l1) > linear_tolerance
+            || std::fabs(l0 - l2) > linear_tolerance
+            || std::fabs(l1 - l2) > linear_tolerance
+            || std::fabs(glm::dot(c0, c1)) > ortho_tolerance
+            || std::fabs(glm::dot(c0, c2)) > 1e-4f * l0 * l2
+            || std::fabs(glm::dot(c1, c2)) > 1e-4f * l1 * l2
+            || det <= 0.0f)
+        {
+            out.valid = false;
+            return false;
+        }
+
+        out.position = glm::vec3(world[3]);
+        out.rotation = transform.GetWorldRotation();
+        out.scale = glm::vec3(scale);
+        return true;
+    }
+
+    static bool ProxyHasSplineBodies(const ModelCollisionProxyComponent *proxy)
+    {
+        if (!proxy)
+            return false;
+        for (uint32_t i = 0; i < proxy->GetBodyCount(); ++i)
+        {
+            const ModelCollisionBody *body = proxy->GetBody(i);
+            if (body && SplineCollisionSystem::IsSplineOwnedBody(*body))
+                return true;
+        }
+        return false;
+    }
+
+    static uint64_t ComputeProxyShapeGeneration(const ModelCollisionProxyComponent &proxy)
+    {
+        hgl::hash::FNV1aHasher64 hash;
+        hash << proxy.template_id;
+        const uint32_t body_count = proxy.GetBodyCount();
+        hash << body_count;
+        for (uint32_t i = 0; i < body_count; ++i)
+        {
+            const ModelCollisionBody *body = proxy.GetBody(i);
+            if (!body)
+                continue;
+            const uint8_t shape = static_cast<uint8_t>(body->shape);
+            hash << shape;
+            hash << body->local_center.x << body->local_center.y << body->local_center.z;
+            hash << body->half_extents.x << body->half_extents.y << body->half_extents.z;
+            hash << body->local_rotation.x << body->local_rotation.y << body->local_rotation.z;
+            hash << body->radius << body->half_height;
+            hash << body->hull_vertex_offset << body->hull_vertex_count;
+            hash << body->collision_flags;
+            if (body->shape == ModelCollisionShape::ConvexHull)
+            {
+                const math::Vector3f *verts = proxy.GetHullVertices(i);
+                if (verts)
+                {
+                    for (uint32_t v = 0; v < body->hull_vertex_count; ++v)
+                        hash << verts[v].x << verts[v].y << verts[v].z;
+                }
+            }
+        }
+        return static_cast<uint64_t>(hash);
+    }
+
     // =========================================================================
     // JoltPhysicsSystem::Impl 内部封装
     // =========================================================================
+
+    struct AppliedCollisionShapeState
+    {
+        uint64_t shape_generation = 0u;
+        glm::vec3 applied_scale = glm::vec3(1.0f);
+        glm::vec3 applied_position = glm::vec3(0.0f);
+        glm::quat applied_rotation = glm::identity<glm::quat>();
+        uint32_t body_id = 0xFFFFFFFFu;
+    };
 
     class JoltPhysicsSystem::Impl
     {
@@ -209,6 +349,7 @@ namespace hgl::ecs
         ObjectVsBroadPhaseLayerFilterImpl object_vs_broadphase_layer_filter;
         ObjectLayerPairFilterImpl object_layer_pair_filter;
         std::unique_ptr<JPH::PhysicsSystem> physics_system;
+        hgl::UnorderedMap<uint64_t, AppliedCollisionShapeState> applied_shapes;
 
         Impl()
         {
@@ -244,6 +385,7 @@ namespace hgl::ecs
 
         ~Impl()
         {
+            applied_shapes.Clear();
             physics_system.reset();
             job_system.reset();
             temp_allocator.reset();
@@ -306,8 +448,25 @@ namespace hgl::ecs
         {
             if (rb && rb->IsValidBody())
                 DestroyBody(rb);
+            impl->applied_shapes.DeleteByKey(EntityIDToU64(entity->GetEntityID()));
             return CollisionProxyApplyResult::Removed;
         }
+
+        WorldSpatialState *spatial = GetSpatialState();
+        const bool has_spline_bodies = ProxyHasSplineBodies(proxy);
+        SplineHostTransform host;
+        if (has_spline_bodies)
+        {
+            ResolveSplineHostTransform(spatial, entity->GetEntityID(), host);
+            if (!host.valid)
+            {
+                MLogWarningF(ECSTick, "[JoltPhysicsSystem] Unsupported host scale for Spline proxy Entity {}; previous body retained",
+                             entity->GetEntityID().index);
+                return CollisionProxyApplyResult::UnsupportedTransform;
+            }
+        }
+        const glm::vec3 applied_scale = has_spline_bodies ? host.scale : glm::vec3(1.0f);
+        const uint64_t shape_generation = ComputeProxyShapeGeneration(*proxy);
 
         // Build the replacement shape before touching any live body. This keeps
         // the previous valid body intact when shape creation fails.
@@ -321,12 +480,16 @@ namespace hgl::ecs
             if (!body)
                 continue;
 
+            const bool scale_this = has_spline_bodies && SplineCollisionSystem::IsSplineOwnedBody(*body);
+            const float body_scale = scale_this ? applied_scale.x : 1.0f;
+
             switch (body->shape)
             {
             case ModelCollisionShape::Box:
             {
                 JPH::Quat rot = JPH::Quat::sEulerAngles(ToJPH(body->local_rotation));
-                compound->AddShape(ToJPH(body->local_center), rot, new JPH::BoxShapeSettings(ToJPH(body->half_extents)));
+                compound->AddShape(ToJPH(body->local_center * body_scale), rot,
+                    new JPH::BoxShapeSettings(ToJPH(body->half_extents * body_scale)));
                 ++valid_shape_count;
                 break;
             }
@@ -336,7 +499,8 @@ namespace hgl::ecs
                 // 绕 X 轴旋转 +90 度把 Y 轴映射到 +Z 轴
                 JPH::Quat align_z = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), 0.5f * JPH::JPH_PI);
                 JPH::Quat rot = JPH::Quat::sEulerAngles(ToJPH(body->local_rotation)) * align_z;
-                compound->AddShape(ToJPH(body->local_center), rot, new JPH::CapsuleShapeSettings(body->half_height, body->radius));
+                compound->AddShape(ToJPH(body->local_center * body_scale), rot,
+                    new JPH::CapsuleShapeSettings(body->half_height * body_scale, body->radius * body_scale));
                 ++valid_shape_count;
                 break;
             }
@@ -348,8 +512,9 @@ namespace hgl::ecs
                     JPH::Array<JPH::Vec3> points;
                     points.reserve(body->hull_vertex_count);
                     for (uint32_t v = 0; v < body->hull_vertex_count; ++v)
-                        points.push_back(ToJPH(verts[v]));
-                    compound->AddShape(ToJPH(body->local_center), JPH::Quat::sIdentity(), new JPH::ConvexHullShapeSettings(points));
+                        points.push_back(ToJPH(verts[v] * body_scale));
+                    compound->AddShape(ToJPH(body->local_center * body_scale), JPH::Quat::sIdentity(),
+                        new JPH::ConvexHullShapeSettings(points));
                     ++valid_shape_count;
                 }
                 break;
@@ -376,7 +541,6 @@ namespace hgl::ecs
         // Resolve the motion/transform without mutating the component yet.
         RigidBodyComponent defaults;
         const RigidBodyComponent &props = rb ? *rb : defaults;
-        WorldSpatialState *spatial = GetSpatialState();
         BodyMotionType desired_motion = props.motion_type;
         if (!rb && spatial)
         {
@@ -385,9 +549,9 @@ namespace hgl::ecs
                 desired_motion = BodyMotionType::Kinematic;
         }
 
-        glm::vec3 world_pos(0.0f);
-        glm::quat world_rot = glm::identity<glm::quat>();
-        if (spatial)
+        glm::vec3 world_pos = host.position;
+        glm::quat world_rot = host.rotation;
+        if (!host.has_transform && spatial)
         {
             TransformAccessor transform = spatial->GetTransformByEntity(entity->GetEntityID());
             if (transform.IsValid())
@@ -409,6 +573,28 @@ namespace hgl::ecs
         else if (desired_motion == BodyMotionType::Dynamic)
             motion_type = JPH::EMotionType::Dynamic;
 
+        JPH::BodyInterface &bi = impl->physics_system->GetBodyInterface();
+        const bool had_old_body = rb && rb->IsValidBody();
+        JPH::BodyID old_body_id;
+        bool old_active = false;
+        JPH::Vec3 old_linear_velocity = JPH::Vec3::sZero();
+        JPH::Vec3 old_angular_velocity = JPH::Vec3::sZero();
+        if (had_old_body)
+        {
+            old_body_id = JPH::BodyID(rb->jolt_body_id);
+            old_active = bi.IsActive(old_body_id);
+            old_linear_velocity = bi.GetLinearVelocity(old_body_id);
+            old_angular_velocity = bi.GetAngularVelocity(old_body_id);
+            if (desired_motion == BodyMotionType::Dynamic)
+            {
+                const JPH::RVec3 old_pos = bi.GetPosition(old_body_id);
+                world_pos = glm::vec3(static_cast<float>(old_pos.GetX()),
+                                      static_cast<float>(old_pos.GetY()),
+                                      static_cast<float>(old_pos.GetZ()));
+                world_rot = FromJPH(bi.GetRotation(old_body_id));
+            }
+        }
+
         JPH::BodyCreationSettings settings(shape, ToJPH(world_pos), ToJPH(world_rot), motion_type, layer);
         settings.mFriction = props.friction;
         settings.mRestitution = props.restitution;
@@ -424,9 +610,10 @@ namespace hgl::ecs
             settings.mMassPropertiesOverride.mMass = props.mass;
         }
 
-        JPH::BodyInterface &bi = impl->physics_system->GetBodyInterface();
-        JPH::EActivation activation = (desired_motion == BodyMotionType::Static)
-            ? JPH::EActivation::DontActivate : JPH::EActivation::Activate;
+        JPH::EActivation activation = had_old_body
+            ? (old_active ? JPH::EActivation::Activate : JPH::EActivation::DontActivate)
+            : ((desired_motion == BodyMotionType::Static)
+                ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
 
         JPH::Body *candidate_body = bi.CreateBody(settings);
         if (!candidate_body)
@@ -441,6 +628,19 @@ namespace hgl::ecs
         {
             bi.DestroyBody(candidate);
             return CollisionProxyApplyResult::BodyCreationFailed;
+        }
+
+        if (had_old_body && desired_motion != BodyMotionType::Static)
+        {
+            bi.SetLinearVelocity(candidate, old_linear_velocity);
+            bi.SetAngularVelocity(candidate, old_angular_velocity);
+        }
+        if (had_old_body)
+        {
+            if (old_active && !bi.IsActive(candidate))
+                bi.ActivateBody(candidate);
+            else if (!old_active && bi.IsActive(candidate))
+                bi.DeactivateBody(candidate);
         }
 
         RigidBodyComponent *target = rb;
@@ -463,6 +663,14 @@ namespace hgl::ecs
 
         target->jolt_body_id = candidate.GetIndexAndSequenceNumber();
         target->physics_system = this;
+
+        AppliedCollisionShapeState state;
+        state.shape_generation = shape_generation;
+        state.applied_scale = applied_scale;
+        state.applied_position = world_pos;
+        state.applied_rotation = world_rot;
+        state.body_id = target->jolt_body_id;
+        impl->applied_shapes[EntityIDToU64(entity->GetEntityID())] = state;
         return CollisionProxyApplyResult::Applied;
     }
 
@@ -491,6 +699,9 @@ namespace hgl::ecs
 
         rb->jolt_body_id = 0xFFFFFFFFu;
         rb->physics_system = nullptr;
+        const EntityID owner = rb->GetOwnerID();
+        if (owner.IsValid())
+            impl->applied_shapes.DeleteByKey(EntityIDToU64(owner));
     }
 
     void JoltPhysicsSystem::ActivateBody(uint32_t body_id)
@@ -587,8 +798,31 @@ namespace hgl::ecs
 
         JPH::BodyInterface &bi = impl->physics_system->GetBodyInterface();
 
+        const auto needs_shape_refresh = [this, spatial](Entity *entity,
+                                                          ModelCollisionProxyComponent *proxy,
+                                                          RigidBodyComponent *rb) -> bool
+        {
+            if (!impl || !entity || !proxy || !rb || !rb->IsValidBody())
+                return false;
+
+            const AppliedCollisionShapeState *state =
+                impl->applied_shapes.GetValuePointer(EntityIDToU64(entity->GetEntityID()));
+            if (!state || state->body_id != rb->jolt_body_id)
+                return true;
+            if (state->shape_generation != ComputeProxyShapeGeneration(*proxy))
+                return true;
+            if (!ProxyHasSplineBodies(proxy))
+                return false;
+
+            SplineHostTransform host;
+            ResolveSplineHostTransform(spatial, entity->GetEntityID(), host);
+            if (!host.valid)
+                return true;
+            return !SameVec3(host.scale, state->applied_scale);
+        };
+
         // 阶段 1：自动为包含 ModelCollisionProxyComponent 的实体创建或更新刚体
-        core->ForEachAliveEntity([this](Entity *entity)
+        core->ForEachAliveEntity([this, &needs_shape_refresh](Entity *entity)
         {
             if (!entity)
                 return;
@@ -602,13 +836,17 @@ namespace hgl::ecs
             {
                 CreateOrUpdateBody(entity);
             }
+            else if (needs_shape_refresh(entity, proxy, rb))
+            {
+                ApplyCollisionProxy(entity);
+            }
         });
 
         // 阶段 2：模拟前变换同步（ECS -> Jolt）
-        // Kinematic 刚体推送逻辑位移；静态刚体脏变换同步
+        // Kinematic 刚体推送逻辑位移；静态刚体脏变换或父级姿态变化同步
         if (spatial)
         {
-            core->ForEachAliveEntity([&bi, deltaTime, spatial, &synced_bodies](Entity *entity)
+            core->ForEachAliveEntity([&bi, deltaTime, spatial, &synced_bodies, this](Entity *entity)
             {
                 if (!entity)
                     return;
@@ -621,7 +859,26 @@ namespace hgl::ecs
                 if (!transform.IsValid())
                     return;
 
+                auto *proxy = GetModelCollisionProxy(entity);
+                const bool has_spline_bodies = ProxyHasSplineBodies(proxy);
+                AppliedCollisionShapeState *state = nullptr;
+                if (has_spline_bodies)
+                {
+                    if (!impl)
+                        return;
+                    SplineHostTransform host;
+                    ResolveSplineHostTransform(spatial, entity->GetEntityID(), host);
+                    if (!host.valid)
+                        return;
+                    state = impl->applied_shapes.GetValuePointer(EntityIDToU64(entity->GetEntityID()));
+                    if (!state || state->body_id != rb->jolt_body_id)
+                        return;
+                    if (!SameVec3(host.scale, state->applied_scale))
+                        return;
+                }
+
                 JPH::BodyID bid(rb->jolt_body_id);
+                const bool transform_was_dirty = transform.IsDirty();
                 ++synced_bodies;
 
                 if (rb->motion_type == BodyMotionType::Kinematic)
@@ -629,14 +886,28 @@ namespace hgl::ecs
                     glm::vec3 pos = transform.GetWorldPosition();
                     glm::quat rot = transform.GetWorldRotation();
                     bi.MoveKinematic(bid, ToJPH(pos), ToJPH(rot), deltaTime > 0.0f ? deltaTime : 1.0f / 60.0f);
+                    if (state)
+                    {
+                        state->applied_position = pos;
+                        state->applied_rotation = rot;
+                    }
                 }
                 else if (rb->motion_type == BodyMotionType::Static)
                 {
-                    if (transform.IsDirty())
+                    glm::vec3 pos = transform.GetWorldPosition();
+                    glm::quat rot = transform.GetWorldRotation();
+                    bool pose_changed = transform_was_dirty;
+                    if (!pose_changed && state)
+                        pose_changed = !SameVec3(state->applied_position, pos)
+                            || !SameQuat(state->applied_rotation, rot);
+                    if (pose_changed)
                     {
-                        glm::vec3 pos = transform.GetWorldPosition();
-                        glm::quat rot = transform.GetWorldRotation();
                         bi.SetPositionAndRotation(bid, ToJPH(pos), ToJPH(rot), JPH::EActivation::DontActivate);
+                        if (state)
+                        {
+                            state->applied_position = pos;
+                            state->applied_rotation = rot;
+                        }
                     }
                 }
             });
@@ -655,7 +926,7 @@ namespace hgl::ecs
         // Dynamic 刚体将解算后的世界位置与姿态写回 TransformAccessor
         if (spatial)
         {
-            core->ForEachAliveEntity([&bi, spatial](Entity *entity)
+            core->ForEachAliveEntity([&bi, spatial, this](Entity *entity)
             {
                 if (!entity)
                     return;
@@ -677,6 +948,16 @@ namespace hgl::ecs
                         {
                             transform.SetWorldPosition(FromJPH(jpos));
                             transform.SetWorldRotation(FromJPH(jrot));
+                        }
+                        if (impl)
+                        {
+                            AppliedCollisionShapeState *state =
+                                impl->applied_shapes.GetValuePointer(EntityIDToU64(entity->GetEntityID()));
+                            if (state && state->body_id == rb->jolt_body_id)
+                            {
+                                state->applied_position = FromJPH(jpos);
+                                state->applied_rotation = FromJPH(jrot);
+                            }
                         }
                     }
                 }
