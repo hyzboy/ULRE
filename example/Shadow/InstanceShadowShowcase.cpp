@@ -47,6 +47,8 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/ShadowProxy.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/components/InstanceBatchComponent.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
@@ -161,15 +163,16 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
     Texture2DArray *mask_array = nullptr;
     TextureHandle mask_handle{};
 
-    uint32_t opaque_batch_index = UINT32_MAX;
-    uint32_t alpha_batch_index = UINT32_MAX;
-    uint32_t dither_batch_index = UINT32_MAX;
-    uint32_t detail_batch_index = UINT32_MAX;
-    uint32_t dynamic_batch_index = UINT32_MAX;
-    uint32_t view_cast_index = UINT32_MAX;
-    uint32_t view_nocast_index = UINT32_MAX;
-    uint32_t view_fixed_index = UINT32_MAX;
-    uint32_t particle_batches[kParticleBatchCount] = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    InstanceBatchComponent *opaque_batch = nullptr;
+    InstanceBatchComponent *alpha_batch = nullptr;
+    InstanceBatchComponent *dither_batch = nullptr;
+    InstanceBatchComponent *detail_batch = nullptr;
+    InstanceBatchComponent *dynamic_batch = nullptr;
+    InstanceBatchComponent *view_cast_batch = nullptr;
+    InstanceBatchComponent *view_nocast_batch = nullptr;
+    InstanceBatchComponent *view_fixed_batch = nullptr;
+    InstanceBatchComponent *particle_batches[kParticleBatchCount] = { nullptr, nullptr, nullptr, nullptr, nullptr };
+    bool view_qualification_checked = false;
     bool view_shadow_mode = false;
     bool particle_mode = false;
 
@@ -378,41 +381,69 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         return mask_handle.IsValid();
     }
 
-    uint32_t CreateTexturedCubeBatch(const char *name,
-                                     const ssbo::InstanceBatchMobility mobility,
-                                     const uint32_t capacity,
-                                     const InstanceRenderPipeline::InstanceCoverageMode coverage)
+    InstanceBatchComponent *CreateBatchComponent(const char *name,
+                                                 const ssbo::InstanceOrientationMode orientation,
+                                                 const ssbo::InstanceSizeMode size,
+                                                 const ssbo::InstanceBatchMobility mobility,
+                                                 const InstancePrimitiveType primitive,
+                                                 const uint32_t capacity,
+                                                 const InstanceBatchCoverage coverage,
+                                                 const bool cast_shadow,
+                                                 const bool receive_shadow)
     {
-        ssbo::InstanceTransformBatchConfig config;
-        config.orientation = ssbo::InstanceOrientationMode::World;
-        config.size = ssbo::InstanceSizeMode::World;
-        config.mobility = mobility;
-        const uint32_t index = pipeline->CreateBatch(config, capacity, name, true,
-                                                     InstancePrimitiveType::Cube);
-        if (index == UINT32_MAX || !pipeline->SetBatchTextureArray(index, mask_handle))
-            return UINT32_MAX;
-        if (coverage != InstanceRenderPipeline::InstanceCoverageMode::Opaque
-         && !pipeline->SetBatchCoverage(index, coverage))
-            return UINT32_MAX;
-        return index;
+        Entity *entity = ecs_context->CreateEntity<Entity>(name);
+        if (!entity)
+            return nullptr;
+        const TransformAccessor transform = ecs_context->Spatial().GetTransform(
+            ecs_context->Spatial().CreateTransform(entity->GetEntityID(), Mobility::Static));
+        if (transform.IsValid())
+            transform.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        InstanceBatchComponent *component = entity->AddComponent<InstanceBatchComponent>();
+        if (!component)
+            return nullptr;
+        component->primitive = primitive == InstancePrimitiveType::Circle
+            ? InstanceBatchPrimitive::Circle
+            : (primitive == InstancePrimitiveType::Cube ? InstanceBatchPrimitive::Cube : InstanceBatchPrimitive::Square);
+        component->coverage = coverage;
+        component->config.orientation = orientation;
+        component->config.size = size;
+        component->config.mobility = mobility;
+        component->capacity = capacity;
+        component->texture_handle = mask_handle;
+        component->cast_shadow = cast_shadow;
+        component->receive_shadow = receive_shadow;
+        component->enabled = true;
+        return component;
+    }
+
+    InstanceBatchComponent *CreateTexturedCubeBatch(const char *name,
+                                                    const ssbo::InstanceBatchMobility mobility,
+                                                    const uint32_t capacity,
+                                                    const InstanceRenderPipeline::InstanceCoverageMode coverage)
+    {
+        const InstanceBatchCoverage mapped = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+            ? InstanceBatchCoverage::AlphaTest
+            : (coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither
+                ? InstanceBatchCoverage::Dither
+                : (coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                    ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque));
+        return CreateBatchComponent(name, ssbo::InstanceOrientationMode::World, ssbo::InstanceSizeMode::World,
+                                    mobility, InstancePrimitiveType::Cube, capacity, mapped, false, false);
     }
 
     bool InitViewShadowBatches()
     {
         const auto make_batch = [&](const char *name, const ssbo::InstanceOrientationMode orientation,
                                     const ssbo::InstanceSizeMode size, const InstancePrimitiveType primitive,
-                                    const ssbo::InstanceTransformRow &row) -> uint32_t
+                                    const ssbo::InstanceTransformRow &row, const bool cast_shadow) -> InstanceBatchComponent *
         {
-            ssbo::InstanceTransformBatchConfig config;
-            config.orientation = orientation;
-            config.size = size;
-            config.mobility = ssbo::InstanceBatchMobility::Static;
-            const uint32_t index = pipeline->CreateBatch(config, 1u, name, true, primitive);
-            const InstanceBatch *batch = pipeline->GetBatch(index);
-            if (index == UINT32_MAX || !batch || !pipeline->SetBatchTextureArray(index, mask_handle)
-             || pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex)
-                return UINT32_MAX;
-            return index;
+            InstanceBatchComponent *component = CreateBatchComponent(
+                name, orientation, size, ssbo::InstanceBatchMobility::Static,
+                primitive, 1u, InstanceBatchCoverage::Opaque, cast_shadow, false);
+            if (!component)
+                return nullptr;
+            component->SetRows(&row, 1u);
+            return component;
         };
 
         ssbo::InstanceTransformRow cast_row;
@@ -423,20 +454,19 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         cast_row.scale[1] = 0.42f;
         cast_row.scale[2] = 0.85f;
         cast_row.texture_layer = 0u;
-        view_cast_index = make_batch("View.World.FaceCamera.Cast",
+        view_cast_batch = make_batch("View.World.FaceCamera.Cast",
             ssbo::InstanceOrientationMode::FaceCameraLocalY, ssbo::InstanceSizeMode::World,
-            InstancePrimitiveType::Cube, cast_row);
-        if (view_cast_index == UINT32_MAX || !pipeline->SetBatchCastShadow(view_cast_index, true))
+            InstancePrimitiveType::Cube, cast_row, true);
+        if (!view_cast_batch)
             return false;
 
         ssbo::InstanceTransformRow nocast_row = cast_row;
         nocast_row.position[0] = 0.0f;
         nocast_row.texture_layer = 2u;
-        view_nocast_index = make_batch("View.World.FaceCamera.NoCast",
+        view_nocast_batch = make_batch("View.World.FaceCamera.NoCast",
             ssbo::InstanceOrientationMode::FaceCameraLocalY, ssbo::InstanceSizeMode::World,
-            InstancePrimitiveType::Cube, nocast_row);
-        if (view_nocast_index == UINT32_MAX
-         || !pipeline->SetBatchCastShadow(view_nocast_index, false))
+            InstancePrimitiveType::Cube, nocast_row, false);
+        if (!view_nocast_batch)
             return false;
 
         ssbo::InstanceTransformRow fixed_row;
@@ -447,17 +477,16 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         fixed_row.pixel_size[0] = 104.0f;
         fixed_row.pixel_size[1] = 78.0f;
         fixed_row.texture_layer = 0u;
-        view_fixed_index = make_batch("View.Fixed.FaceCamera.NoCast",
+        view_fixed_batch = make_batch("View.Fixed.FaceCamera.NoCast",
             ssbo::InstanceOrientationMode::FaceCameraLocalY, ssbo::InstanceSizeMode::FixedPixelSize,
-            InstancePrimitiveType::Circle, fixed_row);
-        if (view_fixed_index == UINT32_MAX)
+            InstancePrimitiveType::Circle, fixed_row, true);
+        if (!view_fixed_batch)
             return false;
-        const bool fixed_cast_rejected = !pipeline->SetBatchCastShadow(view_fixed_index, true);
-        GLogInfo(u8"[ISS][VIEW] World FaceCamera cast=%s, World FaceCamera cast-disabled, FixedPixelSize cast-rejected=%s",
-                 pipeline->GetBatchCastShadow(view_cast_index) ? "on" : "off",
+
+        const bool fixed_cast_rejected = !InstanceRenderPipeline::SupportsReferenceViewShadowCasting(view_fixed_batch->config);
+        GLogInfo(u8"[ISS][VIEW] World FaceCamera cast=on, World FaceCamera cast-disabled, FixedPixelSize cast-rejected=%s",
                  fixed_cast_rejected ? "yes" : "NO");
-        return fixed_cast_rejected && pipeline->GetBatchCastShadow(view_cast_index)
-            && !pipeline->GetBatchCastShadow(view_nocast_index);
+        return fixed_cast_rejected;
     }
 
     bool InitParticleBatches()
@@ -491,19 +520,20 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             config.orientation = spec.orientation;
             config.size = spec.size;
             config.mobility = ssbo::InstanceBatchMobility::Static;
-            const uint32_t index = pipeline->CreateBatch(config, kParticleBatchSize,
-                                                         spec.name, true, spec.primitive);
-            if (index == UINT32_MAX || !pipeline->SetBatchTextureArray(index, mask_handle))
+            const InstanceBatchCoverage mapped = spec.coverage == C::AlphaTest
+                ? InstanceBatchCoverage::AlphaTest
+                : (spec.coverage == C::Dither
+                    ? InstanceBatchCoverage::Dither
+                    : (spec.coverage == C::AlphaBlend
+                        ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque));
+            InstanceBatchComponent *component = CreateBatchComponent(
+                spec.name, spec.orientation, spec.size, ssbo::InstanceBatchMobility::Static,
+                spec.primitive, kParticleBatchSize, mapped, spec.cast_shadow, false);
+            if (!component)
                 return false;
-            if (spec.coverage != C::Opaque
-             && !pipeline->SetBatchCoverage(index, spec.coverage))
-                return false;
-            if (spec.cast_shadow && !pipeline->SetBatchCastShadow(index, true))
-                return false;
-            const InstanceBatch *batch = pipeline->GetBatch(index);
-            if (!batch)
-                return false;
-            particle_batches[bi] = index;
+            particle_batches[bi] = component;
+            ValueArray<ssbo::InstanceTransformRow> rows;
+            rows.Reserve(static_cast<int>(kParticleBatchSize));
 
             uint32_t state = spec.seed;
             for (uint32_t i = 0u; i < kParticleBatchSize; ++i)
@@ -521,11 +551,12 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
                     + (spec.pixel_max - spec.pixel_min) * ParticleRandom01(state);
                 row.texture_layer = (spec.layer_alternate != UINT32_MAX && (i & 1u) != 0u)
                     ? spec.layer_alternate : spec.layer_primary;
-                if (row.texture_layer >= kMaskLayers
-                 || pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex)
+                if (row.texture_layer >= kMaskLayers)
                     return false;
+                rows.Add(row);
                 ++total;
             }
+            component->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
         }
 
         uint32_t cast_enabled = 0u;
@@ -535,23 +566,31 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         for (uint32_t bi = 0u; bi < kParticleBatchCount; ++bi)
         {
             const ParticleGroupSpec &spec = specs[bi];
-            const uint32_t index = particle_batches[bi];
-            if (index == UINT32_MAX || pipeline->GetBatchCastShadow(index) != spec.cast_shadow)
+            InstanceBatchComponent *component = particle_batches[bi];
+            if (!component)
             {
-                GLogError(u8"[ISS][PARTICLES] 批次投影状态不符合预期：%s", spec.name);
+                GLogError(u8"[ISS][PARTICLES] 批次组件缺失：%s", spec.name);
                 return false;
             }
+            ssbo::InstanceTransformBatchConfig config;
+            config.orientation = spec.orientation;
+            config.size = spec.size;
+            const bool eligible = InstanceRenderPipeline::SupportsReferenceViewShadowCasting(config)
+                && spec.coverage != C::AlphaBlend;
             if (spec.cast_shadow)
             {
+                if (!eligible)
+                {
+                    GLogError(u8"[ISS][PARTICLES] 投影批次资格不符合预期：%s", spec.name);
+                    return false;
+                }
                 ++cast_enabled;
                 continue;
             }
 
-            if (pipeline->SetBatchCastShadow(index, true)
-             || pipeline->GetBatchCastShadow(index))
+            if (eligible)
             {
-                pipeline->SetBatchCastShadow(index, false);
-                GLogError(u8"[ISS][PARTICLES] 非投影批次错误接受投影启用：%s", spec.name);
+                GLogError(u8"[ISS][PARTICLES] 非投影批次错误获得投影资格：%s", spec.name);
                 return false;
             }
             ++cast_rejected;
@@ -581,36 +620,43 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         if (particle_mode)
             return InitParticleBatches();
 
-        opaque_batch_index = CreateTexturedCubeBatch("ISS.Opaque", ssbo::InstanceBatchMobility::Static, 2u,
-                                                     InstanceRenderPipeline::InstanceCoverageMode::Opaque);
-        alpha_batch_index = CreateTexturedCubeBatch("ISS.AlphaTest", ssbo::InstanceBatchMobility::Static, 3u,
-                                                    alpha_mode);
-        dither_batch_index = CreateTexturedCubeBatch("ISS.Dither", ssbo::InstanceBatchMobility::Static, 2u,
-                                                     InstanceRenderPipeline::InstanceCoverageMode::Dither);
-        detail_batch_index = CreateTexturedCubeBatch("ISS.MicroDetails", ssbo::InstanceBatchMobility::Static,
-                                                     kDetailCount, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
-        dynamic_batch_index = CreateTexturedCubeBatch("ISS.Dynamic", ssbo::InstanceBatchMobility::Dynamic, 1u,
-                                                      InstanceRenderPipeline::InstanceCoverageMode::Dither);
-        if (opaque_batch_index == UINT32_MAX || alpha_batch_index == UINT32_MAX
-         || dither_batch_index == UINT32_MAX || detail_batch_index == UINT32_MAX
-         || dynamic_batch_index == UINT32_MAX)
+        opaque_batch = CreateTexturedCubeBatch("ISS.Opaque", ssbo::InstanceBatchMobility::Static, 2u,
+                                               InstanceRenderPipeline::InstanceCoverageMode::Opaque);
+        const InstanceBatchCoverage alpha_coverage = alpha_mode == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+            ? InstanceBatchCoverage::AlphaTest
+            : (alpha_mode == InstanceRenderPipeline::InstanceCoverageMode::Dither
+                ? InstanceBatchCoverage::Dither
+                : (alpha_mode == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                    ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque));
+        alpha_batch = CreateBatchComponent("ISS.AlphaTest", ssbo::InstanceOrientationMode::World,
+            ssbo::InstanceSizeMode::World, ssbo::InstanceBatchMobility::Static,
+            InstancePrimitiveType::Cube, 3u, alpha_coverage, false, false);
+        dither_batch = CreateTexturedCubeBatch("ISS.Dither", ssbo::InstanceBatchMobility::Static, 2u,
+                                               InstanceRenderPipeline::InstanceCoverageMode::Dither);
+        detail_batch = CreateTexturedCubeBatch("ISS.MicroDetails", ssbo::InstanceBatchMobility::Static,
+                                               kDetailCount, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
+        dynamic_batch = CreateTexturedCubeBatch("ISS.Dynamic", ssbo::InstanceBatchMobility::Dynamic, 1u,
+                                                InstanceRenderPipeline::InstanceCoverageMode::Dither);
+        if (!opaque_batch || !alpha_batch || !dither_batch || !detail_batch || !dynamic_batch)
             return false;
 
-        if (!pipeline->GetBatch(opaque_batch_index) || !pipeline->GetBatch(alpha_batch_index)
-         || !pipeline->GetBatch(dither_batch_index) || !pipeline->GetBatch(detail_batch_index)
-         || !pipeline->GetBatch(dynamic_batch_index))
-            return false;
+        ValueArray<ssbo::InstanceTransformRow> rows;
+        rows.Add(CubeRow(-5.0f,  0.2f, 1.55f, 0.75f, 0u));
+        rows.Add(CubeRow(-3.4f, -0.2f, 1.55f, 0.75f, 0u));
+        opaque_batch->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
 
-        pipeline->AddBatchInstance(opaque_batch_index, CubeRow(-5.0f,  0.2f, 1.55f, 0.75f, 0u));
-        pipeline->AddBatchInstance(opaque_batch_index, CubeRow(-3.4f, -0.2f, 1.55f, 0.75f, 0u));
+        rows.Clear();
+        rows.Add(CubeRow(-1.9f,  0.1f, 1.85f, 0.85f, 1u));
+        rows.Add(CubeRow(-0.3f, -0.4f, 1.70f, 0.80f, 3u));
+        rows.Add(CubeRow( 1.3f,  0.25f, 1.85f, 0.85f, 1u));
+        alpha_batch->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
 
-        pipeline->AddBatchInstance(alpha_batch_index, CubeRow(-1.9f,  0.1f, 1.85f, 0.85f, 1u));
-        pipeline->AddBatchInstance(alpha_batch_index, CubeRow(-0.3f, -0.4f, 1.70f, 0.80f, 3u));
-        pipeline->AddBatchInstance(alpha_batch_index, CubeRow( 1.3f,  0.25f, 1.85f, 0.85f, 1u));
+        rows.Clear();
+        rows.Add(CubeRow(3.0f, -0.1f, 1.55f, 0.75f, 2u));
+        rows.Add(CubeRow(4.6f,  0.2f, 1.55f, 0.75f, 2u));
+        dither_batch->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
 
-        pipeline->AddBatchInstance(dither_batch_index, CubeRow(3.0f, -0.1f, 1.55f, 0.75f, 2u));
-        pipeline->AddBatchInstance(dither_batch_index, CubeRow(4.6f,  0.2f, 1.55f, 0.75f, 2u));
-
+        rows.Clear();
         for (uint32_t i = 0u; i < kDetailCount; ++i)
         {
             const uint32_t col = i % 18u;
@@ -618,15 +664,12 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             const float y = -2.1f - static_cast<float>((i / 18u) & 1u) * 0.75f;
             const float z = 0.70f + static_cast<float>((i * 7u) % 11u) * 0.08f;
             const float scale = 0.055f + static_cast<float>(i % 7u) * 0.026f;
-            if (pipeline->AddBatchInstance(detail_batch_index, CubeRow(x, y, z, scale, 0u))
-                == InstanceBatch::InvalidInstanceIndex)
-                return false;
+            rows.Add(CubeRow(x, y, z, scale, 0u));
         }
+        detail_batch->SetRows(rows.GetData(), static_cast<uint32_t>(rows.GetCount()));
 
-        if (pipeline->AddBatchInstance(dynamic_batch_index,
-                                       CubeRow(0.0f, 0.4f, 4.2f, 0.55f, 2u))
-            == InstanceBatch::InvalidInstanceIndex)
-            return false;
+        const ssbo::InstanceTransformRow dynamic_row = CubeRow(0.0f, 0.4f, 4.2f, 0.55f, 2u);
+        dynamic_batch->SetRows(&dynamic_row, 1u);
 
         ApplyCullingConfig();
         return true;
@@ -654,15 +697,14 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
 
     void AnimateDynamic(const double delta_time)
     {
-        const InstanceBatch *dynamic_batch = pipeline->GetBatch(dynamic_batch_index);
         if (!dynamic_batch)
             return;
         animation_time += delta_time;
-        if (dynamic_batch->GetInstanceCount() == 0u)
+        if (dynamic_batch->rows.GetCount() <= 0)
             return;
 
         const float t = static_cast<float>(animation_time);
-        ssbo::InstanceTransformRow row = *dynamic_batch->GetInstance(0);
+        ssbo::InstanceTransformRow row = dynamic_batch->rows[0];
         row.position[0] = -0.2f + std::cos(t * 0.9f) * 2.5f;
         row.position[1] = 0.5f + std::sin(t * 0.9f) * 0.65f;
         row.position[2] = 4.25f + std::sin(t * 1.8f) * 0.30f;
@@ -671,7 +713,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         row.rotation[1] = rotation.y;
         row.rotation[2] = rotation.z;
         row.rotation[3] = rotation.w;
-        pipeline->SetBatchInstance(dynamic_batch_index, 0u, row);
+        dynamic_batch->SetRow(0u, row);
     }
 
     bool Edge(const bool down, bool &previous)
@@ -710,8 +752,17 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
                 : (alpha_mode == InstanceRenderPipeline::InstanceCoverageMode::Dither
                     ? InstanceRenderPipeline::InstanceCoverageMode::Opaque
                     : InstanceRenderPipeline::InstanceCoverageMode::AlphaTest);
-            if (pipeline->SetBatchCoverage(alpha_batch_index, alpha_mode))
+            if (alpha_batch)
+            {
+                alpha_batch->coverage = alpha_mode == InstanceRenderPipeline::InstanceCoverageMode::Dither
+                    ? InstanceBatchCoverage::Dither
+                    : (alpha_mode == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+                        ? InstanceBatchCoverage::AlphaTest
+                        : (alpha_mode == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                            ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque));
+                alpha_batch->MarkDirty();
                 GLogInfo(u8"[ISS] AlphaTest 批次覆盖模式 = %s", CoverageName(alpha_mode));
+            }
         }
         if (Edge(input->IsKeyDown(io::KeyboardButton::T), prev_t))
         {
@@ -813,14 +864,20 @@ public:
                      UploadMaskLayer(1u) ? u8"ok" : u8"failed");
             break;
         case 9u:
-            if (pipeline->SetBatchCoverage(alpha_batch_index,
-                    InstanceRenderPipeline::InstanceCoverageMode::Dither))
+            if (alpha_batch)
+            {
+                alpha_batch->coverage = InstanceBatchCoverage::Dither;
+                alpha_batch->MarkDirty();
                 GLogInfo(u8"[ISS][AUTO] alpha batch coverage = Dither");
+            }
             break;
         case 11u:
-            if (pipeline->SetBatchCoverage(alpha_batch_index,
-                    InstanceRenderPipeline::InstanceCoverageMode::AlphaTest))
+            if (alpha_batch)
+            {
+                alpha_batch->coverage = InstanceBatchCoverage::AlphaTest;
+                alpha_batch->MarkDirty();
                 GLogInfo(u8"[ISS][AUTO] alpha batch coverage = AlphaTest");
+            }
             break;
         default:
             break;

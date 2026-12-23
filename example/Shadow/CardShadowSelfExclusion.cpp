@@ -31,6 +31,8 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/ShadowProxy.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/components/InstanceBatchComponent.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/pipeline/PrimitiveState.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
@@ -181,7 +183,8 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
     ShadowProxy *ground_proxy = nullptr;
     ShadowProxy *ordinary_proxy = nullptr;
 
-    uint32_t bill_batch = UINT32_MAX;
+    Entity *bill_entity = nullptr;
+    InstanceBatchComponent *bill_component = nullptr;
     CardShadowProxyConfig card_cfg{};
     CardShadowProxyConfig bill_card{};
     CardShadowProxyConfig bill_disabled{};
@@ -419,16 +422,26 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         card_cfg.texture = card_handle;
         card_cfg.texture_layer = 0u;
 
-        ssbo::InstanceTransformBatchConfig bill_cfg;
-        bill_cfg.orientation = ssbo::InstanceOrientationMode::World;
-        bill_cfg.size = ssbo::InstanceSizeMode::World;
-        bill_cfg.mobility = ssbo::InstanceBatchMobility::Static;
-        bill_batch = pipeline->CreateBatch(bill_cfg, 2u, "CSSEPublicBillboard", true,
-                                           InstancePrimitiveType::Square);
-        const InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
-        if (!bill_inst || !pipeline->SetBatchTextureArray(bill_batch, bill_handle)
-         || !pipeline->SetBatchShadowReceive(bill_batch, true))
+        bill_entity = ecs_context->CreateEntity<Entity>("CSSEPublicBillboard");
+        if (!bill_entity)
             return false;
+        const TransformAccessor bill_transform = ecs_context->Spatial().GetTransform(
+            ecs_context->Spatial().CreateTransform(bill_entity->GetEntityID(), Mobility::Static));
+        if (bill_transform.IsValid())
+            bill_transform.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        bill_component = bill_entity->AddComponent<InstanceBatchComponent>();
+        if (!bill_component)
+            return false;
+        bill_component->primitive = InstanceBatchPrimitive::Square;
+        bill_component->coverage = InstanceBatchCoverage::Opaque;
+        bill_component->config.orientation = ssbo::InstanceOrientationMode::World;
+        bill_component->config.size = ssbo::InstanceSizeMode::World;
+        bill_component->config.mobility = ssbo::InstanceBatchMobility::Static;
+        bill_component->capacity = 2u;
+        bill_component->texture_handle = bill_handle;
+        bill_component->cast_shadow = false;
+        bill_component->receive_shadow = true;
+        bill_component->enabled = true;
 
         const glm::vec3 bill_pos(-1.5f, -0.8f, 1.3f);
         const glm::vec3 cam_pos(0.0f, -7.0f, 4.0f);
@@ -450,8 +463,7 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         bill_disabled.selection = CardShadowSelection::Disabled;
         bill_body = bill_card;
         bill_body.selection = CardShadowSelection::Body;
-        if (!pipeline->SetBatchCardShadowProxy(bill_batch, bill_disabled))
-            return false;
+        bill_component->card_shadow_proxy = bill_disabled;
 
         ssbo::InstanceTransformRow bill_row;
         bill_row.position[0] = bill_pos.x;
@@ -463,7 +475,9 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         bill_row.rotation[3] = rot.w;
         bill_row.scale[0] = bill_row.scale[1] = bill_row.scale[2] = 1.0f;
         bill_row.texture_layer = 0u;
-        return pipeline->AddBatchInstance(bill_batch, bill_row) == 0u;
+        bill_component->SetRows(&bill_row, 1u);
+        bill_component->capacity = 2u;
+        return true;
     }
 
     CardShadowProxyConfig GroundConfig() const
@@ -498,21 +512,15 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
             GLogError(u8"[CSSE] ground card config rejected");
             return false;
         }
-        if (!pipeline->SetBatchCardShadowProxy(bill_batch, BillboardConfig()))
-        {
-            GLogError(u8"[CSSE] billboard card config rejected");
+        if (!bill_component)
             return false;
-        }
-        if (const InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch))
-        {
-            const ssbo::InstanceTransformRow *row = bill_inst->GetInstance(0u);
-            if (!row)
-                return false;
-            ssbo::InstanceTransformRow updated = *row;
-            updated.texture_layer = masked_layer ? 1u : 0u;
-            if (!pipeline->SetBatchInstance(bill_batch, 0u, updated))
-                return false;
-        }
+        bill_component->SetCardShadowProxy(BillboardConfig());
+        if (bill_component->rows.GetCount() <= 0)
+            return false;
+        scene::ssbo::InstanceTransformRow updated = bill_component->rows[0];
+        updated.texture_layer = masked_layer ? 1u : 0u;
+        if (!bill_component->SetRow(0u, updated))
+            return false;
         if (ordinary_proxy)
         {
             ordinary_proxy->SetCastShadow(ordinary_enabled);
