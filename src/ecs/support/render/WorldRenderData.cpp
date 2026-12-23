@@ -61,6 +61,9 @@ namespace hgl::ecs
 
         material_binding_adapter.ClearAll();
 
+        if (material_runtime_pipeline_table)
+            material_runtime_pipeline_table->ClearAll();
+
         if (material_variant_table)
         {
             auto *graphics = GetGraphicsContext();

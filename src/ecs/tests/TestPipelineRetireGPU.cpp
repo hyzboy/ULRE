@@ -495,6 +495,72 @@ namespace
         }
     };
 
+    void TestDepthPrepassProgramBorrowOwnership(
+        PipelineFixture &fx, RenderPassManager *rpm, ShaderProgramManager *spm)
+    {
+        if (!Check(fx.program && fx.pass && fx.pipeline && rpm && spm,
+                   "深度预通道借用测试前置对象必须就绪"))
+            return;
+
+        const ShaderProgramHandle program_handle =
+            spm->HandleOfShaderProgram(fx.program);
+        const RenderPassHandle pass_handle = rpm->HandleOf(fx.pass);
+        hgl::ecs::MaterialRuntimePipelineTable table;
+        hgl::ecs::EntityID first_entity{};
+        first_entity.index = 0xD03u;
+        first_entity.generation = 1u;
+        hgl::ecs::EntityID second_entity{};
+        second_entity.index = 0xD04u;
+        second_entity.generation = 1u;
+
+        for (uint32_t group = 0; group < 4; ++group)
+        {
+            ShaderProgram *borrowed = spm->GetShaderProgram(program_handle);
+            Check(borrowed == fx.program, "深度预通道必须取得独立 program 借用");
+            table.SetDepthPrepass(
+                first_entity, fx.pass, rpm,
+                hgl::ecs::MaterialDepthPrepassRole::AlphaTestDepth,
+                fx.pass, pass_handle, nullptr, borrowed, {}, group, spm);
+        }
+
+        for (uint32_t group = 0; group < 4; ++group)
+        {
+            ShaderProgram *borrowed = spm->GetShaderProgram(program_handle);
+            Check(borrowed == fx.program, "第二实体也必须取得独立 program 借用");
+            table.SetDepthPrepass(
+                second_entity, fx.pass, rpm,
+                hgl::ecs::MaterialDepthPrepassRole::AlphaTestDepth,
+                fx.pass, pass_handle, nullptr, borrowed, {}, group, spm);
+        }
+
+        // 替换已拥有的条目时必须立即归还旧借用。
+        ShaderProgram *replacement = spm->GetShaderProgram(program_handle);
+        Check(replacement == fx.program, "替换条目必须先取得新借用");
+        table.SetDepthPrepass(
+            first_entity, fx.pass, rpm,
+            hgl::ecs::MaterialDepthPrepassRole::AlphaTestDepth,
+            fx.pass, pass_handle, nullptr, replacement, {}, 0u, spm);
+
+        table.Clear(first_entity);
+        table.ClearAll();
+        Check(spm->IsShaderProgramAlive(program_handle),
+              "清理预通道借用后夹具自身借用仍须有效");
+
+        fx.Cleanup(rpm, spm);
+        if (auto *retire_book = spm->GetCredentialRetireBook())
+        {
+            bool parked = false;
+            const auto &requests = retire_book->ShaderProgramRequests();
+            for (int i = 0; i < requests.GetCount(); ++i)
+                parked = parked || requests[i] == program_handle;
+            Check(parked,
+                  "最后一个 program 借用归还后必须进入凭据退役簿");
+        }
+        else
+            Check(!spm->IsShaderProgramAlive(program_handle),
+                  "没有凭据退役簿时最后一个借用归还必须关闭身份");
+    }
+
     /// C03 用途证据门（c03-shader-pipeline-evidence-gate）。
     ///
     /// 钉住三件事：
@@ -774,7 +840,7 @@ namespace
         Check(fx.pass->PumpPipelineRetirement(&oracle) == 0, "空队列再泵必须返回 0");
         Check(p.device->GetTrackedObjectCount() == fx.objs_before, "重复泵动不得改变物理对象数");
 
-        fx.Cleanup(rpm, spm);
+        TestDepthPrepassProgramBorrowOwnership(fx, rpm, spm);
     }
 
     // ── R2：管理器级泵 + 设备级 oracle（任意提交队列）─────────────────────────

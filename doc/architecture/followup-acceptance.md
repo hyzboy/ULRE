@@ -50,3 +50,11 @@ V02 没有重建 `b67845372` 可执行文件；结论来自对该基线的源码
 示例现在为每个纹理 handler 保存请求 ID，并在 `ReleaseOwnedTrees()`（WorkObject 析构前、关闭宿主依赖树时）取消未完成请求、以 `CancelPending` 停止 IO、在 handler 仍存活时 Pump 到所有请求都获得终态，再调用 `Collect()`。关闭期间到达的成功结果不会再提交纹理 GPU 上传；停止失败或仍有未派发请求时返回失败，让框架保留宿主和对象，而不是继续析构。未修改 `CMAssetsManage`。
 
 有界验证：Debug 与 Release 的纹理开启 12 帧早退均退出 0，关闭日志为 `status=Closed` 且无未关闭设备；Debug 无纹理 12 帧退出 0；Debug 纹理加载 120 帧成功加载 50/50 层、自检 `[GSPSELF] PASS`、退出 0。定向 `TestLoadedFileManager` 与 `LoadedFileManagerTest` 为 2/2 通过。验证只覆盖上述配置和本机真实设备，不代表全量 CTest 或全量构建矩阵通过。
+
+## 后续复核：CSM AlphaTest 深度预通道程序借用
+
+CSM 退出时材质程序 `CascadeShadowMap.AlphaTest` / `purpose=2` 曾留下 8 份借用。根因是 `AcquireDepthPrepassProgram()` 为 AlphaTest 深度预通道独立取得一份 `ShaderProgramManager` 借用，而 `MaterialRuntimePipelineTable` 只保存裸指针；条目替换、实体清理和世界清理都没有归还这份借用。
+
+运行期管线表现在只对独立取得并成功转入表的深度预通道程序记录管理器所有权，在条目替换、`Clear(EntityID)` 和 `ClearAll()` 时归还；解析失败或程序未转入表时由收集调用点立即归还。`WorldRenderData::Clear()` 显式清空运行期管线表，且仍保留由材质变体表管理的 forward program 别名所有权。
+
+有界验证：Debug `TestPipelineRetireGPU`、`TestPipelineHandleLifecycle`、`TestCSMIncrementalPass` 3/3 通过；Debug `CSM_FRAMES=12` 运行退出 0，`ECSContext::Close` 与 `GraphicsContext::Close` 均到达 `Closed`，目标程序句柄最终以 `borrow=0` 删除，管理器关闭时 `borrowed_slots=0`。渲染调试桥本轮不可用，证据来自本机生命周期日志；未运行 CSM 像素自检或改动其基线，摘要差异仍由 L07 单独处理。以上仅覆盖定向测试与该本机配置，不代表全量 CTest 或全量构建矩阵通过。

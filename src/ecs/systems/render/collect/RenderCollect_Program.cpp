@@ -1662,6 +1662,8 @@ namespace hgl::ecs
         if (!world || !primitive_comp || !render_pass)
             return false;
         auto *graphics_context = world->Environment().GetGraphicsContext();
+        auto *material_manager =
+            graphics_context ? graphics_context->GetMaterialManager() : nullptr;
         auto *pass_manager =
             graphics_context ? graphics_context->GetRenderPassManager() : nullptr;
         if (!pass_manager)
@@ -1769,7 +1771,12 @@ namespace hgl::ecs
                            program);
         pipeline_table.SetDepthPrepass(
             primitive_comp->GetEntityID(),render_pass,pass_manager,depth_role,depth_prepass.pass,depth_prepass.pass_handle,
-            depth_prepass.pipeline,depth_prepass.program,depth_prepass.config);
+            depth_prepass.pipeline,depth_prepass.program,depth_prepass.config,0u,
+            depth_shadow_program && depth_prepass.program == depth_shadow_program
+                ? material_manager : nullptr);
+        if (depth_shadow_program && depth_prepass.program != depth_shadow_program
+            && material_manager)
+            material_manager->Release(depth_shadow_program);
         return true;
     }
 

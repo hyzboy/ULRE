@@ -178,6 +178,9 @@ namespace hgl::ecs
             MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
             ::hgl::mtl::MaterialPipelineConfig depth_source_config{};
             ::hgl::render::vulkan::ShaderProgram *depth_shadow_program = nullptr;
+            auto *graphics_context = world->Environment().GetGraphicsContext();
+            auto *material_manager =
+                graphics_context ? graphics_context->GetMaterialManager() : nullptr;
             if(!shadow_pass
                 && ClassifyDepthPrepassRole(
                     effective_recipe,grp_desc.primitive_type,
@@ -206,6 +209,9 @@ namespace hgl::ecs
                     depth_role = depth_prepass.role;
             }
 
+            const bool depth_program_transferred =
+                depth_shadow_program
+                && depth_prepass.program == depth_shadow_program;
             auto &pipeline_table =
                 world->RenderData().GetMaterialRuntimePipelineTable();
             pipeline_table.Set(entity_id,render_pass,pass_manager,
@@ -213,7 +219,10 @@ namespace hgl::ecs
             pipeline_table.SetDepthPrepass(
                 entity_id,render_pass,pass_manager,depth_role,depth_prepass.pass,depth_prepass.pass_handle,
                 depth_prepass.pipeline,depth_prepass.program,
-                depth_prepass.config,g);
+                depth_prepass.config,g,
+                depth_program_transferred ? material_manager : nullptr);
+            if (depth_shadow_program && !depth_program_transferred && material_manager)
+                material_manager->Release(depth_shadow_program);
             auto item = std::make_unique<ModelTemplateRenderItem>(
                 entity_id, transform, row_id, g, carrier_template_id,
                 render_pass, world);

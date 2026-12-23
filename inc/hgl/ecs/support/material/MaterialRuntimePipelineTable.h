@@ -9,6 +9,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/render/vulkan/VKRenderPass.h>
 #include<hgl/scene/module/RenderPassManager.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/shader/contract/GpuCullContract.h>
 #include<hgl/type/UnorderedMap.h>
 #include <hgl/render/vulkan/VkFwd.h>
@@ -60,7 +61,8 @@ namespace hgl::ecs
      *
      * 每个 pass 独立保存各组，阴影收集不能覆盖主帧重放所需的管线。
      * 同一实体的不同组互不覆盖，Clear 一次摘除该实体的全部 pass 与组。
-     * program 仅为本 pass 的借用产物，不作为持久身份或缓存键。
+     * `program` 仅为本 pass 的非拥有别名；深度预通道若独立获取 program，则由本表
+     * 持有该次管理器借用，并在条目替换或清理时归还。
      *
      * 归属：**世界级**（`ECSContext` 持有）。清理：`InvalidateEntityRuntimePipeline` /
      * `DestroySlot` / 实体销毁路径。
@@ -115,6 +117,8 @@ namespace hgl::ecs
             RenderPassHandle depth_prepass_pass_handle;
             SharedPtr<PipelineStore> depth_prepass_pipeline_store;
             ::hgl::render::vulkan::ShaderProgram *depth_prepass_program = nullptr;
+            // 非空仅表示本条目拥有一次独立管理器借用。
+            scene::ShaderProgramManager *depth_prepass_program_manager = nullptr;
             ::hgl::mtl::MaterialPipelineConfig depth_prepass_config;
             MaterialDepthPrepassRole depth_prepass_role =
                 MaterialDepthPrepassRole::None;
@@ -147,9 +151,11 @@ namespace hgl::ecs
                              ::hgl::render::vulkan::Pipeline *depth_prepass_pipeline,
                              ::hgl::render::vulkan::ShaderProgram *depth_prepass_program,
                              const ::hgl::mtl::MaterialPipelineConfig &config,
-                             uint32_t shading_group = 0)
+                             uint32_t shading_group = 0,
+                             scene::ShaderProgramManager *owned_program_manager = nullptr)
         {
             Entry &entry = entries[id][pass][shading_group];
+            ReleaseDepthPrepassProgram(entry);
             entry.depth_prepass_role = role;
             auto depth_pass_borrow = manager ? manager->BorrowRenderPass(depth_pass_handle)
                                              : scene::RenderPassBorrow();
@@ -164,6 +170,8 @@ namespace hgl::ecs
                                            || !depth_pass_handle.IsValid()))
                 MLogWarningF(ECSCore,"[MaterialRuntimePipelineTable] Unregistered depth pipeline or pass");
             entry.depth_prepass_program = depth_prepass_program;
+            entry.depth_prepass_program_manager =
+                depth_prepass_program ? owned_program_manager : nullptr;
             entry.depth_prepass_config = config;
         }
 
@@ -254,7 +262,26 @@ namespace hgl::ecs
         }
 
         /// 摘除（实体销毁 / 管线失效时调用；未登记则忽略）
-        void Clear(EntityID id) { entries.DeleteByKey(id); }
+        void Clear(EntityID id)
+        {
+            auto *passes = entries.GetValuePointer(id);
+            if (passes)
+                for (auto &pass_entry : *passes)
+                    for (auto &group_entry : pass_entry.second)
+                        ReleaseDepthPrepassProgram(group_entry.second);
+
+            entries.DeleteByKey(id);
+        }
+
+        void ClearAll()
+        {
+            for (auto &entity_entry : entries)
+                for (auto &pass_entry : entity_entry.second)
+                    for (auto &group_entry : pass_entry.second)
+                        ReleaseDepthPrepassProgram(group_entry.second);
+
+            entries.Clear();
+        }
 
         /// 诊断/测试用：取缓存条目原始内容（含句柄）；未登记返回 nullptr。
         const Entry *GetEntry(EntityID id, ::hgl::render::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
@@ -265,6 +292,16 @@ namespace hgl::ecs
     private:
 
         UnorderedMap<EntityID, UnorderedMap<::hgl::render::vulkan::RenderPass *, UnorderedMap<uint32_t, Entry>>> entries;
+
+        static void ReleaseDepthPrepassProgram(Entry &entry)
+        {
+            if (entry.depth_prepass_program
+             && entry.depth_prepass_program_manager)
+                entry.depth_prepass_program_manager->Release(entry.depth_prepass_program);
+
+            entry.depth_prepass_program = nullptr;
+            entry.depth_prepass_program_manager = nullptr;
+        }
 
         const Entry *FindEntry(EntityID id, ::hgl::render::vulkan::RenderPass *pass, uint32_t shading_group) const
         {
