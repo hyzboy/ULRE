@@ -3,6 +3,7 @@
 #include<hgl/ecs/core/DefaultSystems.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/components/DynamicMeshComponent.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
@@ -58,6 +59,20 @@ namespace hgl::ecs
         {
             return pipeline.version_authority_;
         }
+
+        static void SetMountBeforePublishHook(DynamicMeshRenderPipeline &pipeline,
+                                              void (*hook)(void *), void *context)
+        {
+            pipeline.mount_before_publish_hook_ = hook;
+            pipeline.mount_before_publish_context_ = context;
+        }
+
+        static auto MountCurrentVersion(DynamicMeshRenderPipeline &pipeline,
+                                        const ComponentRow::Identity &identity)
+        {
+            auto *record = pipeline.FindMountRecord(identity);
+            return record ? record->current : nullptr;
+        }
     };
 }
 
@@ -102,6 +117,32 @@ namespace
         indices.Add(base);
         indices.Add(base + 1u);
         indices.Add(base + 2u);
+    }
+
+    DynamicMeshStatus SetMountTriangle(DynamicMeshComponent *component, const bool green)
+    {
+        const float r = green ? 0.0f : 1.0f;
+        const float g = green ? 1.0f : 0.0f;
+        const DynamicMeshVertex vertices[3] = {
+            MakeVertex(-2.0f, 0.0f, -1.0f, r, g, 0.0f),
+            MakeVertex( 0.0f, 0.0f, -1.0f, r, g, 0.0f),
+            MakeVertex(-1.0f, 0.0f,  1.0f, r, g, 0.0f),
+        };
+        const uint32_t indices[3] = { 0u, 1u, 2u };
+        return component ? component->Set(vertices, 3u, indices, 3u) : DynamicMeshStatus::NotValidated;
+    }
+
+    struct MountStaleHookState
+    {
+        DynamicMeshComponent *component = nullptr;
+        DynamicMeshStatus status = DynamicMeshStatus::NotValidated;
+    };
+
+    void MutateMountRequestBeforePublish(void *context)
+    {
+        auto *state = static_cast<MountStaleHookState *>(context);
+        if (state && state->component)
+            state->status = SetMountTriangle(state->component, false);
     }
 
     struct PixelStats
@@ -840,6 +881,177 @@ int main()
             ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u
                        && !pipeline->GetStats(fault_id, stats) && pipe.record_count == 0u,
                        "故障注入测试退休后不得残留资源或记录") && ok;
+        }
+
+        // dpub：挂载记录独立于旧手工记录；旧完整版本保留，过时候选不写回，清空/禁用可恢复。
+        if (ok)
+        {
+            GLogInfo(u8"[DynamicMeshGPU] begin sc-dpub mount publication checks");
+            Entity *mounted_entity = world->CreateEntity<Entity>("DynamicMeshMountGPU");
+            DynamicMeshComponent *mounted = mounted_entity
+                ? mounted_entity->AddComponent<DynamicMeshComponent>() : nullptr;
+            ok = Check(mounted != nullptr, "挂载组件创建失败") && ok;
+            const ComponentRow::Identity mount_id = mounted
+                ? mounted->GetIdentity(ComponentType::DynamicMesh) : ComponentRow::Identity{};
+            ok = Check(mounted && SetMountTriangle(mounted, false) == DynamicMeshStatus::Ok
+                       && pipeline->ObserveMountedComponent(mount_id),
+                       "挂载动态网格输入失败") && ok;
+
+            if (ok)
+                ok = RenderFrame() && ok;
+            DynamicMeshMountStats mstats{};
+            auto *first_mount_version = DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id);
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.published_revision == 2u && mstats.requested_revision == 2u
+                       && mstats.drawable && mstats.last_sync_ok && mstats.build_attempts == 1u
+                       && first_mount_version != nullptr,
+                       "挂载记录首版发布失败") && ok;
+            if (ok)
+                ok = Check(ScanPixels(target, pixels), "挂载首帧读回失败") && ok;
+            ok = Check(pixels.dominant_red > 20u && pixels.dominant_green == 0u,
+                       "挂载首版必须绘制红色三角形") && ok;
+
+            // 资源失败保留旧完整版本与最新失败原因；无状态变化不重复重试。
+            if (ok)
+                ok = Check(SetMountTriangle(mounted, true) == DynamicMeshStatus::Ok,
+                           "挂载新请求构造失败") && ok;
+            const uint64_t new_request_revision = mounted ? mounted->requested_revision : 0u;
+            if (ok)
+                ok = Check(pipeline->ObserveMountedComponent(mount_id), "挂载更新观测失败") && ok;
+            pipeline->InjectNextVersionFaultForTesting(
+                DynamicMeshRenderPipeline::FaultInjection::AfterBufferAllocation);
+            if (ok)
+                ok = RenderFrame() && ok;
+            auto *retained_version = DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id);
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.requested_revision == new_request_revision
+                       && mstats.published_revision == 2u
+                       && mstats.last_failure == DynamicMeshMountFailure::ResourceUnavailable
+                       && mstats.retry_waiting && mstats.build_attempts == 2u
+                       && mstats.drawable && retained_version == first_mount_version,
+                       "资源失败必须保留旧完整版本与失败原因") && ok;
+            if (ok)
+                ok = Check(ScanPixels(target, pixels), "资源失败后读回失败") && ok;
+            ok = Check(pixels.dominant_red > 20u && pixels.dominant_green == 0u,
+                       "候选失败期间继续绘制旧红色版本") && ok;
+            pipeline->RunBuild();
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.build_attempts == 2u,
+                       "无状态变化不得自行重试挂载失败") && ok;
+
+            pipeline->NotifyGeometryResourceStateChanged();
+            if (ok)
+                ok = RenderFrame() && ok;
+            auto *second_mount_version = DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id);
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.published_revision == new_request_revision
+                       && mstats.last_failure == DynamicMeshMountFailure::None
+                       && mstats.last_sync_ok && mstats.drawable && mstats.build_attempts == 3u
+                       && second_mount_version != nullptr && second_mount_version != first_mount_version,
+                       "资源状态变化后重试最新请求并切换新版本") && ok;
+            if (ok)
+                ok = Check(ScanPixels(target, pixels), "资源恢复后读回失败") && ok;
+            ok = Check(pixels.dominant_green > 20u && pixels.dominant_red == 0u,
+                       "重试成功后必须切换到绿色新版本") && ok;
+
+            // 过时候选：Prepare 后宿主请求改变，Publish 必须丢弃，不得写回旧请求。
+            if (ok)
+                ok = Check(SetMountTriangle(mounted, false) == DynamicMeshStatus::Ok,
+                           "过时测试请求构造失败") && ok;
+            const uint64_t stale_request_revision = mounted ? mounted->requested_revision : 0u;
+            if (ok)
+                ok = Check(pipeline->ObserveMountedComponent(mount_id), "过时测试观测失败") && ok;
+            MountStaleHookState hook_state{};
+            hook_state.component = mounted;
+            DynamicMeshTestAccess::SetMountBeforePublishHook(*pipeline, MutateMountRequestBeforePublish, &hook_state);
+            pipeline->RunBuild();
+            DynamicMeshTestAccess::SetMountBeforePublishHook(*pipeline, nullptr, nullptr);
+            auto *after_stale = DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id);
+            ok = Check(hook_state.status == DynamicMeshStatus::Ok
+                       && pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.requested_revision == stale_request_revision
+                       && mstats.published_revision == new_request_revision
+                       && mstats.pending_build && after_stale == second_mount_version,
+                       "过时候选不得写回记录或替换旧版本") && ok;
+
+            const uint64_t newest_request_revision = mounted ? mounted->requested_revision : 0u;
+            pipeline->RunBuild();
+            auto *third_mount_version = DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id);
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.requested_revision == newest_request_revision
+                       && mstats.published_revision == newest_request_revision
+                       && mstats.requested_revision == stale_request_revision + 1u
+                       && mstats.last_failure == DynamicMeshMountFailure::None
+                       && third_mount_version != nullptr && third_mount_version != second_mount_version,
+                       "丢弃过时候选后下一轮只发布最新请求") && ok;
+
+            // 清空立即撤销并退休旧版；禁用保留输入，恢复后重建同一请求。
+            if (ok)
+                ok = Check(mounted->Clear() == DynamicMeshStatus::Ok, "挂载清空失败") && ok;
+            const uint64_t clear_revision = mounted ? mounted->requested_revision : 0u;
+            if (ok)
+                ok = Check(pipeline->ObserveMountedComponent(mount_id), "挂载清空观测失败") && ok;
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.requested_revision == clear_revision
+                       && mstats.published_revision == clear_revision
+                       && !mstats.drawable && mstats.cpu_vertex_count == 0u
+                       && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) == nullptr,
+                       "合法清空必须立即撤销挂载呈现") && ok;
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+            {
+                if (!RenderFrame())
+                    ok = false;
+                if (pipeline->GetMountStats(mount_id, mstats) && mstats.retirement_pending == 0u)
+                    break;
+            }
+
+            if (ok)
+                ok = Check(SetMountTriangle(mounted, true) == DynamicMeshStatus::Ok,
+                           "禁用保留测试构造失败") && ok;
+            const uint64_t retain_revision = mounted ? mounted->requested_revision : 0u;
+            if (ok)
+                ok = RenderFrame() && ok;
+            if (ok)
+                ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                           && mstats.published_revision == retain_revision && mstats.drawable,
+                           "禁用前版本发布失败") && ok;
+            if (ok)
+            {
+                mounted->enabled = false;
+                ok = Check(pipeline->ObserveMountedComponent(mount_id), "禁用观测失败") && ok;
+            }
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && !mstats.enabled && !mstats.drawable && mstats.cpu_vertex_count == 3u
+                       && mstats.requested_revision == retain_revision
+                       && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) == nullptr,
+                       "禁用必须撤销呈现并保留作者输入") && ok;
+            if (ok)
+            {
+                mounted->enabled = true;
+                ok = Check(pipeline->ObserveMountedComponent(mount_id), "恢复观测失败") && ok;
+            }
+            if (ok)
+                ok = RenderFrame() && ok;
+            ok = Check(pipeline->GetMountStats(mount_id, mstats)
+                       && mstats.enabled && mstats.published_revision == retain_revision
+                       && mstats.drawable && mstats.build_attempts >= 2u
+                       && DynamicMeshTestAccess::MountCurrentVersion(*pipeline, mount_id) != nullptr,
+                       "禁用保留输入恢复后必须重建可绘制版本") && ok;
+
+            // 卸载撤销全部挂载状态并归还 GPU 版本。
+            if (mounted)
+                mounted_entity->RemoveComponent<DynamicMeshComponent>();
+            ok = Check(!pipeline->ObserveMountedComponent(mount_id), "卸载后旧身份必须失效") && ok;
+            ok = Check(!pipeline->GetMountStats(mount_id, mstats), "卸载后挂载记录必须消失") && ok;
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+            {
+                ok = RenderFrame() && ok;
+                pipeline->GetPipelineStats(pipe);
+                if (pipe.pending_retirement == 0u && pipe.live_versions == 0u)
+                    break;
+            }
+            ok = Check(pipe.pending_retirement == 0u && pipe.live_versions == 0u,
+                       "挂载版本退休后不得残留 GPU 版本") && ok;
         }
 
         // Shutdown 不得仅凭 WaitIdle 销毁仍被已录制未提交命令引用的版本。

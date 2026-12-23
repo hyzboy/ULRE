@@ -1,4 +1,7 @@
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
+#include<hgl/ecs/components/DynamicMeshComponent.h>
+#include<hgl/ecs/core/ECSCoreContext.h>
+#include<hgl/ecs/render/SystemGroupPolicy.h>
 #include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
@@ -47,6 +50,11 @@ namespace hgl::ecs
 {
     namespace
     {
+        bool MountInputIsEmpty(const DynamicMeshData &data)
+        {
+            return data.GetVertexCount() == 0u && data.GetIndexCount() == 0u;
+        }
+
         uint32_t RoundUpCapacity(const uint32_t needed, const uint32_t granule)
         {
             if(needed == 0u || granule == 0u)
@@ -61,6 +69,18 @@ namespace hgl::ecs
     }
 
     const AnsiString DynamicMeshRenderPipeline::kName{ "DynamicMesh" };
+
+    const char *GetDynamicMeshMountFailureName(const DynamicMeshMountFailure failure) noexcept
+    {
+        switch(failure)
+        {
+            case DynamicMeshMountFailure::None: return "None";
+            case DynamicMeshMountFailure::InvalidInput: return "InvalidInput";
+            case DynamicMeshMountFailure::ResourceUnavailable: return "ResourceUnavailable";
+            case DynamicMeshMountFailure::NoInitialVersion: return "NoInitialVersion";
+        }
+        return "Unknown";
+    }
 
     DynamicMeshRenderPipeline::DynamicMeshRenderPipeline(ECSContext *context)
         : context_(context)
@@ -86,6 +106,7 @@ namespace hgl::ecs
 
         record->id = next_id_++;
         record->name = name.IsEmpty() ? AnsiString("DynamicMesh") : name;
+        EnsureMountRetirePumpActivity();
         return record->id;
     }
 
@@ -102,6 +123,323 @@ namespace hgl::ecs
         }
 
         return nullptr;
+    }
+
+    DynamicMeshRenderPipeline::MountRecord *DynamicMeshRenderPipeline::FindMountRecord(const ComponentRow::Identity &identity) const
+    {
+        if(!identity.IsValid())
+            return nullptr;
+
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            MountRecord *record = mount_records_[i];
+            if(record && record->identity == identity)
+                return record;
+        }
+        return nullptr;
+    }
+
+    int DynamicMeshRenderPipeline::FindMountRecordIndex(const ComponentRow::Identity &identity) const
+    {
+        if(!identity.IsValid())
+            return -1;
+
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            const MountRecord *record = mount_records_[i];
+            if(record && record->identity == identity)
+                return i;
+        }
+        return -1;
+    }
+
+    void DynamicMeshRenderPipeline::EnsureMountRetirePumpActivity()
+    {
+        if(retire_pump_activity_held_ || !context_)
+            return;
+
+        const SystemGroupKey group = ToSystemGroupKey(SystemGroupID::DynamicMesh);
+        context_->GetSystemRegistry().AddGroupActivity(group);
+        context_->SetSystemGroupEnabled(group, true);
+        retire_pump_activity_held_ = true;
+    }
+
+    void DynamicMeshRenderPipeline::ReleaseMountRetirePumpActivity()
+    {
+        if(!retire_pump_activity_held_ || !context_)
+            return;
+        // Legacy manual records need the group to run Build; deferred retirement needs
+        // it to pump completion evidence even when the last component was removed.
+        if(!records_.IsEmpty() || !retired_.IsEmpty())
+            return;
+
+        const SystemGroupKey group = ToSystemGroupKey(SystemGroupID::DynamicMesh);
+        const bool no_activity = context_->GetSystemRegistry().RemoveGroupActivity(group);
+        if(no_activity)
+            context_->SetSystemGroupEnabled(group, false);
+        retire_pump_activity_held_ = false;
+    }
+
+    void DynamicMeshRenderPipeline::RevokeMountPresentation(MountRecord &record, const bool clear_published_revision)
+    {
+        if(record.current)
+        {
+            ScheduleVersionRetirement(record.current);
+            record.current = nullptr;
+        }
+        record.drawable = false;
+        record.culled = false;
+        record.draw_vertex_count = 0u;
+        record.draw_index_count = 0u;
+        record.draw_groups = 0u;
+        record.published_bounds.Clear();
+        if(clear_published_revision)
+            record.published_revision = 0u;
+    }
+
+    void DynamicMeshRenderPipeline::MarkMountFailure(MountRecord &record, const DynamicMeshStatus status,
+                                                     const DynamicMeshMountFailure failure, const bool retryable)
+    {
+        record.last_status = status;
+        record.last_failure = failure;
+        record.last_sync_ok = false;
+        record.retry_waiting = retryable;
+        if(!retryable)
+            record.pending_build = false;
+    }
+
+    bool DynamicMeshRenderPipeline::MountRecordNeedsBuild(const MountRecord &record) const
+    {
+        if(!record.mounted || !record.enabled || !record.pending_build || MountInputIsEmpty(record.input))
+            return false;
+        if(record.last_failure == DynamicMeshMountFailure::None)
+            return true;
+        if(record.last_failure == DynamicMeshMountFailure::InvalidInput)
+            return false;
+        return record.last_attempt_revision != record.requested_revision
+            || record.last_attempt_resource_epoch != geometry_resource_epoch_;
+    }
+
+    bool DynamicMeshRenderPipeline::ObserveMountedComponent(const ComponentRow::Identity &identity)
+    {
+        if(!identity.IsValid() || identity.type != ComponentType::DynamicMesh)
+            return false;
+
+        if(!context_ || !context_->IsComponentIdentityCurrent<DynamicMeshComponent>(identity))
+        {
+            HandleComponentMountInvalidated(identity);
+            return false;
+        }
+
+        const Entity *entity = context_->GetEntity(identity.entity);
+        const DynamicMeshComponent *component = entity ? entity->GetComponent<DynamicMeshComponent>() : nullptr;
+        if(!component || !context_->IsComponentIdentityCurrent<DynamicMeshComponent>(identity))
+        {
+            HandleComponentMountInvalidated(identity);
+            return false;
+        }
+
+        int index = FindMountRecordIndex(identity);
+        const bool created = index < 0;
+        MountRecord *record = nullptr;
+        if(created)
+        {
+            record = mount_records_.Create();
+            if(!record)
+                return false;
+            record->identity = identity;
+            record->name = "DynamicMeshMount";
+            record->requested_revision = component->requested_revision;
+            record->input = component->data;
+        }
+        else
+        {
+            record = mount_records_[index];
+        }
+
+        const bool was_enabled = created ? false : record->enabled;
+        record->enabled = component->enabled;
+
+        if(component->last_status != DynamicMeshStatus::Ok)
+        {
+            if(!record->enabled)
+                RevokeMountPresentation(*record, false);
+            MarkMountFailure(*record, component->last_status, DynamicMeshMountFailure::InvalidInput, false);
+            record->retry_waiting = false;
+            record->drawable = record->current && record->enabled && record->visible;
+            return true;
+        }
+
+        if(component->requested_revision == 0u)
+        {
+            if(!record->enabled)
+                RevokeMountPresentation(*record, false);
+            MarkMountFailure(*record, DynamicMeshStatus::NotValidated, DynamicMeshMountFailure::InvalidInput, false);
+            record->retry_waiting = false;
+            record->drawable = record->current && record->enabled && record->visible;
+            return true;
+        }
+
+        const bool revision_changed = created || component->requested_revision != record->requested_revision;
+        if(revision_changed)
+        {
+            record->requested_revision = component->requested_revision;
+            record->input = component->data;
+            record->last_failure = DynamicMeshMountFailure::None;
+            record->last_status = DynamicMeshStatus::Ok;
+            record->last_sync_ok = true;
+            record->retry_waiting = false;
+            record->last_attempt_revision = 0u;
+            record->last_attempt_resource_epoch = 0u;
+        }
+
+        if(!record->enabled)
+        {
+            if(was_enabled || created)
+                RevokeMountPresentation(*record, false);
+            record->pending_build = false;
+            record->retry_waiting = false;
+            record->drawable = false;
+            record->culled = false;
+            if(MountInputIsEmpty(record->input))
+            {
+                record->published_revision = record->requested_revision;
+                record->last_status = DynamicMeshStatus::Ok;
+                record->last_sync_ok = true;
+                record->last_failure = DynamicMeshMountFailure::None;
+            }
+            return true;
+        }
+
+        if(revision_changed)
+        {
+            if(MountInputIsEmpty(record->input))
+            {
+                RevokeMountPresentation(*record, false);
+                record->published_revision = record->requested_revision;
+                record->pending_build = false;
+                record->last_sync_ok = true;
+                record->last_status = DynamicMeshStatus::Ok;
+                record->last_failure = DynamicMeshMountFailure::None;
+                record->retry_waiting = false;
+                return true;
+            }
+
+            record->pending_build = true;
+            record->drawable = record->current && record->visible;
+            record->culled = false;
+            return true;
+        }
+
+        if(!was_enabled)
+        {
+            if(MountInputIsEmpty(record->input))
+            {
+                record->published_revision = record->requested_revision;
+                record->pending_build = false;
+                record->drawable = false;
+                return true;
+            }
+            record->pending_build = true;
+            record->last_failure = DynamicMeshMountFailure::None;
+            record->last_status = DynamicMeshStatus::Ok;
+            record->last_sync_ok = true;
+            record->retry_waiting = false;
+            record->last_attempt_revision = 0u;
+            record->last_attempt_resource_epoch = 0u;
+        }
+
+        record->drawable = record->current && record->enabled && record->visible;
+        return true;
+    }
+
+    bool DynamicMeshRenderPipeline::HandleComponentMountInvalidated(const ComponentRow::Identity &identity)
+    {
+        const int index = FindMountRecordIndex(identity);
+        if(index < 0)
+            return false;
+
+        MountRecord *record = mount_records_[index];
+        if(record->current)
+            ScheduleVersionRetirement(record->current);
+        record->current = nullptr;
+        record->mounted = false;
+        record->drawable = false;
+        return mount_records_.DeleteAt(index);
+    }
+
+    bool DynamicMeshRenderPipeline::SetMountVisible(const ComponentRow::Identity &identity, const bool visible)
+    {
+        MountRecord *record = FindMountRecord(identity);
+        if(!record)
+            return false;
+        record->visible = visible;
+        record->culled = false;
+        record->drawable = record->current && record->enabled && record->visible;
+        return true;
+    }
+
+    bool DynamicMeshRenderPipeline::GetMountStats(const ComponentRow::Identity &identity, DynamicMeshMountStats &out) const
+    {
+        const MountRecord *record = FindMountRecord(identity);
+        if(!record)
+            return false;
+
+        out = DynamicMeshMountStats{};
+        out.exists = true;
+        out.mounted = record->mounted;
+        out.enabled = record->enabled;
+        out.visible = record->visible;
+        out.drawable = record->mounted && record->enabled && record->visible && record->current && record->drawable;
+        out.culled = record->culled;
+        out.pending_build = record->pending_build;
+        out.retry_waiting = record->retry_waiting;
+        out.last_sync_ok = record->last_sync_ok;
+        out.last_status = record->last_status;
+        out.last_failure = record->last_failure;
+        out.build_attempts = record->build_attempts;
+        out.requested_revision = record->requested_revision;
+        out.published_revision = record->published_revision;
+        out.last_attempt_revision = record->last_attempt_revision;
+        out.last_attempt_resource_epoch = record->last_attempt_resource_epoch;
+        out.cpu_vertex_count = record->input.GetVertexCount();
+        out.cpu_index_count = record->input.GetIndexCount();
+
+        if(record->current)
+        {
+            out.gpu_vertex_capacity = record->current->vertex_capacity;
+            out.gpu_index_capacity = record->current->index_capacity;
+            out.draw_vertex_count = record->draw_vertex_count;
+            out.draw_index_count = record->draw_index_count;
+            out.draw_groups = record->draw_groups;
+            out.bounds = record->current->bounds;
+        }
+        else
+        {
+            out.bounds = record->published_bounds;
+        }
+
+        for(int i = 0; i < retired_.GetCount(); ++i)
+            if(retired_[i] && retired_[i]->owner_record_id == 0u
+             && retired_[i]->mount_generation == record->identity.generation)
+                ++out.retirement_pending;
+
+        return true;
+    }
+
+    void DynamicMeshRenderPipeline::NotifyGeometryResourceStateChanged()
+    {
+        ++geometry_resource_epoch_;
+        if(geometry_resource_epoch_ == 0u)
+            geometry_resource_epoch_ = 1u;
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            MountRecord *record = mount_records_[i];
+            if(record && record->pending_build
+             && (record->last_failure == DynamicMeshMountFailure::ResourceUnavailable
+              || record->last_failure == DynamicMeshMountFailure::NoInitialVersion))
+                record->retry_waiting = false;
+        }
     }
 
     bool DynamicMeshRenderPipeline::Publish(const uint32_t id, const DynamicMeshData &data)
@@ -273,6 +611,17 @@ namespace hgl::ecs
             if(record->current)
                 ++out.live_versions;
         }
+        out.record_count += static_cast<uint32_t>(mount_records_.GetCount());
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            const MountRecord *record = mount_records_[i];
+            if(!record)
+                continue;
+            if(record->mounted)
+                ++out.active_records;
+            if(record->current)
+                ++out.live_versions;
+        }
     }
 
     bool DynamicMeshRenderPipeline::Initialize()
@@ -391,6 +740,9 @@ namespace hgl::ecs
         }
 
         initialized_ = true;
+        ++geometry_resource_epoch_;
+        if(geometry_resource_epoch_ == 0u)
+            geometry_resource_epoch_ = 1u;
         return true;
     }
 
@@ -1193,6 +1545,7 @@ namespace hgl::ecs
             return;
 
         retired_.Add(version);
+        EnsureMountRetirePumpActivity();
         CloseVersionUseAdmission(*version);
     }
 
@@ -1235,8 +1588,16 @@ namespace hgl::ecs
             if(row_id != 0u)
                 ReturnRowToFreeList(row_id);
 
+            // A reclaimed version changed the available resource state; retryable
+            // mount failures may now make one new attempt on the latest request.
+            ++geometry_resource_epoch_;
+            if(geometry_resource_epoch_ == 0u)
+                geometry_resource_epoch_ = 1u;
+
             ReapRetiredRecords();
         }
+        if(retired_.IsEmpty())
+            ReleaseMountRetirePumpActivity();
         if (frame_telemetry_enabled_)
             frame_telemetry_.retire_backlog = static_cast<uint32_t>(retired_.GetCount());
     }
@@ -1262,6 +1623,7 @@ namespace hgl::ecs
             if(!referenced)
                 records_.DeleteAt(i);
         }
+        ReleaseMountRetirePumpActivity();
     }
 
     bool DynamicMeshRenderPipeline::SyncRecord(Record &record)
@@ -1328,6 +1690,133 @@ namespace hgl::ecs
         return true;
     }
 
+    bool DynamicMeshRenderPipeline::PrepareMountCandidate(MountRecord &record, MountGeometryCandidate &candidate)
+    {
+        candidate = MountGeometryCandidate{};
+        if(!record.mounted || !record.enabled || record.requested_revision == 0u || MountInputIsEmpty(record.input))
+            return false;
+
+        const DynamicMeshStatus validation = DynamicMeshData::Validate(
+            record.input.GetVertices(), record.input.GetVertexCount(),
+            record.input.GetIndices(), record.input.GetIndexCount());
+        if(validation != DynamicMeshStatus::Ok)
+        {
+            MarkMountFailure(record, validation, DynamicMeshMountFailure::InvalidInput, false);
+            return false;
+        }
+
+        const uint32_t index_count = record.input.GetIndexCount();
+        const uint32_t groups = (index_count + kMeshGroupElements - 1u) / kMeshGroupElements;
+        if(groups == 0u || groups > kMaxDispatchGroups)
+        {
+            MarkMountFailure(record, DynamicMeshStatus::PartOverflow, DynamicMeshMountFailure::InvalidInput, false);
+            return false;
+        }
+
+        if(!initialized_)
+        {
+            MarkMountFailure(record, DynamicMeshStatus::NotValidated,
+                record.current ? DynamicMeshMountFailure::ResourceUnavailable
+                               : DynamicMeshMountFailure::NoInitialVersion, true);
+            return false;
+        }
+
+        Version *version = nullptr;
+        if(!CreateVersion(0u, record.name, record.input, record.requested_revision, version))
+        {
+            MarkMountFailure(record, DynamicMeshStatus::NotValidated,
+                record.current ? DynamicMeshMountFailure::ResourceUnavailable
+                               : DynamicMeshMountFailure::NoInitialVersion, true);
+            return false;
+        }
+
+        version->mount_generation = record.identity.generation;
+        candidate.version = version;
+        candidate.identity = record.identity;
+        candidate.request_revision = record.requested_revision;
+        candidate.prepared = true;
+        return true;
+    }
+
+    void DynamicMeshRenderPipeline::DiscardMountCandidate(MountGeometryCandidate &candidate)
+    {
+        if(candidate.version)
+            ScheduleVersionRetirement(candidate.version);
+        candidate = MountGeometryCandidate{};
+    }
+
+    bool DynamicMeshRenderPipeline::PublishMountCandidate(MountRecord &record, MountGeometryCandidate &candidate)
+    {
+        if(!candidate.prepared || !candidate.version || !candidate.identity.IsValid()
+         || candidate.request_revision == 0u || candidate.request_revision != record.requested_revision
+         || !(candidate.identity == record.identity) || !record.mounted || !record.enabled
+         || MountInputIsEmpty(record.input))
+        {
+            DiscardMountCandidate(candidate);
+            return false;
+        }
+
+        if(!context_ || !context_->IsComponentIdentityCurrent<DynamicMeshComponent>(candidate.identity))
+        {
+            DiscardMountCandidate(candidate);
+            return false;
+        }
+
+        const Entity *entity = context_->GetEntity(candidate.identity.entity);
+        const DynamicMeshComponent *component = entity ? entity->GetComponent<DynamicMeshComponent>() : nullptr;
+        if(!component
+         || !context_->IsComponentIdentityCurrent<DynamicMeshComponent>(candidate.identity)
+         || !component->enabled
+         || component->requested_revision != candidate.request_revision
+         || component->last_status != DynamicMeshStatus::Ok
+         || MountInputIsEmpty(component->data))
+        {
+            DiscardMountCandidate(candidate);
+            return false;
+        }
+
+        Version *published_version = candidate.version;
+        candidate.version = nullptr;
+        candidate.prepared = false;
+
+        if(record.current)
+            ScheduleVersionRetirement(record.current);
+
+        record.current = published_version;
+        record.draw_vertex_count = published_version->vertex_count;
+        record.draw_index_count = published_version->index_count;
+        record.draw_groups = published_version->draw_groups;
+        record.drawable = record.enabled && record.visible;
+        record.culled = false;
+        record.published_bounds = published_version->bounds;
+        record.published_revision = candidate.request_revision;
+        record.pending_build = false;
+        record.retry_waiting = false;
+        record.last_sync_ok = true;
+        record.last_status = DynamicMeshStatus::Ok;
+        record.last_failure = DynamicMeshMountFailure::None;
+        return true;
+    }
+
+    bool DynamicMeshRenderPipeline::SyncMountRecord(MountRecord &record)
+    {
+        if(!MountRecordNeedsBuild(record))
+            return false;
+
+        ++record.build_attempts;
+        record.last_attempt_revision = record.requested_revision;
+        record.last_attempt_resource_epoch = geometry_resource_epoch_;
+
+        MountGeometryCandidate candidate;
+        if(!PrepareMountCandidate(record, candidate))
+            return false;
+
+        if(mount_before_publish_hook_)
+            mount_before_publish_hook_(mount_before_publish_context_);
+
+        return PublishMountCandidate(record, candidate);
+    }
+
     void DynamicMeshRenderPipeline::RunBuild()
     {
         auto *profile_runtime = profile::RenderProfileRuntime::Current();
@@ -1343,6 +1832,17 @@ namespace hgl::ecs
         if(shutdown_requested_)
             return;
 
+        // Refresh mounted records before any GPU early-out: identity, enabled,
+        // clear, and the latest request must be observed even with no geometry to build.
+        for(int i = mount_records_.GetCount() - 1; i >= 0; --i)
+        {
+            MountRecord *record = mount_records_[i];
+            if(!record)
+                continue;
+            const ComponentRow::Identity identity = record->identity;
+            ObserveMountedComponent(identity);
+        }
+
         bool need_gpu = false;
         for(int i = 0; i < records_.GetCount(); ++i)
         {
@@ -1351,6 +1851,18 @@ namespace hgl::ecs
             {
                 need_gpu = true;
                 break;
+            }
+        }
+        if(!need_gpu)
+        {
+            for(int i = 0; i < mount_records_.GetCount(); ++i)
+            {
+                const MountRecord *record = mount_records_[i];
+                if(record && MountRecordNeedsBuild(*record))
+                {
+                    need_gpu = true;
+                    break;
+                }
             }
         }
 
@@ -1368,6 +1880,18 @@ namespace hgl::ecs
                     record->last_status = DynamicMeshStatus::NotValidated;
                 }
             }
+            for(int i = 0; i < mount_records_.GetCount(); ++i)
+            {
+                MountRecord *record = mount_records_[i];
+                if(!record || !MountRecordNeedsBuild(*record))
+                    continue;
+                ++record->build_attempts;
+                record->last_attempt_revision = record->requested_revision;
+                record->last_attempt_resource_epoch = geometry_resource_epoch_;
+                MarkMountFailure(*record, DynamicMeshStatus::NotValidated,
+                    record->current ? DynamicMeshMountFailure::ResourceUnavailable
+                                    : DynamicMeshMountFailure::NoInitialVersion, true);
+            }
             return;
         }
 
@@ -1380,6 +1904,14 @@ namespace hgl::ecs
 
             ++profile_dirty_records;
             SyncRecord(*record);
+        }
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            MountRecord *record = mount_records_[i];
+            if(!record || !MountRecordNeedsBuild(*record))
+                continue;
+            ++profile_dirty_records;
+            SyncMountRecord(*record);
         }
         if (profile_runtime)
             profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
@@ -1473,6 +2005,30 @@ namespace hgl::ecs
             any_candidate = true;
         }
 
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            MountRecord *record = mount_records_[i];
+            if(!record)
+                continue;
+
+            record->culled = false;
+            if(!record->mounted || !record->enabled || !record->visible
+             || !record->current || !record->drawable)
+                continue;
+
+            const BoundingVolumes &bv = record->current->bounds;
+            if(frustum_valid && bv.aabb.IsValid())
+            {
+                if(frustum.SphereIn(bv.bsphere.center, bv.bsphere.radius) == math::Frustum::Scope::OUTSIDE)
+                {
+                    record->culled = true;
+                    continue;
+                }
+            }
+
+            any_candidate = true;
+        }
+
         if(!any_candidate)
             return;
 
@@ -1523,25 +2079,23 @@ namespace hgl::ecs
 
         uint64 profile_draw_count = 0;
         uint64 profile_draw_groups = 0;
-        for(int i = 0; i < records_.GetCount(); ++i)
+        const auto draw_version = [&](Version *version, const uint64_t sort_id) -> void
         {
-            Record *record = records_[i];
-            if(!record || !record->active || !record->current || !record->drawable || record->culled)
-                continue;
+            if(!version)
+                return;
 
-            Version *version = record->current;
             ::hgl::render::vulkan::GPUBuffer *command_gpu = version->command_buffer ? version->command_buffer->GetGPUBuffer() : nullptr;
             ::hgl::render::vulkan::GPUBuffer *task_gpu = version->task_buffer ? version->task_buffer->GetGPUBuffer() : nullptr;
             if(!version->position_vab || !version->color_vab || !version->ibo
              || !task_gpu || !command_gpu || version->draw_groups == 0u)
-                continue;
+                return;
 
             bool used = false;
             {
                 profile::SpanContext register_context;
                 if(profile_runtime)
                     register_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
-                        static_cast<uint64_t>(profile::RenderProfileMetric::ElementRegisterUse), record->id);
+                        static_cast<uint64_t>(profile::RenderProfileMetric::ElementRegisterUse), sort_id);
                 profile::RenderProfileScope register_scope(profile_runtime,
                     profile::RenderProfileMetric::ElementRegisterUse, register_context);
 
@@ -1553,7 +2107,7 @@ namespace hgl::ecs
                     if(!admitted.Ok() || !version_lease.IsValid())
                     {
                         cmd->GetUseSet().PoisonUse("DynamicMesh:version", admitted.reason);
-                        continue;
+                        return;
                     }
                     used =
                         record_shared_use(draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count", 0u)
@@ -1574,13 +2128,13 @@ namespace hgl::ecs
                 }
             }
             if(!used)
-                continue;
+                return;
 
             {
                 profile::SpanContext record_context;
                 if(profile_runtime)
                     record_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
-                        static_cast<uint64_t>(profile::RenderProfileMetric::ElementRecord), record->id);
+                        static_cast<uint64_t>(profile::RenderProfileMetric::ElementRecord), sort_id);
                 profile::RenderProfileScope record_scope(profile_runtime,
                     profile::RenderProfileMetric::ElementRecord, record_context);
 
@@ -1604,6 +2158,22 @@ namespace hgl::ecs
             }
             ++profile_draw_count;
             profile_draw_groups += version->draw_groups;
+        };
+
+        for(int i = 0; i < records_.GetCount(); ++i)
+        {
+            Record *record = records_[i];
+            if(!record || !record->active || !record->current || !record->drawable || record->culled)
+                continue;
+            draw_version(record->current, record->id);
+        }
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            MountRecord *record = mount_records_[i];
+            if(!record || !record->mounted || !record->enabled || !record->visible
+             || !record->current || !record->drawable || record->culled)
+                continue;
+            draw_version(record->current, record->identity.generation);
         }
 
         if(frame_telemetry_enabled_)
@@ -1656,7 +2226,9 @@ namespace hgl::ecs
             || identity_l2w_
             || identity_l2w_index_
             || draw_count_buffer_
+            || retire_pump_activity_held_
             || !records_.IsEmpty()
+            || !mount_records_.IsEmpty()
             || !versions_.IsEmpty()
             || !retired_.IsEmpty()
             || !owned_rows_.IsEmpty()
@@ -1779,6 +2351,10 @@ namespace hgl::ecs
         retired_.Clear();
         free_rows_.Clear();
         records_.ClearAndDeallocate();
+        mount_records_.ClearAndDeallocate();
+        ReleaseMountRetirePumpActivity();
+        mount_before_publish_hook_ = nullptr;
+        mount_before_publish_context_ = nullptr;
         DestroyPooledResources();
 
         GraphicsContext *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/render/DynamicMesh.h>
@@ -94,6 +95,46 @@ namespace hgl::ecs
         scene::BoundingVolumes bounds{};
     };
 
+    enum class DynamicMeshMountFailure : uint8_t
+    {
+        None = 0,
+        InvalidInput,
+        ResourceUnavailable,
+        NoInitialVersion
+    };
+
+    const char *GetDynamicMeshMountFailureName(DynamicMeshMountFailure failure) noexcept;
+
+    /// 挂载记录的完整 64 位观测；不经过旧手工 DynamicMeshStats 的 32 位视图。
+    struct DynamicMeshMountStats
+    {
+        bool exists = false;
+        bool mounted = false;
+        bool enabled = false;
+        bool visible = false;
+        bool drawable = false;
+        bool culled = false;
+        bool pending_build = false;
+        bool retry_waiting = false;
+        bool last_sync_ok = true;
+        scene::DynamicMeshStatus last_status = scene::DynamicMeshStatus::Ok;
+        DynamicMeshMountFailure last_failure = DynamicMeshMountFailure::None;
+        uint64_t build_attempts = 0u;
+        uint64_t requested_revision = 0u;
+        uint64_t published_revision = 0u;
+        uint64_t last_attempt_revision = 0u;
+        uint64_t last_attempt_resource_epoch = 0u;
+        uint32_t cpu_vertex_count = 0u;
+        uint32_t cpu_index_count = 0u;
+        uint32_t gpu_vertex_capacity = 0u;
+        uint32_t gpu_index_capacity = 0u;
+        uint32_t draw_vertex_count = 0u;
+        uint32_t draw_index_count = 0u;
+        uint32_t draw_groups = 0u;
+        uint64_t retirement_pending = 0u;
+        scene::BoundingVolumes bounds{};
+    };
+
     /**
      * 独立的最小非 Meshlet 动态网格绘制路径。
      *
@@ -159,6 +200,14 @@ namespace hgl::ecs
         bool RemoveMesh(uint32_t id);
 
         bool GetStats(uint32_t id, DynamicMeshStats &out) const;
+
+        /// 挂载记录的独立入口：完整身份与 64 位请求修订，不与旧手工裸 ID 记录互相寻址。
+        bool ObserveMountedComponent(const ComponentRow::Identity &identity);
+        bool HandleComponentMountInvalidated(const ComponentRow::Identity &identity);
+        bool SetMountVisible(const ComponentRow::Identity &identity, bool visible);
+        bool GetMountStats(const ComponentRow::Identity &identity, DynamicMeshMountStats &out) const;
+        /// 资源池可用状态改变后允许重试最近一次可重试失败；输入不变时不会自行忙等重试。
+        void NotifyGeometryResourceStateChanged();
         bool GetPresentationFacts(uint32_t id, presentation::FamilyPresentationFacts &out) const;
         void CollectPresentationFacts(ValueArray<presentation::FamilyPresentationFacts> &out) const;
         void GetPipelineStats(DynamicMeshPipelineStats &out) const;
@@ -213,6 +262,7 @@ namespace hgl::ecs
         struct Version
         {
             uint32_t owner_record_id = 0u;
+            uint64_t mount_generation = 0u;
             uint32_t row_id = 0u;
             ::hgl::render::vulkan::VertexAttribBuffer *position_vab = nullptr;
             ::hgl::render::vulkan::VertexAttribBuffer *color_vab = nullptr;
@@ -247,6 +297,7 @@ namespace hgl::ecs
                     return *this;
 
                 owner_record_id = other.owner_record_id;
+                mount_generation = other.mount_generation;
                 row_id = other.row_id;
                 position_vab = other.position_vab;
                 color_vab = other.color_vab;
@@ -265,6 +316,7 @@ namespace hgl::ecs
                 version_credential = other.version_credential;
 
                 other.owner_record_id = 0u;
+                other.mount_generation = 0u;
                 other.row_id = 0u;
                 other.position_vab = nullptr;
                 other.color_vab = nullptr;
@@ -276,6 +328,41 @@ namespace hgl::ecs
                 other.version_credential = ::hgl::render::vulkan::ResourceVersionCredential();
                 return *this;
             }
+        };
+
+        struct MountRecord
+        {
+            ComponentRow::Identity identity;
+            AnsiString name;
+            scene::DynamicMeshData input;
+            Version *current = nullptr;
+            bool mounted = true;
+            bool enabled = true;
+            bool visible = true;
+            bool pending_build = false;
+            bool retry_waiting = false;
+            bool drawable = false;
+            bool culled = false;
+            bool last_sync_ok = true;
+            scene::DynamicMeshStatus last_status = scene::DynamicMeshStatus::Ok;
+            DynamicMeshMountFailure last_failure = DynamicMeshMountFailure::None;
+            uint64_t build_attempts = 0u;
+            uint64_t requested_revision = 0u;
+            uint64_t published_revision = 0u;
+            uint64_t last_attempt_revision = 0u;
+            uint64_t last_attempt_resource_epoch = 0u;
+            uint32_t draw_vertex_count = 0u;
+            uint32_t draw_index_count = 0u;
+            uint32_t draw_groups = 0u;
+            scene::BoundingVolumes published_bounds{};
+        };
+
+        struct MountGeometryCandidate
+        {
+            Version *version = nullptr;
+            ComponentRow::Identity identity;
+            uint64_t request_revision = 0u;
+            bool prepared = false;
         };
 
         struct Record
@@ -333,6 +420,12 @@ namespace hgl::ecs
         static constexpr uint32_t kMaxPooledBuffersPerKind = 8u;
 
         ManagedArray<Record> records_;
+        ManagedArray<MountRecord> mount_records_;
+        uint64_t geometry_resource_epoch_ = 1u;
+        bool retire_pump_activity_held_ = false;
+        using MountBeforePublishHook = void (*)(void *);
+        MountBeforePublishHook mount_before_publish_hook_ = nullptr;
+        void *mount_before_publish_context_ = nullptr;
         ManagedArray<Version> versions_;
         ValueArray<Version *> retired_;
         ValueArray<uint32_t> owned_rows_;
@@ -375,5 +468,19 @@ namespace hgl::ecs
         void PumpRetiredVersions();
         void ReapRetiredRecords();
         bool SyncRecord(Record &record);
+
+        MountRecord *FindMountRecord(const ComponentRow::Identity &identity) const;
+        int FindMountRecordIndex(const ComponentRow::Identity &identity) const;
+        void EnsureMountRetirePumpActivity();
+        void ReleaseMountRetirePumpActivity();
+        void RevokeMountPresentation(MountRecord &record, bool clear_published_revision);
+        void MarkMountFailure(MountRecord &record, scene::DynamicMeshStatus status,
+                              DynamicMeshMountFailure failure, bool retryable);
+        bool MountRecordNeedsBuild(const MountRecord &record) const;
+        bool PrepareMountCandidate(MountRecord &record, MountGeometryCandidate &candidate);
+        bool PublishMountCandidate(MountRecord &record, MountGeometryCandidate &candidate);
+        void DiscardMountCandidate(MountGeometryCandidate &candidate);
+        bool SyncMountRecord(MountRecord &record);
+        void RefreshMountRecordFromWorld(const ComponentRow::Identity &identity);
     };
 }

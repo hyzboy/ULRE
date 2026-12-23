@@ -770,6 +770,7 @@ add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.c
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestSplineCurveCacheKey tests/TestSplineCurveCacheKey.cpp)
 add_ecs_test(TestDynamicMeshComponent tests/TestDynamicMeshComponent.cpp)
+add_ecs_test(TestDynamicMeshMountPublication tests/TestDynamicMeshMountPublication.cpp)
 add_ecs_test(TestWorldDomainQuery tests/TestWorldDomainQuery.cpp)
 add_ecs_test(TestDynamicMeshContract tests/TestDynamicMeshContract.cpp)
 add_ecs_test(TestDynamicMeshGPU tests/TestDynamicMeshGPU.cpp)
