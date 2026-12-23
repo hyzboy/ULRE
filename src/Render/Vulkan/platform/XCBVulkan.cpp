@@ -1,5 +1,6 @@
 ﻿#include<hgl/platform/Vulkan.h>
-#include"XCBWindow.h"
+#include<hgl/platform/Window.h>
+#include<xcb/xcb.h>
 #include<vulkan/vulkan_xcb.h>
 
 namespace hgl
