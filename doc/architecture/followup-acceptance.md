@@ -42,3 +42,11 @@ V02 没有重建 `b67845372` 可执行文件；结论来自对该基线的源码
 `DualWorldShadowsApp::ReleaseOwnedTrees()` 现在先归还 `child_csm`，再关闭子世界；子世界成功关闭后才释放 `main_csm`，确保两个系统的最终析构均发生在所属上下文存活期间。兜底析构也先放掉额外系统引用。若子世界关闭阻塞，`OffscreenWorld` 仍保留其依赖树以供既有重试策略使用。
 
 有界验证：Debug 32 帧普通运行退出 0、设备 `Closed`；Debug 32 帧自检四样本 `[DWS] PASS`、退出 0、设备 `Closed`；Release 32 帧自检四样本 `[DWS] PASS`、退出 0、设备 `Closed`。另复跑 `TestMultiWorldCloseGPU`、`TestAppFrameworkClose`、`TestWorldAssemblyOffscreenConsumer`，3/3 通过；DWS 可执行文件的真机自检是本问题的直接回归验证。该范围不代表全量 CTest 或全量构建矩阵通过。
+
+## 后续复核：静态粒子纹理早退关闭
+
+`GSP_TEXTURE=1 GSP_FRAMES=12` 的既有 Debug/Release 复现分别以 `0xC0000005`（访问冲突）和 `0xC0000374`（堆损坏）退出；Debug 关闭纹理的 12 帧路径和纹理完整加载的 120 帧路径可正常结束。既有调试栈指向应用私有 `LoadedFileManager` 清理 `ReadGroup` 的析构路径。触发调用路径是示例只在析构函数中调用 `Stop(Drain)`：IO 已停止，但完成的请求仍需显式 `Pump()` 派发，析构前没有清空请求/读组。
+
+示例现在为每个纹理 handler 保存请求 ID，并在 `ReleaseOwnedTrees()`（WorkObject 析构前、关闭宿主依赖树时）取消未完成请求、以 `CancelPending` 停止 IO、在 handler 仍存活时 Pump 到所有请求都获得终态，再调用 `Collect()`。关闭期间到达的成功结果不会再提交纹理 GPU 上传；停止失败或仍有未派发请求时返回失败，让框架保留宿主和对象，而不是继续析构。未修改 `CMAssetsManage`。
+
+有界验证：Debug 与 Release 的纹理开启 12 帧早退均退出 0，关闭日志为 `status=Closed` 且无未关闭设备；Debug 无纹理 12 帧退出 0；Debug 纹理加载 120 帧成功加载 50/50 层、自检 `[GSPSELF] PASS`、退出 0。定向 `TestLoadedFileManager` 与 `LoadedFileManagerTest` 为 2/2 通过。验证只覆盖上述配置和本机真实设备，不代表全量 CTest 或全量构建矩阵通过。

@@ -71,6 +71,7 @@ class ParticleIconHandler : public LoadedFileHandler
 public:
     GPUInstanceStaticParticlesApp *app = nullptr;
     uint32 layer = 0u;
+    FileLoadId request_id = 0;
     U8String icon_name;
     bool loaded = false;
     bool failed = false;
@@ -105,6 +106,7 @@ class GPUInstanceStaticParticlesApp final : public ulre_example::ExampleAppBase
     uint32_t failed_count = 0u;
     uint32_t skip_layer = UINT32_MAX;
 
+    bool shutting_down = false;
     bool static_built = false;
     bool reported = false;
     bool startup_failed = false;
@@ -257,7 +259,8 @@ class GPUInstanceStaticParticlesApp final : public ulre_example::ExampleAppBase
             handler.layer = index;
             handler.icon_name = icon_names[index];
 
-            if (load_manager.Submit(submit_path, &handler, io::AsyncFilePriority::Normal) == 0)
+            handler.request_id = load_manager.Submit(submit_path, &handler, io::AsyncFilePriority::Normal);
+            if (handler.request_id == 0)
             {
                 GLogError(u8"[GSP] 第 %u 个纹理提交失败，跳过该层", index);
                 ++failed_count;
@@ -345,9 +348,35 @@ public:
             example_perf_frames = 60u;
     }
 
-    ~GPUInstanceStaticParticlesApp() override
+    bool ReleaseOwnedTrees(AnsiString &io_reason) override
     {
-        load_manager.Stop(thread::ShutdownMode::Drain);
+        io_reason.Clear();
+        shutting_down = true;
+
+        for (ParticleIconHandler &handler : handlers)
+        {
+            if (handler.request_id != 0 && !load_manager.Cancel(handler.request_id))
+                GLogWarning(u8"[GSP] 关闭时请求已不再等待回调：id=%llu layer=%u",
+                            static_cast<unsigned long long>(handler.request_id), handler.layer);
+        }
+
+        if (!load_manager.Stop(thread::ShutdownMode::CancelPending))
+        {
+            io_reason = "LoadedFileManager failed to stop while cancelling texture requests";
+            return false;
+        }
+
+        while (load_manager.GetPendingJobCount() > 0)
+        {
+            if (load_manager.Pump() == 0)
+            {
+                io_reason = "LoadedFileManager stopped with undispatched texture requests";
+                return false;
+            }
+        }
+
+        load_manager.Collect();
+        return true;
     }
 
     bool OnInit() override
@@ -394,6 +423,9 @@ public:
 
     bool OnLayerLoaded(LoadedFile *file, uint32_t layer, const U8String &icon_name)
     {
+        if (shutting_down)
+            return false;
+
         if (!file || !icon_array)
             return false;
 
@@ -415,11 +447,27 @@ public:
         return true;
     }
 
+    bool IsShuttingDown() const
+    {
+        return shutting_down;
+    }
+
     void OnLayerFailed(uint32_t layer, const U8String &icon_name, io::AsyncFileLoadError error)
     {
         ++failed_count;
         GLogError(u8"[GSP] 第 %u 层读取失败(err=%d)，跳过该层：%s",
                   layer, static_cast<int>(error), icon_name.c_str());
+    }
+
+    void OnLayerCancelled(uint32_t layer, const U8String &icon_name)
+    {
+        if (shutting_down)
+        {
+            GLogInfo(u8"[GSP] 关闭时取消未完成纹理请求：layer=%u name=%s", layer, icon_name.c_str());
+            return;
+        }
+
+        OnLayerFailed(layer, icon_name, io::AsyncFileLoadError::None);
     }
 
     void OnTick(double /*delta_time*/) override
@@ -453,9 +501,16 @@ public:
 
 void ParticleIconHandler::OnFileLoaded(const FileLoadTicket &, LoadedFile *file)
 {
+    request_id = 0;
     loaded = true;
     if (!app)
         return;
+
+    if (app->IsShuttingDown())
+    {
+        app->OnLayerCancelled(layer, icon_name);
+        return;
+    }
 
     if (!app->OnLayerLoaded(file, layer, icon_name))
         app->OnLayerFailed(layer, icon_name, io::AsyncFileLoadError::None);
@@ -463,6 +518,7 @@ void ParticleIconHandler::OnFileLoaded(const FileLoadTicket &, LoadedFile *file)
 
 void ParticleIconHandler::OnFileFailed(const FileLoadTicket &, io::AsyncFileLoadError error)
 {
+    request_id = 0;
     failed = true;
     if (app)
         app->OnLayerFailed(layer, icon_name, error);
@@ -470,8 +526,9 @@ void ParticleIconHandler::OnFileFailed(const FileLoadTicket &, io::AsyncFileLoad
 
 void ParticleIconHandler::OnFileCancelled(const FileLoadTicket &)
 {
+    request_id = 0;
     if (app)
-        app->OnLayerFailed(layer, icon_name, io::AsyncFileLoadError::None);
+        app->OnLayerCancelled(layer, icon_name);
 }
 
 int os_main(int argc, os_char **argv)
