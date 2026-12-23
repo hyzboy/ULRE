@@ -82,8 +82,6 @@ namespace hgl::ecs
         void UpdateInstancedLocal(Entity *entity, InstancedSplineMeshComponent *component, State &state);
         hgl::SharedPtr<SplineLocalCurveSnapshot> FindOrBakeLocalCurve(
             const SplineMeshComponent &component,
-            const hgl::math::Vector3f &source_min,
-            const hgl::math::Vector3f &source_max,
             SplineMeshStatusReason &out_reason);
 
         State *EnsureState(UnorderedMap<EntityID, SharedPtr<State>> &states, EntityID entity);

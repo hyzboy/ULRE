@@ -770,6 +770,7 @@ add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.c
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestSplineCurveCacheKey tests/TestSplineCurveCacheKey.cpp)
 add_ecs_test(TestSplineLocalCache tests/TestSplineLocalCache.cpp)
+add_ecs_test(TestSplineInstanceBinding tests/TestSplineInstanceBinding.cpp)
 add_ecs_test(TestDynamicMeshComponent tests/TestDynamicMeshComponent.cpp)
 add_ecs_test(TestDynamicMeshMountPublication tests/TestDynamicMeshMountPublication.cpp)
 add_ecs_test(TestWorldDomainQuery tests/TestWorldDomainQuery.cpp)
@@ -1899,6 +1900,22 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSplineMeshContract
         PROPERTIES LABELS "ecs;render;spline_mesh;contract;fast" TIMEOUT 120)
+
+    add_test(
+        NAME TestSplineLocalCache
+        COMMAND TestSplineLocalCache
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSplineLocalCache
+        PROPERTIES LABELS "ecs;render;spline_mesh;cache;fast" TIMEOUT 120)
+
+    add_test(
+        NAME TestSplineInstanceBinding
+        COMMAND TestSplineInstanceBinding
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSplineInstanceBinding
+        PROPERTIES LABELS "ecs;render;spline_mesh;instance;fast" TIMEOUT 120)
 
     add_test(
         NAME TestSplineMeshGPU
@@ -3770,14 +3787,6 @@ if(BUILD_TESTING)
 
     if(ULRE_ENABLE_JOLT)
         add_test(
-            NAME TestSplineLocalCache
-            COMMAND TestSplineLocalCache
-            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-            set_tests_properties(
-            TestSplineLocalCache
-            PROPERTIES LABELS "ecs;spline" TIMEOUT 120)
-
-            add_test(
             NAME TestCollisionProxySink
             COMMAND TestCollisionProxySink
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -74,15 +74,21 @@ int main()
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *local1 = bake->GetLocalSnapshot(e1->GetEntityID());
     const SplineBakedSnapshot *legacy1 = bake->GetSnapshot(e1->GetEntityID());
-    const SplineLocalCurveSnapshot *curve1 = local1 ? local1->single_curve : nullptr;
+    const SplineLocalCurveSnapshot *curve1 =
+        local1 && local1->bindings.GetCount() > 0 ? local1->bindings[0].curve : nullptr;
     Check(local1 && local1->valid && local1->drawable
           && local1->cpu_revision == single->requested_revision
-          && local1->section_count == 4u && local1->instance_count == 1u,
-          "local single snapshot publishes valid local curve");
-    Check(curve1 && curve1->valid && curve1->sections.GetCount() == 4
-          && curve1->has_source_bounds && curve1->has_bounds
-          && curve1->bounds_min.y <= 0.0f && curve1->bounds_max.y >= 2.0f,
-          "local section array and conservative local bounds are present");
+          && local1->section_count == 4u && local1->instance_count == 1u
+          && local1->bindings.GetCount() == 1,
+          "local single snapshot publishes valid local curve binding");
+    Check(local1 && local1->bindings[0].valid && local1->bindings[0].curve == curve1
+          && local1->bindings[0].local_transform == glm::mat4(1.0f),
+          "single binding defaults to an independent identity local transform");
+    Check(curve1 && curve1->valid && curve1->sections.GetCount() == 4,
+          "local curve entry stores only immutable local sections");
+    Check(local1 && local1->bindings[0].mapping.valid && local1->bindings[0].mapping.has_bounds
+          && local1->has_bounds && local1->bounds_min.y <= 0.0f && local1->bounds_max.y >= 2.0f,
+          "mapping binding derives conservative local bounds");
     Check(legacy1 && legacy1->valid && legacy1->sections.GetCount() == 4,
           "legacy production snapshot remains available");
     Check(bake->GetLocalBakeCount() == 1u && bake->GetLocalCacheEntryCount() == 1u,
@@ -97,7 +103,8 @@ int main()
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *local1_moved = bake->GetLocalSnapshot(e1->GetEntityID());
     const SplineBakedSnapshot *legacy1_moved = bake->GetSnapshot(e1->GetEntityID());
-    Check(local1_moved == local1 && local1_moved && local1_moved->single_curve == curve1
+    Check(local1_moved == local1 && local1_moved
+          && local1_moved->bindings[0].curve == curve1
           && local1_moved->serial == local_view_serial,
           "host movement/scale reuses the same immutable local view and curve reference");
     Check(bake->GetLocalBakeCount() == 1u && bake->GetLocalCacheEntryCount() == 1u
@@ -129,38 +136,56 @@ int main()
     Check(shared_component != nullptr, "second single component created");
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *local2 = bake->GetLocalSnapshot(e2->GetEntityID());
-    Check(local2 && local2->valid && local2->single_curve == curve1,
+    Check(local2 && local2->valid && local2->bindings.GetCount() == 1
+          && local2->bindings[0].curve == curve1,
           "identical world-local curve references the same immutable cache entry");
     Check(bake->GetLocalBakeCount() == 1u && bake->GetLocalCacheEntryCount() == 1u,
           "reference reuse performs no duplicate bake");
 
-    // Different source bounds change mapping/bounds and therefore create a new key entry.
+    // Different source bounds change only the mapping binding: the local curve is shared and not rebaked.
     Entity *e3 = world.CreateEntity<Entity>("SingleBoundsVariant");
     world.Spatial().CreateTransform(e3->GetEntityID(), Mobility::Static);
     SplineMeshComponent *bounds_component = AttachCurve(world, e3, 2.0f, 4u, 2.0f);
     Check(bounds_component != nullptr, "bounds variant component created");
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *local3 = bake->GetLocalSnapshot(e3->GetEntityID());
-    Check(local3 && local3->valid && local3->single_curve
-          && local3->single_curve != curve1 && local3->single_curve->bounds_min.x < curve1->bounds_min.x,
-          "different source bounds produce a distinct local cache entry");
-    Check(bake->GetLocalBakeCount() == 2u && bake->GetLocalCacheEntryCount() == 2u,
-          "distinct local key bakes and stores one new entry");
+    Check(local3 && local3->valid && local3->bindings[0].curve == curve1
+          && local3->bindings[0].mapping.valid
+          && local3->bindings[0].mapping.bounds_min.x < local1->bindings[0].mapping.bounds_min.x,
+          "different source mapping reuses the local curve and rebinds bounds");
+    Check(bake->GetLocalBakeCount() == 1u && bake->GetLocalCacheEntryCount() == 1u,
+          "mapping change performs zero local rebake");
 
     // Section count change invalidates only that component's local view and caches a new entry.
+    const uint64_t local3_serial_before = local3 ? local3->serial : 0u;
+    const SplineLocalCurveSnapshot *curve3_before = local3 ? local3->bindings[0].curve : nullptr;
     bounds_component->section_count = 6u;
     bounds_component->MarkDirty();
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *local3_changed = bake->GetLocalSnapshot(e3->GetEntityID());
-    Check(local3_changed && local3_changed != local3 && local3_changed->section_count == 6u
-          && local3_changed->single_curve && local3_changed->single_curve != local3->single_curve
-          && local3_changed->single_curve->sections.GetCount() == 6,
+    Check(local3_changed && local3_changed->serial != local3_serial_before
+          && local3_changed->section_count == 6u
+          && local3_changed->bindings[0].curve
+          && local3_changed->bindings[0].curve != curve3_before
+          && local3_changed->bindings[0].curve->sections.GetCount() == 6,
           "changed section key rebuilds only the affected local view");
-    Check(bake->GetLocalBakeCount() == 3u && bake->GetLocalCacheEntryCount() == 3u,
+    Check(bake->GetLocalBakeCount() == 2u && bake->GetLocalCacheEntryCount() == 2u,
           "section key change adds one cache entry and one bake");
     Check(bake->GetLocalSnapshot(e1->GetEntityID()) == local1
-          && local1->single_curve == curve1,
+          && local1->bindings[0].curve == curve1,
           "existing local entry remains immutable after peer changes");
+
+    // Mapping delta rebinds bounds without touching the immutable curve entry.
+    const SplineLocalCurveSnapshot *curve3_changed = local3_changed->bindings[0].curve;
+    const float bounds_before_rebind = local3_changed->bindings[0].mapping.bounds_min.x;
+    bounds_component->SetSourceBounds(math::Vector3f(-0.5f), math::Vector3f(0.5f));
+    bake->Update(0.0f);
+    const SplineLocalCacheSnapshot *local3_rebound = bake->GetLocalSnapshot(e3->GetEntityID());
+    Check(local3_rebound && local3_rebound->bindings[0].curve == curve3_changed
+          && local3_rebound->bindings[0].mapping.bounds_min.x > bounds_before_rebind,
+          "mapping delta updates binding bounds while keeping the local curve");
+    Check(bake->GetLocalBakeCount() == 2u && bake->GetLocalCacheEntryCount() == 2u,
+          "mapping-only delta performs zero local rebake");
 
     // Instanced component reuses shared curve entries; transform changes do not rebake.
     Entity *inst_entity = world.CreateEntity<Entity>("InstancedShared");
@@ -178,14 +203,17 @@ int main()
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *inst_local = bake->GetInstancedLocalSnapshot(inst_entity->GetEntityID());
     Check(inst_local && inst_local->valid && inst_local->instance_count == 2u
-          && inst_local->instance_curves.GetCount() == 2
-          && inst_local->instance_curves[0] == curve1
-          && inst_local->instance_curves[1] == curve1,
-          "identical instances share the same local curve reference");
+          && inst_local->bindings.GetCount() == 2
+          && inst_local->bindings[0].valid && inst_local->bindings[1].valid
+          && inst_local->bindings[0].curve == curve1
+          && inst_local->bindings[1].curve == curve1
+          && inst_local->bindings[0].local_transform == glm::mat4(1.0f)
+          && inst_local->bindings[1].local_transform == glm::mat4(1.0f),
+          "identical instances share the same local curve reference and identity transform");
     Check(inst_local && inst_local->has_bounds
           && inst_local->bounds_min.y <= 0.0f && inst_local->bounds_max.y >= 2.0f,
           "instanced local view unions local bounds");
-    Check(bake->GetLocalBakeCount() == 3u && bake->GetLocalCacheEntryCount() == 3u,
+    Check(bake->GetLocalBakeCount() == 2u && bake->GetLocalCacheEntryCount() == 2u,
           "instanced cache references perform zero new local bakes");
 
     const uint64_t inst_bakes_before_move = bake->GetBakeCount();
@@ -193,8 +221,8 @@ int main()
     inst_accessor.SetLocalRotation(glm::quat(glm::vec3(0.2f, 0.3f, 0.4f)));
     bake->Update(0.0f);
     Check(bake->GetInstancedLocalSnapshot(inst_entity->GetEntityID()) == inst_local
-          && inst_local->instance_curves[0] == curve1
-          && bake->GetLocalBakeCount() == 3u,
+          && inst_local->bindings[0].curve == curve1
+          && bake->GetLocalBakeCount() == 2u,
           "instanced host transform change performs zero local rebakes");
     Check(bake->GetBakeCount() > inst_bakes_before_move,
           "legacy instanced snapshot still rebakes for transform changes");
@@ -204,13 +232,13 @@ int main()
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *inst_local3 = bake->GetInstancedLocalSnapshot(inst_entity->GetEntityID());
     Check(inst_local3 && inst_local3->instance_count == 3u
-          && inst_local3->instance_curves.GetCount() == 3
-          && inst_local3->instance_curves[0] == curve1
-          && inst_local3->instance_curves[1] == curve1
-          && inst_local3->instance_curves[2] != curve1
-          && inst_local3->instance_curves[2]->sections.GetCount() == 4,
+          && inst_local3->bindings.GetCount() == 3
+          && inst_local3->bindings[0].curve == curve1
+          && inst_local3->bindings[1].curve == curve1
+          && inst_local3->bindings[2].curve != curve1
+          && inst_local3->bindings[2].curve->sections.GetCount() == 4,
           "instanced distinct curve shares old refs and adds a new local entry");
-    Check(bake->GetLocalBakeCount() == 4u && bake->GetLocalCacheEntryCount() == 4u,
+    Check(bake->GetLocalBakeCount() == 3u && bake->GetLocalCacheEntryCount() == 3u,
           "new instanced curve bakes exactly once");
 
     // Disabled clears the local view; re-enable rebuilds through the shared cache.
@@ -222,8 +250,8 @@ int main()
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *local1_restored = bake->GetLocalSnapshot(e1->GetEntityID());
     Check(local1_restored && local1_restored->valid
-          && local1_restored->single_curve == curve1
-          && bake->GetLocalBakeCount() == 4u,
+          && local1_restored->bindings[0].curve == curve1
+          && bake->GetLocalBakeCount() == 3u,
           "re-enabled component restores local cache by reference without rebake");
 
     // Empty curve produces no local snapshot and does not add cache entries.
@@ -236,8 +264,8 @@ int main()
     empty_component->SetSourceBounds(math::Vector3f(-0.5f), math::Vector3f(0.5f));
     bake->Update(0.0f);
     Check(bake->GetLocalSnapshot(empty_entity->GetEntityID()) == nullptr
-          && bake->GetLocalCacheEntryCount() == 4u
-          && bake->GetLocalBakeCount() == 4u,
+          && bake->GetLocalCacheEntryCount() == 3u
+          && bake->GetLocalBakeCount() == 3u,
           "empty curve creates no local cache entry");
 
     // Removal removes the component view but leaves shared immutable entries intact.
@@ -245,9 +273,10 @@ int main()
     bake->Update(0.0f);
     Check(bake->GetInstancedLocalSnapshot(inst_entity->GetEntityID()) == nullptr,
           "removed instanced component view is reaped");
-    Check(bake->GetLocalSnapshot(e1->GetEntityID()) == local1_restored
-          && local1_restored->single_curve == curve1,
-          "shared cache entry survives removal of another view");
+    const SplineLocalCacheSnapshot *final1 = bake->GetLocalSnapshot(e1->GetEntityID());
+    Check(final1 == local1_restored && final1
+          && final1->bindings[0].curve == curve1,
+          "shared local view and cache entry survive removal of another view");
 
     if (failed == 0)
     {

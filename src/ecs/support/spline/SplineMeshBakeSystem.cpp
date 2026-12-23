@@ -76,12 +76,10 @@ namespace hgl::ecs
 
     hgl::SharedPtr<SplineLocalCurveSnapshot> SplineMeshBakeSystem::FindOrBakeLocalCurve(
         const SplineMeshComponent &component,
-        const hgl::math::Vector3f &source_min,
-        const hgl::math::Vector3f &source_max,
         SplineMeshStatusReason &out_reason)
     {
         SplineLocalCacheKey key{};
-        out_reason = MakeSplineLocalCacheKey(component, source_min, source_max, key);
+        out_reason = MakeSplineLocalCacheKey(component, key);
         if (out_reason != SplineMeshStatusReason::None)
             return nullptr;
 
@@ -101,7 +99,7 @@ namespace hgl::ecs
             return nullptr;
         }
         const uint64_t serial = next_local_serial_;
-        out_reason = BakeSplineLocalSnapshot(component, source_min, source_max, serial, *entry.get());
+        out_reason = BakeSplineLocalSnapshot(component, serial, *entry.get());
         ++local_bake_count_;
         if (out_reason != SplineMeshStatusReason::None)
         {
@@ -169,12 +167,32 @@ namespace hgl::ecs
         state.local_retry_resources = false;
         SplineMeshStatusReason reason = SplineMeshStatusReason::None;
         SharedPtr<SplineLocalCurveSnapshot> curve =
-            FindOrBakeLocalCurve(*component, source_min, source_max, reason);
-        state.local_last_status = reason;
+            FindOrBakeLocalCurve(*component, reason);
         if (reason != SplineMeshStatusReason::None)
         {
+            state.local_last_status = reason;
             if (reason == SplineMeshStatusReason::EmptyCurve || reason == SplineMeshStatusReason::Disabled)
                 state.local_snapshot = nullptr;
+            return;
+        }
+
+        SplineMappingBinding mapping{};
+        reason = BuildSplineMappingBinding(*curve, component->bake_mode, component->forward_axis,
+                                           component->range_start, component->range_end,
+                                           source_min, source_max, mapping);
+        if (reason != SplineMeshStatusReason::None)
+        {
+            state.local_last_status = reason;
+            state.local_snapshot = nullptr;
+            return;
+        }
+
+        SplineInstanceBinding binding{};
+        reason = BuildSplineInstanceBinding(curve, mapping, glm::mat4(1.0f), binding);
+        if (reason != SplineMeshStatusReason::None)
+        {
+            state.local_last_status = reason;
+            state.local_snapshot = nullptr;
             return;
         }
 
@@ -192,15 +210,12 @@ namespace hgl::ecs
         view->serial = next_local_view_serial_++;
         view->section_count = curve->section_count;
         view->instance_count = 1u;
-        view->deform_params = curve->deform_params;
-        view->has_source_bounds = true;
-        view->source_bounds_min = source_min;
-        view->source_bounds_max = source_max;
-        view->single_curve = curve.get();
-        view->has_bounds = curve->has_bounds;
-        view->bounds_min = curve->bounds_min;
-        view->bounds_max = curve->bounds_max;
+        view->bindings.Add(binding);
+        view->has_bounds = mapping.has_bounds;
+        view->bounds_min = mapping.bounds_min;
+        view->bounds_max = mapping.bounds_max;
         state.local_snapshot = view;
+        state.local_last_status = SplineMeshStatusReason::None;
     }
 
     void SplineMeshBakeSystem::UpdateInstancedLocal(Entity * /*entity*/,
@@ -276,9 +291,6 @@ namespace hgl::ecs
         view->cpu_revision = component->requested_revision;
         view->section_count = component->section_count;
         view->instance_count = component->GetInstanceCount();
-        view->has_source_bounds = true;
-        view->source_bounds_min = source_min;
-        view->source_bounds_max = source_max;
 
         bool bounds_initialized = false;
         hgl::math::Vector3f bounds_min{};
@@ -296,38 +308,58 @@ namespace hgl::ecs
             item_view.curve = item->curve;
             SplineMeshStatusReason reason = SplineMeshStatusReason::None;
             SharedPtr<SplineLocalCurveSnapshot> curve =
-                FindOrBakeLocalCurve(item_view, source_min, source_max, reason);
+                FindOrBakeLocalCurve(item_view, reason);
             if (reason != SplineMeshStatusReason::None)
             {
                 state.local_last_status = reason;
                 if (reason == SplineMeshStatusReason::EmptyCurve || reason == SplineMeshStatusReason::Disabled)
                     state.local_snapshot = nullptr;
+                else
+                    state.local_snapshot = nullptr;
                 return;
             }
-            if (view->instance_curves.IsEmpty())
-                view->deform_params = curve->deform_params;
-            view->instance_curves.Add(curve.get());
-            if (curve->has_bounds)
+
+            SplineMappingBinding mapping{};
+            reason = BuildSplineMappingBinding(*curve, batch_view.bake_mode, batch_view.forward_axis,
+                                               batch_view.range_start, batch_view.range_end,
+                                               source_min, source_max, mapping);
+            if (reason != SplineMeshStatusReason::None)
+            {
+                state.local_last_status = reason;
+                state.local_snapshot = nullptr;
+                return;
+            }
+            SplineInstanceBinding binding{};
+            reason = BuildSplineInstanceBinding(curve, mapping, glm::mat4(1.0f), binding);
+            if (reason != SplineMeshStatusReason::None)
+            {
+                state.local_last_status = reason;
+                state.local_snapshot = nullptr;
+                return;
+            }
+            view->bindings.Add(binding);
+            if (mapping.has_bounds)
             {
                 if (!bounds_initialized)
                 {
-                    bounds_min = curve->bounds_min;
-                    bounds_max = curve->bounds_max;
+                    bounds_min = mapping.bounds_min;
+                    bounds_max = mapping.bounds_max;
                     bounds_initialized = true;
                 }
                 else
                 {
-                    if (curve->bounds_min.x < bounds_min.x) bounds_min.x = curve->bounds_min.x;
-                    if (curve->bounds_min.y < bounds_min.y) bounds_min.y = curve->bounds_min.y;
-                    if (curve->bounds_min.z < bounds_min.z) bounds_min.z = curve->bounds_min.z;
-                    if (curve->bounds_max.x > bounds_max.x) bounds_max.x = curve->bounds_max.x;
-                    if (curve->bounds_max.y > bounds_max.y) bounds_max.y = curve->bounds_max.y;
-                    if (curve->bounds_max.z > bounds_max.z) bounds_max.z = curve->bounds_max.z;
+                    if (mapping.bounds_min.x < bounds_min.x) bounds_min.x = mapping.bounds_min.x;
+                    if (mapping.bounds_min.y < bounds_min.y) bounds_min.y = mapping.bounds_min.y;
+                    if (mapping.bounds_min.z < bounds_min.z) bounds_min.z = mapping.bounds_min.z;
+                    if (mapping.bounds_max.x > bounds_max.x) bounds_max.x = mapping.bounds_max.x;
+                    if (mapping.bounds_max.y > bounds_max.y) bounds_max.y = mapping.bounds_max.y;
+                    if (mapping.bounds_max.z > bounds_max.z) bounds_max.z = mapping.bounds_max.z;
                 }
             }
         }
 
         view->serial = next_local_view_serial_++;
+        view->instance_count = static_cast<uint32_t>(view->bindings.GetCount());
         view->has_bounds = bounds_initialized;
         view->bounds_min = bounds_min;
         view->bounds_max = bounds_max;

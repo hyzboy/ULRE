@@ -31,32 +31,7 @@ namespace hgl::ecs
 
         bool ValidateTransform(const glm::mat4 &matrix, glm::mat3 &out_rotation, float &out_scale)
         {
-            const glm::vec3 c0(matrix[0]);
-            const glm::vec3 c1(matrix[1]);
-            const glm::vec3 c2(matrix[2]);
-            if (!IsFinite(c0.x) || !IsFinite(c0.y) || !IsFinite(c0.z)
-             || !IsFinite(c1.x) || !IsFinite(c1.y) || !IsFinite(c1.z)
-             || !IsFinite(c2.x) || !IsFinite(c2.y) || !IsFinite(c2.z)
-             || !IsFinite(matrix[3].x) || !IsFinite(matrix[3].y) || !IsFinite(matrix[3].z))
-                return false;
-
-            const float l0 = glm::length(c0);
-            const float l1 = glm::length(c1);
-            const float l2 = glm::length(c2);
-            if (l0 <= 1e-6f || l1 <= 1e-6f || l2 <= 1e-6f)
-                return false;
-
-            const float max_scale = l0 > l1 ? (l0 > l2 ? l0 : l2) : (l1 > l2 ? l1 : l2);
-            const float tolerance = max_scale * 1e-4f;
-            if (std::fabs(l0 - l1) > tolerance || std::fabs(l0 - l2) > tolerance)
-                return false;
-
-            out_rotation = glm::mat3(c0 / l0, c1 / l1, c2 / l2);
-            if (glm::determinant(out_rotation) <= 0.0f)
-                return false;
-
-            out_scale = (l0 + l1 + l2) / 3.0f;
-            return true;
+            return ValidateSplineInstanceTransform(matrix, &out_rotation, &out_scale);
         }
 
         bool TransformSection(hgl::curve::SplineMeshSection &section,
@@ -253,13 +228,9 @@ namespace hgl::ecs
             return SplineMeshStatusReason::None;
         }
 
-        SplineMeshStatusReason BakeSections(const SplineMeshComponent &component,
-                                            const glm::mat4 &world_transform,
-                                            const hgl::math::Vector3f &source_min,
-                                            const hgl::math::Vector3f &source_max,
-                                            hgl::ValueArray<hgl::curve::SplineMeshSection> &out_sections,
-                                            hgl::curve::SplineDeformParams &out_params,
-                                            hgl::ValueArray<hgl::curve::SplineMeshSection> *out_local_sections = nullptr)
+        SplineMeshStatusReason BuildLocalSections(
+            const SplineMeshComponent &component,
+            hgl::ValueArray<hgl::curve::SplineMeshSection> &out_sections)
         {
             if (component.curve.nodes.IsEmpty())
                 return SplineMeshStatusReason::EmptyCurve;
@@ -296,6 +267,23 @@ namespace hgl::ecs
             }
             if (status != hgl::curve::CurveStatus::Ok || sections.IsEmpty())
                 return SplineMeshStatusReason::InvalidSections;
+
+            out_sections = sections;
+            return SplineMeshStatusReason::None;
+        }
+
+        SplineMeshStatusReason BakeSections(const SplineMeshComponent &component,
+                                            const glm::mat4 &world_transform,
+                                            const hgl::math::Vector3f &source_min,
+                                            const hgl::math::Vector3f &source_max,
+                                            hgl::ValueArray<hgl::curve::SplineMeshSection> &out_sections,
+                                            hgl::curve::SplineDeformParams &out_params,
+                                            hgl::ValueArray<hgl::curve::SplineMeshSection> *out_local_sections = nullptr)
+        {
+            hgl::ValueArray<hgl::curve::SplineMeshSection> sections;
+            const SplineMeshStatusReason local_reason = BuildLocalSections(component, sections);
+            if (local_reason != SplineMeshStatusReason::None)
+                return local_reason;
 
             glm::mat3 rotation{};
             float scale = 1.0f;
@@ -366,31 +354,57 @@ namespace hgl::ecs
         }
     }
 
+    bool ValidateSplineInstanceTransform(const glm::mat4 &matrix,
+                                         glm::mat3 *out_rotation,
+                                         float *out_scale)
+    {
+        for (int column = 0; column < 4; ++column)
+            for (int row = 0; row < 4; ++row)
+                if (!IsFinite(matrix[column][row]))
+                    return false;
+        if (std::fabs(matrix[0][3]) > 1e-5f || std::fabs(matrix[1][3]) > 1e-5f
+            || std::fabs(matrix[2][3]) > 1e-5f || std::fabs(matrix[3][3] - 1.0f) > 1e-5f)
+            return false;
+
+        const glm::vec3 c0(matrix[0]);
+        const glm::vec3 c1(matrix[1]);
+        const glm::vec3 c2(matrix[2]);
+        const float l0 = glm::length(c0);
+        const float l1 = glm::length(c1);
+        const float l2 = glm::length(c2);
+        if (l0 <= 1e-6f || l1 <= 1e-6f || l2 <= 1e-6f)
+            return false;
+
+        const float max_scale = l0 > l1 ? (l0 > l2 ? l0 : l2) : (l1 > l2 ? l1 : l2);
+        const float tolerance = max_scale * 1e-4f;
+        if (std::fabs(l0 - l1) > tolerance || std::fabs(l0 - l2) > tolerance
+            || std::fabs(l1 - l2) > tolerance)
+            return false;
+        if (std::fabs(glm::dot(c0, c1)) > tolerance * l0
+            || std::fabs(glm::dot(c0, c2)) > tolerance * l0
+            || std::fabs(glm::dot(c1, c2)) > tolerance * l1)
+            return false;
+
+        if (out_rotation)
+            *out_rotation = glm::mat3(c0 / l0, c1 / l1, c2 / l2);
+        if (glm::determinant(glm::mat3(c0, c1, c2)) <= 0.0f)
+            return false;
+        if (out_scale)
+            *out_scale = (l0 + l1 + l2) / 3.0f;
+        return true;
+    }
+
     bool SplineLocalCacheKey::operator==(const SplineLocalCacheKey &other) const noexcept
     {
-        return hash == other.hash
-            && section_key == other.section_key
-            && forward_axis == other.forward_axis
-            && range_start == other.range_start && range_end == other.range_end
-            && source_bounds_min.x == other.source_bounds_min.x
-            && source_bounds_min.y == other.source_bounds_min.y
-            && source_bounds_min.z == other.source_bounds_min.z
-            && source_bounds_max.x == other.source_bounds_max.x
-            && source_bounds_max.y == other.source_bounds_max.y
-            && source_bounds_max.z == other.source_bounds_max.z;
+        return hash == other.hash && section_key == other.section_key;
     }
 
     SplineMeshStatusReason MakeSplineLocalCacheKey(const SplineMeshComponent &component,
-                                                   const hgl::math::Vector3f &source_bounds_min,
-                                                   const hgl::math::Vector3f &source_bounds_max,
                                                    SplineLocalCacheKey &out_key)
     {
         out_key = {};
-        SplineBakedSnapshot validation{};
-        const SplineMeshStatusReason common = ValidateCommon(component, source_bounds_min, source_bounds_max, validation);
-        if (common != SplineMeshStatusReason::None)
-            return common;
-
+        if (component.section_count == 0u || component.section_count > 100000u)
+            return SplineMeshStatusReason::InvalidSections;
         if (component.curve.nodes.IsEmpty())
             return SplineMeshStatusReason::EmptyCurve;
         if (component.bake_mode == SplineBakeMode::Ribbon2D)
@@ -414,29 +428,12 @@ namespace hgl::ecs
                                          section_key) != hgl::curve::CurveStatus::Ok)
             return SplineMeshStatusReason::InvalidCurve;
 
-        SplineLocalCacheKey key{};
-        key.section_key = section_key;
-        key.forward_axis = component.forward_axis;
-        key.range_start = component.range_start;
-        key.range_end = component.range_end;
-        key.source_bounds_min = source_bounds_min;
-        key.source_bounds_max = source_bounds_max;
-
-        hgl::hash::FNV1aHasher64 hasher(section_key.hash);
-        hasher << static_cast<uint32_t>(component.forward_axis)
-               << component.range_start << component.range_end;
-        hasher << source_bounds_min.x << source_bounds_min.y << source_bounds_min.z;
-        hasher << source_bounds_max.x << source_bounds_max.y << source_bounds_max.z;
-        key.hash = static_cast<uint64_t>(hasher);
-        if (key.hash == 0u)
-            key.hash = 1u;
-        out_key = key;
+        out_key.section_key = section_key;
+        out_key.hash = section_key.hash == 0u ? 1u : section_key.hash;
         return SplineMeshStatusReason::None;
     }
 
     SplineMeshStatusReason BakeSplineLocalSnapshot(const SplineMeshComponent &component,
-                                                   const hgl::math::Vector3f &source_bounds_min,
-                                                   const hgl::math::Vector3f &source_bounds_max,
                                                    const uint64_t serial,
                                                    SplineLocalCurveSnapshot &out_snapshot)
     {
@@ -449,19 +446,16 @@ namespace hgl::ecs
             return SplineMeshStatusReason::Disabled;
         }
 
-        SplineBakedSnapshot validation{};
-        const SplineMeshStatusReason common = ValidateCommon(component, source_bounds_min, source_bounds_max, validation);
-        if (common != SplineMeshStatusReason::None)
+        SplineLocalCacheKey key{};
+        const SplineMeshStatusReason key_reason = MakeSplineLocalCacheKey(component, key);
+        if (key_reason != SplineMeshStatusReason::None)
         {
-            out_snapshot.status_reason = common;
-            return common;
+            out_snapshot.status_reason = key_reason;
+            return key_reason;
         }
 
         hgl::ValueArray<hgl::curve::SplineMeshSection> sections;
-        hgl::curve::SplineDeformParams params{};
-        const SplineMeshStatusReason reason = BakeSections(component, glm::mat4(1.0f),
-                                                           source_bounds_min, source_bounds_max,
-                                                           sections, params);
+        const SplineMeshStatusReason reason = BuildLocalSections(component, sections);
         if (reason != SplineMeshStatusReason::None)
         {
             out_snapshot.status_reason = reason;
@@ -469,32 +463,129 @@ namespace hgl::ecs
         }
 
         out_snapshot.sections = sections;
-        out_snapshot.deform_params = params;
-        out_snapshot.has_source_bounds = true;
-        out_snapshot.source_bounds_min = source_bounds_min;
-        out_snapshot.source_bounds_max = source_bounds_max;
         out_snapshot.section_count = component.section_count;
         out_snapshot.valid = true;
         out_snapshot.drawable = true;
         out_snapshot.status_reason = SplineMeshStatusReason::None;
+        return SplineMeshStatusReason::None;
+    }
+
+    SplineMeshStatusReason BuildSplineMappingBinding(const SplineLocalCurveSnapshot &curve,
+                                                     const SplineBakeMode mode,
+                                                     const curve::SplineForwardAxis forward_axis,
+                                                     const float range_start, const float range_end,
+                                                     const hgl::math::Vector3f &source_bounds_min,
+                                                     const hgl::math::Vector3f &source_bounds_max,
+                                                     SplineMappingBinding &out_binding)
+    {
+        out_binding = {};
+        out_binding.forward_axis = forward_axis;
+        out_binding.range_start = range_start;
+        out_binding.range_end = range_end;
+        out_binding.source_bounds_min = source_bounds_min;
+        out_binding.source_bounds_max = source_bounds_max;
+
+        if (!curve.valid || curve.sections.IsEmpty())
+        {
+            out_binding.status_reason = SplineMeshStatusReason::InvalidCurve;
+            return out_binding.status_reason;
+        }
+        if (!ValidateRange(range_start, range_end))
+        {
+            out_binding.status_reason = SplineMeshStatusReason::InvalidForwardAxis;
+            return out_binding.status_reason;
+        }
+        if (!ValidateForwardAxis(forward_axis))
+        {
+            out_binding.status_reason = SplineMeshStatusReason::InvalidForwardAxis;
+            return out_binding.status_reason;
+        }
+        if (mode == SplineBakeMode::Ribbon2D && forward_axis != curve::SplineForwardAxis::Y)
+        {
+            out_binding.status_reason = SplineMeshStatusReason::InvalidForwardAxis;
+            return out_binding.status_reason;
+        }
+        if (!IsFinite(source_bounds_min) || !IsFinite(source_bounds_max))
+        {
+            out_binding.status_reason = SplineMeshStatusReason::InvalidSections;
+            return out_binding.status_reason;
+        }
+
+        curve::SplineDeformParams params{};
+        params.forward_axis = forward_axis;
+        params.range_start = range_start;
+        params.range_end = range_end;
+        switch (forward_axis)
+        {
+            case curve::SplineForwardAxis::X:
+                params.local_axis_min = source_bounds_min.x;
+                params.local_axis_max = source_bounds_max.x;
+                break;
+            case curve::SplineForwardAxis::Z:
+                params.local_axis_min = source_bounds_min.z;
+                params.local_axis_max = source_bounds_max.z;
+                break;
+            case curve::SplineForwardAxis::Y:
+            default:
+                params.local_axis_min = source_bounds_min.y;
+                params.local_axis_max = source_bounds_max.y;
+                break;
+        }
+        if (!(params.local_axis_max > params.local_axis_min)
+            || !IsFinite(params.local_axis_min) || !IsFinite(params.local_axis_max))
+        {
+            out_binding.status_reason = SplineMeshStatusReason::InvalidForwardAxis;
+            return out_binding.status_reason;
+        }
+        out_binding.deform_params = params;
 
         BoundsAccumulator bounds;
-        for (int i = 0; i < out_snapshot.sections.GetCount(); ++i)
+        for (int i = 0; i < curve.sections.GetCount(); ++i)
         {
-            const hgl::curve::SplineMeshSection &s = out_snapshot.sections[i];
+            const curve::SplineMeshSection &s = curve.sections[i];
             ExpandFrameBounds(bounds, s.start_position, s.start_normal, s.start_binormal,
-                              s.start_scale, s.start_width, component.forward_axis,
+                              s.start_scale, s.start_width, forward_axis,
                               source_bounds_min, source_bounds_max);
             ExpandFrameBounds(bounds, s.end_position, s.end_normal, s.end_binormal,
-                              s.end_scale, s.end_width, component.forward_axis,
+                              s.end_scale, s.end_width, forward_axis,
                               source_bounds_min, source_bounds_max);
         }
         if (bounds.initialized)
         {
-            out_snapshot.has_bounds = true;
-            out_snapshot.bounds_min = bounds.min;
-            out_snapshot.bounds_max = bounds.max;
+            out_binding.has_bounds = true;
+            out_binding.bounds_min = bounds.min;
+            out_binding.bounds_max = bounds.max;
         }
+        out_binding.valid = true;
+        out_binding.status_reason = SplineMeshStatusReason::None;
+        return SplineMeshStatusReason::None;
+    }
+
+    SplineMeshStatusReason BuildSplineInstanceBinding(const SplineLocalCurveSnapshot *curve,
+                                                      const SplineMappingBinding &mapping,
+                                                      const glm::mat4 &local_transform,
+                                                      SplineInstanceBinding &out_binding)
+    {
+        out_binding = {};
+        if (!curve || !curve->valid || !mapping.valid)
+        {
+            out_binding.status_reason = mapping.status_reason != SplineMeshStatusReason::None
+                ? mapping.status_reason
+                : SplineMeshStatusReason::InvalidCurve;
+            return out_binding.status_reason;
+        }
+        glm::mat3 rotation(1.0f);
+        float scale = 1.0f;
+        if (!ValidateSplineInstanceTransform(local_transform, &rotation, &scale))
+        {
+            out_binding.status_reason = SplineMeshStatusReason::UnsupportedTransform;
+            return out_binding.status_reason;
+        }
+        out_binding.valid = true;
+        out_binding.status_reason = SplineMeshStatusReason::None;
+        out_binding.curve = curve;
+        out_binding.local_transform = local_transform;
+        out_binding.mapping = mapping;
         return SplineMeshStatusReason::None;
     }
 
