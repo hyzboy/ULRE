@@ -34,14 +34,14 @@
 
 - `TestParticleSimulation`（CPU 参考）覆盖出生、线性/重力积分、年龄死亡、容量溢出、Compact 回收、新 StableID、非法计划拒绝与 104B push/出生参数默认值对拍。
 - `TestParticleContract` 覆盖发射器 CPU 行/配置校验与多身份独立调度（burst/rate 分数累积、max_substeps、暂停保留、禁用/非法配置、步号重置）。
-- `example/Particles/GPUParticleSimulation.cpp` 为 Vulkan 实机有限帧探针（`GPSIM_FRAMES`，默认 4 帧）：执行 **100 步基础对拍 + 60 步全影响器+AgeCurves 组合对拍（共 160 步）**，验证死亡回收、活跃数/溢出数/indirect 参数与 CPU 参考一致，位置/速度/年龄/四元数在容差内对拍。基线实机测试结果：cpu/gpu active 与 overflow 完全一致，`max_pos=3.9e-5`、`max_vel=4.8e-6`、`max_rot=5e-7`；默认出生参数下 CPU/GPU 数值路径保持同式。
+- `example/Particles/GPUParticleSimulation.cpp` 为 Vulkan 实机有限帧探针（`GPSIM_FRAMES`，默认 4 帧）：执行 **100 步基础对拍 + 60 步全影响器+AgeCurves 组合对拍（共 160 步）**，验证死亡回收、活跃数/溢出数/indirect 参数与 CPU 参考一致，位置/速度/年龄/四元数在容差内对拍。本次 push 改造后实机复跑：cpu/gpu active=33、overflow=32 完全一致，`max_pos=3.8e-5`、`max_vel=4.8e-6`、`max_rot=5e-7`，全影响器 active=38/invalid=0，replay digest 保持 `55719799e8432bd6`；默认出生参数下 CPU/GPU 数值路径保持同式。
 - `TestParticleRenderGPU` 已迁移为正式组件路径（真实 GPU）：覆盖空状态绘制、CPU/GPU 数值对拍与像素颜色/alpha/面积、设备 mesh 派发上限拒绝、暂停/无 Tick 继续绘制最后状态、溢出、死亡/重生、双发射器独立记录与出生位置/种子 push、多视图不重复模拟、隐藏实体继续模拟、禁用释放（完成证据后退休）、同实体组件替换的身份失效退休与 NoSource；实机 211 项检查通过。
 
 ## 外观曲线、诊断与动态演示
 
 - `AgeCurves`（Update 阶段）将 `t=clamp(age/lifetime,0,1)` 映射到：`pixel_size` 起止绝对宽高线性插值、`color.a` 起止插值（RGB 保留）、`texture_layer` 从起始层开始的离散序列（`floor(t*layer_count)` 限幅）。全零参数为 no-op。
 - `ParticleSimulationControl.invalid_count` 为累计 NaN/Inf 诊断计数；Update 检测到非法属性后原子累加并把该粒子标记死亡，不再传播到后续阶段；CPU 参考实现同步检查。
-- 验证探针 `GPUParticleSimulation` 对全影响器+AgeCurves 计划输出 FNV-1a `replay digest`（比较同一设备/二进制重复运行的一致性；基线记录 active=38、overflow=32、dead=1）。
+- 验证探针 `GPUParticleSimulation` 对全影响器+AgeCurves 计划输出 FNV-1a `replay digest`（比较同一设备/二进制重复运行的一致性；本次复跑 `55719799e8432bd6`，active=38、overflow=32、dead=1）。
 - 动态渲染演示 `GPUInstanceDynamicParticles`（`GCDP_FRAMES=90`）已迁为正式 `ParticleEmitterComponent`：实体只挂 CPU 描述行，世界 Tick 由 `ParticleSimulationSystem` 推进，`RenderBuild` 同步发布，管线直接消费 GPU state A/indirect 绘制；示例不再持有 `GPUParticleSimulation` 或调用 `BindSimulation`，正式路径无 CPU 读回；运行期发射器/管线失败调用 `RequestExit(1)`。
 
 ## 明确边界
