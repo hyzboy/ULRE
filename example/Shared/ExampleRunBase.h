@@ -43,6 +43,10 @@ namespace ulre_example
         ExampleConfig   example_config;
         uint32_t        example_frame_seen        = 0;
         bool            example_selfcheck_enabled = false;
+        uint32_t        example_selfcheck_required  = 0;
+        uint32_t        example_selfcheck_completed = 0;
+        bool            example_selfcheck_failed    = false;
+        bool            example_selfcheck_incomplete_reported = false;
         uint32_t        example_perf_frames       = 0;
         hgl::AnsiString example_dump_tag;
         uint32_t        example_target_dump_frame = 8;
@@ -87,6 +91,54 @@ namespace ulre_example
             }
 
             ParseExampleEnv();
+
+            // 启用自检即至少有一项必需检查；固定帧摘要检查或示例本地检查（如
+            // selfcheck_frame 被禁用的 MultiWindowRT）完成后都必须显式报告结果。
+            example_selfcheck_required  = example_selfcheck_enabled ? 1u : 0u;
+            example_selfcheck_completed = 0u;
+            example_selfcheck_failed    = false;
+            example_selfcheck_incomplete_reported = false;
+        }
+
+        /// 声明一项额外的必需自检（例如与固定帧摘要同帧执行的离屏读回）。
+        void RequireExampleSelfCheck()
+        {
+            ++example_selfcheck_required;
+        }
+
+        /// 报告一项必需自检的实际执行结果；只有全部必需检查完成且通过才算自检成功。
+        void NotifyExampleSelfCheckResult(bool passed)
+        {
+            if (example_selfcheck_completed < example_selfcheck_required)
+                ++example_selfcheck_completed;
+
+            if (!passed)
+                example_selfcheck_failed = true;
+        }
+
+        bool AreExampleSelfCheckRequirementsMet() const
+        {
+            return example_selfcheck_completed >= example_selfcheck_required
+                && !example_selfcheck_failed;
+        }
+
+        void EnforceExampleSelfCheckGate()
+        {
+            if (AreExampleSelfCheckRequirementsMet())
+                return;
+
+            if (!example_selfcheck_incomplete_reported)
+            {
+                example_selfcheck_incomplete_reported = true;
+                GLogError(u8"[%s] FAIL：自检要求未全部执行并通过（已完成 %u/%u，%s）；"
+                          u8"运行帧上限/退出早于必需检查完成时不得判成功",
+                          resolved_selfcheck_tag.c_str(),
+                          example_selfcheck_completed,
+                          example_selfcheck_required,
+                          example_selfcheck_failed ? u8"存在失败项" : u8"存在未执行项");
+            }
+
+            RequestExit(1);
         }
 
         virtual void ParseExampleEnv()
@@ -154,6 +206,18 @@ namespace ulre_example
         }
 
         ~ExampleRunBase() override = default;
+
+        /// 退出前门禁：自检开启时，任何原因请求退出都不得掩盖“必需检查未完成/未通过”。
+        const bool IsDestroy() const override
+        {
+            if (!WorkObject::IsDestroy())
+                return false;
+
+            if (!AreExampleSelfCheckRequirementsMet())
+                const_cast<ExampleRunBase *>(this)->EnforceExampleSelfCheckGate();
+
+            return true;
+        }
 
         bool Init() override
         {

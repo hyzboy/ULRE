@@ -656,6 +656,7 @@ add_ecs_test(TestEcsCloseStateMachine tests/TestEcsCloseStateMachine.cpp)
 # 方案 A / R2-E：AppFramework::Close 宿主仲裁契约（真实窗口+设备：次序、唯一静默点、
 # 重入 Blocked、幂等回放、析构兜底、全局态可重建）
 add_ecs_test(TestAppFrameworkClose tests/TestAppFrameworkClose.cpp)
+add_ecs_test(TestExampleSelfCheckGate tests/TestExampleSelfCheckGate.cpp)
 
 # 包围盒 SoA 存储 + 值类型句柄（组件 → BoundingBoxDataStorage/BoundingBoxAccessor 改造）
 add_ecs_test(TestBoundingBoxStorage tests/TestBoundingBoxStorage.cpp)
@@ -1533,6 +1534,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestAppFrameworkClose
         PROPERTIES LABELS "ecs;lifecycle;contract" TIMEOUT 180)
+
+    # L05：示例自检门禁纯逻辑回归（不初始化设备/窗口）
+    add_test(
+        NAME TestExampleSelfCheckGate
+        COMMAND TestExampleSelfCheckGate)
+    set_tests_properties(
+        TestExampleSelfCheckGate
+        PROPERTIES LABELS "ecs;lifecycle;contract" TIMEOUT 30)
 
     add_test(
         NAME TestBoundingVolumeCull

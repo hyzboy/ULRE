@@ -64,3 +64,9 @@ CSM 退出时材质程序 `CascadeShadowMap.AlphaTest` / `purpose=2` 曾留下 8
 `WorkObject::RequestExit()` 原先每次都覆盖进程退出码；例如自检先请求失败、稍后的通用清理再请求成功时，最终返回码会被清零。现在明确采用“首个非零码优先”：正常退出码 `0` 不覆盖已锁存的失败码；后续不同非零码也不替换先发生的失败原因，且首次非零请求可提升此前的 `0`。
 
 `TestAppFrameworkClose` 在任何设备初始化前执行纯逻辑回归，覆盖 `0 → 非零 → 0 → 另一非零` 与 `非零 → 0` 两条序列；Debug 定向 CTest 通过（1/1）。其余宿主关闭测试仍在同一 CTest 中通过；未改变 `RunFramework` 的关闭顺序或进程退出入口。
+
+## 后续复核：示例自检未执行不得通过
+
+`ExampleRunBase` 原先只按帧号安装摘要钩子并依赖帧预算 `RequestExit(0)`；启用自检但帧上限早于检查帧时（如 RTT 4 帧自检），检查从未执行却以 0 退出。现在自检启用即登记必需检查，摘要钩子只在真正得出 PASS/FAIL（或读回失败）时上报一次终态；同一帧的本地检查通过 `RequireExampleSelfCheck()` / `NotifyExampleSelfCheckResult()` 计入。`IsDestroy()` 退出边界要求全部必需检查实际完成且通过，否则锁存失败退出码并记录缺失项；未开启自检的普通定帧运行不产生检查要求。RTT 的离屏读回与固定帧主摘要现为同帧两项必需检查，MultiWindowRT 禁用基类固定摘要时由本地 `CheckWindows()` 上报结果。
+
+有界验证（Debug）：新增 `TestExampleSelfCheckGate` 纯逻辑回归 26 项断言全部通过，覆盖 4 帧预算早于检查帧失败、12 帧检查完成通过、帧上限与检查帧同帧、同帧多检查全部通过/一项失败、仅部分完成失败，以及失败后 `RequestExit(0)` 不清零退出码；`RTT_FRAMES=4 RTT_SELFCHECK=1` 退出 1（日志记录 `已完成 0/2`）且设备关闭为 `status=Closed`；`RTT_FRAMES=12 RTT_SELFCHECK=1` 两项检查均 PASS、退出 0，摘要与既有基线一致；`RTT_FRAMES=4`（无自检）退出 0；`MWR_FRAMES=8 MWR_SELFCHECK=1` 退出 1，`MWR_FRAMES=20 MWR_SELFCHECK=1` 本地自检通过、退出 0。Release 亦验证 RTT 4 帧自检退出 1、12 帧两项检查 PASS 并退出 0，门禁单测通过。以上仅为该配置下的定向验证，不代表全量 CTest 或完整构建矩阵。

@@ -523,6 +523,9 @@ public:
             light_system->SetMainLightTime(8, 30, 0);
         }
 
+        if (IsSelfCheckEnabled())
+            RequireExampleSelfCheck();
+
         if (!CreateOffscreenRT())
             return LogStageFail("RenderToTextureApp::Init", "CreateOffscreenRT failed");
 
@@ -567,7 +570,15 @@ public:
 
             // 生产端摘要：离屏附件本身（不经主场景采样）。主场景摘要红而这里绿 ⇒
             // 缺陷在"关联/采样"侧；两侧同时绿才算离屏管线整体成立。
-            if (auto *ort = offscreen ? offscreen->GetRenderTarget() : nullptr)
+            auto *ort = offscreen ? offscreen->GetRenderTarget() : nullptr;
+            if (!ort)
+            {
+                printf("[RTTORT] offscreen render target unavailable\n");
+                NotifyExampleSelfCheckResult(false);
+                hgl::app::RequestAppExit(2);
+                return;
+            }
+
             {
                 hgl::ValueArray<uint8_t> px;
                 ::hgl::render::vulkan::TextureReadbackInfo oinfo;
@@ -598,13 +609,16 @@ public:
                         printf("[RTTORT] 配置口径：Release 只钉尺寸/格式/distinct 下限，实测摘要仅供落盘比对。\n");
                     if (!off_ok)
                     {
+                        NotifyExampleSelfCheckResult(false);
                         hgl::app::RequestAppExit(1);
                         return;
                     }
+                    NotifyExampleSelfCheckResult(true);
                 }
                 else
                 {
                     printf("[RTTORT] offscreen readback failed\n");
+                    NotifyExampleSelfCheckResult(false);
                     hgl::app::RequestAppExit(2);
                     return;
                 }

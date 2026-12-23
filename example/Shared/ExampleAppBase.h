@@ -9,13 +9,20 @@ namespace ulre_example
     /// 不需要 GPU 读回的示例可直接使用 ExampleRunBase。
     class ExampleAppBase : public ExampleRunBase
     {
+    private:
+        static void OnFrameDigestComplete(void * user_data, bool passed)
+        {
+            static_cast<ExampleAppBase *>(user_data)->NotifyExampleSelfCheckResult(passed);
+        }
+
     protected:
         void InstallExampleSelfCheckHook(hgl::render::vulkan::IRenderTarget * rt,
                                          bool should_install,
                                          const FrameDigest & expected,
                                          const char * tag) override
         {
-            CheckAndInstallSelfCheckHook(rt, should_install, expected, tag);
+            CheckAndInstallSelfCheckHook(rt, should_install, expected, tag,
+                                         &ExampleAppBase::OnFrameDigestComplete, this);
         }
 
         void InstallExampleDumpHook(hgl::render::vulkan::IRenderTarget * rt,

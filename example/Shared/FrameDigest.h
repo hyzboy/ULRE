@@ -161,11 +161,16 @@ namespace ulre_example
 
     /// 装**一次性帧内回读钩子**并按判据收尾（打印实测/期望两行 + 退出码）。
     /// `tag` = 打印前缀（如 "GCSELF"）；`expected` 里 `distinct_byte_values` 是**下限**。
+    /// 摘要检查终态通知（仅在得出 PASS/FAIL 或读回失败时调用一次）。
+    typedef void (*FrameDigestCompleteFn)(void * user_data, bool passed);
+
     inline void InstallFrameDigestHook(hgl::render::vulkan::SwapchainRenderTarget * rt,
                                        const FrameDigest & expected,
-                                       const char * tag)
+                                       const char * tag,
+                                       FrameDigestCompleteFn on_complete = nullptr,
+                                       void * user_data = nullptr)
     {
-        rt->SetInFrameReadbackHook([rt, expected, tag]()
+        rt->SetInFrameReadbackHook([rt, expected, tag, on_complete, user_data]()
         {
             // ── `FRAMEDIGEST_PERFRAME=N`：**逐帧**模式 ─────────────────────────────
             // 每帧打一行摘要，累计 N 帧后收尾：**所有帧一致**（且满足 distinct 下限）⇒ PASS 退 0；
@@ -187,6 +192,8 @@ namespace ulre_example
             if (!ComputeFrameDigest(rt, actual))
             {
                 printf("[%s] readback failed\n", tag);
+                if (on_complete)
+                    on_complete(user_data, false);
                 hgl::app::RequestAppExit(2);
                 return;
             }
@@ -225,6 +232,8 @@ namespace ulre_example
                     printf("[%s] PERFRAME %s：%u 帧，与首帧不同的帧数=%u（首帧 distinct=%u）\n",
                            tag, ok ? "PASS" : "FAIL", s_pf_frame, s_pf_diff, s_pf_first_distinct);
                     fflush(stdout);
+                    if (on_complete)
+                        on_complete(user_data, ok);
                     hgl::app::RequestAppExit(ok ? 0 : 1);
                     return;
                 }
@@ -232,7 +241,7 @@ namespace ulre_example
                 // ⚠ 钩子是**一次性**的（`VKSwapchainRenderTarget` 执行后即清除，见
                 //   `VKSwapchainRenderTarget.cpp:216` "一次性：执行后即清除"）⇒ 逐帧模式
                 //   必须**自续装**，否则只打第 1 帧就静默停摆（本模式长期失效的原因）。
-                InstallFrameDigestHook(rt, expected, tag);
+                InstallFrameDigestHook(rt, expected, tag, on_complete, user_data);
                 return;
             }
 
@@ -261,6 +270,8 @@ namespace ulre_example
                        tag, static_cast<unsigned long long>(actual.fnv1a64));
 
             fflush(stdout);
+            if (on_complete)
+                on_complete(user_data, ok);
             hgl::app::RequestAppExit(ok ? 0 : 1);
         });
     }
@@ -381,7 +392,9 @@ namespace ulre_example
     inline bool CheckAndInstallSelfCheckHook(hgl::render::vulkan::IRenderTarget * rt,
                                              bool should_install,
                                              const FrameDigest & expected,
-                                             const char * tag)
+                                             const char * tag,
+                                             FrameDigestCompleteFn on_complete = nullptr,
+                                             void * user_data = nullptr)
     {
         if (should_install)
         {
@@ -389,10 +402,12 @@ namespace ulre_example
             if (!srt)
             {
                 GLogError(u8"[%s] no swapchain RT", tag ? tag : "SELF");
+                if (on_complete)
+                    on_complete(user_data, false);
                 hgl::app::RequestAppExit(2);
                 return true;
             }
-            InstallFrameDigestHook(srt, expected, tag);
+            InstallFrameDigestHook(srt, expected, tag, on_complete, user_data);
             return true;
         }
         return false;

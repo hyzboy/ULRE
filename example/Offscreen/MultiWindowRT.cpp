@@ -523,6 +523,7 @@ private:
         if (!initial_captured_)
         {
             GLogError(u8"[MultiWindowRT] 缺少基准读回");
+            NotifyExampleSelfCheckResult(false);
             RequestExit(1);
             return;
         }
@@ -534,6 +535,7 @@ private:
             if (!CaptureTarget(windows_[i].offscreen->GetRenderTarget(), current[i]))
             {
                 GLogError(u8"[MultiWindowRT] 自检读回失败 window=%u", i);
+                NotifyExampleSelfCheckResult(false);
                 RequestExit(1);
                 return;
             }
@@ -569,6 +571,7 @@ private:
                  current[0].width, current[0].height, static_cast<unsigned long long>(current[0].hash),
                  current[1].width, current[1].height, static_cast<unsigned long long>(current[1].hash),
                  current[2].width, current[2].height, static_cast<unsigned long long>(current[2].hash));
+        NotifyExampleSelfCheckResult(ok);
         RequestExit(ok ? 0 : 1);
     }
 };
