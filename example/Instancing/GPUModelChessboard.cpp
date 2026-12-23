@@ -161,9 +161,9 @@ private:
     ::hgl::mtl::MaterialRecipe board_recipe{};
     scene::GlobalSSBOBinding   base_row{};
 
-    // GPU 模板与自定义数据行号（Init 期注册，终身有效）
+    // GPU 模板与受管共享色行号（Init 期注册，收尾归还）
     uint32_t template_id    = 0;
-    uint32_t custom_light   = 0;   ///< InstanceCustomDataPool 行号（≠0，行 0 是哨兵）
+    uint32_t custom_light   = 0;   ///< 受管共享基础色行号（≠0，行 0 是哨兵）
     uint32_t custom_dark    = 0;
 
     struct Mover
@@ -389,22 +389,20 @@ private:
             return false;
         }
 
-        // 逐实例自定义色两行：池 reserve_rows=1 ⇒ Acquire 不会碰到哨兵行 0
-        custom_light = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
-        custom_dark  = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
+        // 两份共享基础色交由世界受管行持有（不再手工 Acquire/Write 裸池行）；
+        // 实体只引用解析后的行号，卸载/清理时由世界按提交凭据归还。
+        custom_light = ecs_context->RenderData().AcquireSharedCustomColor(kLightColor);
+        custom_dark  = ecs_context->RenderData().AcquireSharedCustomColor(kDarkColor);
 
         if (custom_light == 0 || custom_dark == 0)
         {
+            if (custom_light != 0u)
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_light);
+            if (custom_dark != 0u)
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_dark);
+            custom_light = 0u;
+            custom_dark  = 0u;
             printf("[ERROR] RegisterBoardTemplate: 自定义数据行发号失败\n");
-            return false;
-        }
-
-        if (!ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, custom_light,
-                                  ssbo::InstanceCustomData(kLightColor))
-         || !ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, custom_dark,
-                                  ssbo::InstanceCustomData(kDarkColor)))
-        {
-            printf("[ERROR] RegisterBoardTemplate: 自定义数据行写入失败\n");
             return false;
         }
 
@@ -546,7 +544,20 @@ public:
 
     ~GPUModelChessboardApp()
     {
-        // cube_geometry 由 GeometryAssetRegistry 持有，此处不再 delete。
+        // 世界受管共享色行随本对象收尾归还；cube_geometry 由 GeometryAssetRegistry 持有，此处不再 delete。
+        if (ecs_context)
+        {
+            if (custom_light != 0u)
+            {
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_light);
+                custom_light = 0u;
+            }
+            if (custom_dark != 0u)
+            {
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_dark);
+                custom_dark = 0u;
+            }
+        }
     }
 
     bool OnInit() override

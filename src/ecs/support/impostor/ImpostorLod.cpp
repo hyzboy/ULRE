@@ -26,12 +26,14 @@ namespace hgl::ecs
         }
 
         // Model-side complementary dither weight: custom_color.a = model coverage.
-        // A row is only acquired for actual fractional weights; returning to 1
-        // restores full opacity if a row already exists.
+        // Fading uses a private combined row owned by WorldRenderData so the shared
+        // base color row (RGB + alpha) is never mutated by crossfade; ending the
+        // fade returns the private row and publishes the shared row again.
         bool SetModelCrossfadeAlpha(ECSContext *world, const EntityID entity, const float alpha)
         {
             if (!world || !entity.IsValid())
                 return false;
+
             Entity *owner = world->GetEntity(entity);
             GPUModelRefComponent *model_ref = owner ? owner->GetComponent<GPUModelRefComponent>() : nullptr;
             auto set_active = [&](const bool active)
@@ -39,36 +41,28 @@ namespace hgl::ecs
                 if (model_ref)
                     model_ref->crossfade_dither_active = active;
             };
-            const float clamped = glm::clamp(alpha, 0.0f, 1.0f);
-            const bool fractional = clamped < 0.9999f;
-            WorldRenderData &render_data = world->RenderData();
-            uint32_t row = render_data.EntityCustomDataRow(entity);
-            if (row == 0u)
-            {
-                if (!fractional)
-                {
-                    set_active(false);
-                    return true;
-                }
-                row = render_data.AcquireEntityCustomDataRow(entity);
-                if (row == 0u)
-                {
-                    set_active(false);
-                    return false;
-                }
-            }
-            scene::GraphicsContext *gc = render_data.GetGraphicsContext();
-            scene::GlobalSSBOBufferRegistry *registry =
-                gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
-            if (!registry || !registry->IsCustomDataRowUsable(row))
+
+            if (!std::isfinite(alpha))
             {
                 set_active(false);
                 return false;
             }
-            const scene::ssbo::InstanceCustomData data(
-                math::Vector4f(1.0f, 1.0f, 1.0f, clamped));
-            const bool ok = registry->WriteRowRange(
-                scene::GlobalSSBOType::InstanceCustomDataPool, row, &data, 1u);
+
+            const float clamped = glm::clamp(alpha, 0.0f, 1.0f);
+            const bool fractional = clamped < 0.9999f;
+
+            if (!owner)
+            {
+                set_active(false);
+                return !fractional;
+            }
+
+            WorldRenderData &render_data = world->RenderData();
+            const uint32_t fallback_row = model_ref
+                ? model_ref->custom_data_index
+                : scene::ssbo::kInstanceCustomDataNone;
+            const bool ok = render_data.SetEntityCrossfadeAlpha(
+                entity, clamped, fallback_row);
             set_active(ok && fractional);
             return ok;
         }

@@ -1075,7 +1075,36 @@ public:
         if (row >= pool->GetRowCapacity())
             return false;
 
+        if (pool->IsPendingRelease(row))
+            return false;
+
         return pool->IsActive(row);
+    }
+
+    /**
+     * 读取一行 `InstanceCustomDataPool` 的 CPU 权威内容。
+     *
+     * 仅供受管共享/私有组合行在派生新组合色时读取基础色：先经
+     * `IsCustomDataRowUsable` 排除哨兵/越界/已归还/挂起回收的陈旧行号，
+     * 再读取行 CPU 视图；任何一步失败都 fail-closed 返回 false。
+     */
+    bool ReadCustomDataRow(uint32_t row, ssbo::InstanceCustomData &out) const
+    {
+        if (!IsCustomDataRowUsable(row))
+            return false;
+
+        const ::hgl::render::vulkan::ActiveRowPool *pool =
+            GetPool(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
+
+        if (!pool)
+            return false;
+
+        const void *src = pool->RowCPU(row);
+        if (!src)
+            return false;
+
+        memcpy(&out, src, sizeof(out));
+        return true;
     }
 
     /**

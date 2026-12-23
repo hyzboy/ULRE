@@ -179,11 +179,15 @@ namespace hgl::ecs
                             ? shadow_owner->GetComponent<GPUInstancedModelBatchComponent>() : nullptr;
 
                     // T6.3：`custom_data_index` 是**裸行号**，发布前必须证明该行当前可用
-                    // （非 0 哨兵、在容量内、仍 Active）。陈旧行号在这里被挡成 0（缺省），
+                    // （非 0 哨兵、在容量内、仍 Active 且未挂起回收）。陈旧行号在这里被挡成 0（缺省），
                     // 否则剔除 shader 会按它读到别人的行 —— 错色而不是崩溃，最难查。
-                    uint32_t custom_data_row = model_ref ? model_ref->custom_data_index : 0u;
-                    if (custom_data_row == 0u && world)
-                        custom_data_row = world->RenderData().EntityCustomDataRow(entity_id);
+                    // 世界受管行优先：私有 LOD 组合行活跃时覆盖组件裸字段，其次是受管共享色行；
+                    // 仅当世界未持有该实体行时才回退到组件引用的共享色行（仍需下方校验）。
+                    uint32_t custom_data_row = world
+                        ? world->RenderData().EntityCustomDataRow(entity_id)
+                        : 0u;
+                    if (custom_data_row == 0u && model_ref)
+                        custom_data_row = model_ref->custom_data_index;
 
                     if (custom_data_row != 0u)
                     {

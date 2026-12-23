@@ -31,6 +31,7 @@
 #include <hgl/log/Logger.h>
 
 #include <cstring>
+#include <cmath>
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
@@ -50,6 +51,12 @@ namespace
             ++g_failed;
             GLogError(u8"TestGlobalSSBORowRange 失败: %s", what);
         }
+    }
+
+    bool NearColor(const math::Vector4f &a, const math::Vector4f &b, const float eps = 1.0e-4f)
+    {
+        return std::fabs(a.x - b.x) <= eps && std::fabs(a.y - b.y) <= eps
+            && std::fabs(a.z - b.z) <= eps && std::fabs(a.w - b.w) <= eps;
     }
 
     /// 8 行 PBR 块：行列交叉的有色/金属/粗糙组合，便于按行定位错位。
@@ -673,6 +680,187 @@ namespace
     }
 
     /**
+     * 受管共享基础色 + 私有 LOD 组合行（sc-color）：
+     * 共享行不被淡化改写；私有行保留 RGB、合成 alpha；替换/结束/实体销毁/世界清空
+     * 都以提交凭据归还，陈旧行号立即 fail-closed。
+     */
+    bool TestCustomDataManagedColors()
+    {
+        const int before = g_failed;
+        const ecs::EntityID entity{ 21u, 1u };
+        const math::Vector4f base_color(0.25f, 0.5f, 0.75f, 0.8f);
+        const uint64_t serial = 30ull;
+        const uint64_t epoch = CustomDataRowRetireEpoch(serial);
+
+        ecs::InstanceCustomDataRowTable table;
+
+        // 无注册表一律 fail-closed，不发号也不写行。
+        Check(!table.SetSharedColor(nullptr, entity, base_color, serial), "无注册表不得写共享色");
+        Check(!table.SetPrivateCrossfade(nullptr, entity, base_color, 0.5f, serial), "无注册表不得建私有淡化行");
+        Check(ssbo::kInstanceCustomDataNone == table.AcquireSharedColor(nullptr, base_color, serial),
+            "无注册表不得发放共享色行");
+
+        scene::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
+
+        if (!registry || !registry->InitializeHostBackedForTest())
+        {
+            Check(false, "host-backed 注册表必须能无设备建出自定义数据池");
+            return before == g_failed;
+        }
+
+        auto *pool = registry->GetPool(scene::GlobalSSBOType::InstanceCustomDataPool);
+        if (!pool || !pool->IsReady())
+        {
+            Check(false, "host-backed 模式下自定义数据池必须就绪");
+            return before == g_failed;
+        }
+
+        registry->SetGPURetireOpen(false);
+
+        // 非法输入直接拒绝，不留下半份所有权。
+        Check(!table.SetSharedColor(registry, entity, math::Vector4f(NAN, 0.0f, 0.0f, 1.0f), serial),
+            "非有限共享色必须拒绝");
+        Check(0 == table.GetOwnedCount() && ssbo::kInstanceCustomDataNone == table.SharedRowOf(entity),
+            "拒绝输入不得取得行");
+
+        // 共享基础色：行可用，内容为规范化后的基础色。
+        Check(table.SetSharedColor(registry, entity, base_color, serial), "写入实体共享基础色");
+        const uint32_t shared_row = table.SharedRowOf(entity);
+        ssbo::InstanceCustomData row_data{};
+        Check(shared_row != ssbo::kInstanceCustomDataNone
+                && table.RowOf(entity) == shared_row
+                && table.PublishedRowOf(registry, entity) == shared_row
+                && registry->IsCustomDataRowUsable(shared_row),
+            "共享行必须被分配并可发布");
+        Check(registry->ReadCustomDataRow(shared_row, row_data)
+                && NearColor(row_data.custom_color, base_color),
+            "共享行内容必须等于基础色");
+
+        // 私有淡化：保留 RGB、合成 alpha；共享行完全不动。
+        Check(table.SetPrivateCrossfade(registry, entity, base_color, 0.25f, serial),
+            "开始私有淡化组合行");
+        const uint32_t private_row = table.PrivateRowOf(entity);
+        Check(private_row != ssbo::kInstanceCustomDataNone && private_row != shared_row,
+            "私有淡化行必须独立于共享行");
+        Check(table.RowOf(entity) == private_row
+                && table.PublishedRowOf(registry, entity) == private_row,
+            "淡化期间发布的必须是私有组合行");
+        Check(registry->ReadCustomDataRow(private_row, row_data)
+                && NearColor(row_data.custom_color, math::Vector4f(0.25f, 0.5f, 0.75f, 0.2f)),
+            "私有组合行必须保留共享 RGB 并合成 alpha");
+        Check(registry->ReadCustomDataRow(shared_row, row_data)
+                && NearColor(row_data.custom_color, base_color),
+            "淡化不得改写共享基础色行");
+
+        // 连续更新复用同一私有行，仅更新合成 alpha。
+        Check(table.SetPrivateCrossfade(registry, entity, base_color, 0.5f, serial),
+            "更新私有淡化覆盖度");
+        Check(table.PrivateRowOf(entity) == private_row && 1 == table.GetOwnedCount(),
+            "重复淡化必须复用私有行而不是逐次占行");
+        Check(registry->ReadCustomDataRow(private_row, row_data)
+                && NearColor(row_data.custom_color, math::Vector4f(0.25f, 0.5f, 0.75f, 0.4f)),
+            "私有组合 alpha 必须随覆盖度更新");
+        Check(registry->ReadCustomDataRow(shared_row, row_data)
+                && NearColor(row_data.custom_color, base_color),
+            "重复淡化仍不得改写共享基础色行");
+
+        // 替换共享色：共享行更新，私有行同步重算，租约不被替换掉。
+        const math::Vector4f replacement(0.1f, 0.2f, 0.3f, 0.5f);
+        Check(table.SetSharedColor(registry, entity, replacement, serial),
+            "淡化期间替换共享基础色");
+        Check(registry->ReadCustomDataRow(shared_row, row_data)
+                && NearColor(row_data.custom_color, replacement),
+            "共享行必须更新为替换色");
+        Check(table.PrivateRowOf(entity) == private_row,
+            "替换共享色不得丢掉私有行租约");
+        Check(registry->ReadCustomDataRow(private_row, row_data)
+                && NearColor(row_data.custom_color, math::Vector4f(0.1f, 0.2f, 0.3f, 0.25f)),
+            "替换后私有行必须保持新 RGB 与合成 alpha");
+
+        // 结束淡化：私有行挂起退休并立即对发布/读取失效；共享行继续保持可发布。
+        Check(table.SetPrivateCrossfade(registry, entity, replacement, 1.0f, serial),
+            "结束私有淡化");
+        Check(table.PrivateRowOf(entity) == ssbo::kInstanceCustomDataNone
+                && table.RowOf(entity) == shared_row
+                && table.PublishedRowOf(registry, entity) == shared_row,
+            "淡化结束后发布必须回到共享行");
+        Check(registry->IsCustomDataRowUsable(shared_row), "淡化结束不得影响共享行");
+        Check(!registry->IsCustomDataRowUsable(private_row), "已释放的私有行必须立即成为陈旧引用");
+        ssbo::InstanceCustomData stale_data{};
+        Check(!registry->ReadCustomDataRow(private_row, stale_data),
+            "陈旧私有行读取必须 fail-closed");
+        const uint32_t pending_after_end = pool->GetPendingReleaseCount();
+        Check(pending_after_end >= 1u, "结束淡化必须把私有行排入退休队列");
+        Check(0u == registry->CollectRetiredRowPools(epoch - 1ull),
+            "阈值未到不得回收结束淡化的私有行");
+        Check(1u == registry->CollectRetiredRowPools(epoch),
+            "阈值到达必须回收结束淡化的私有行");
+        Check(registry->ReadCustomDataRow(shared_row, row_data)
+                && NearColor(row_data.custom_color, replacement),
+            "回收私有行后共享基础色仍完好");
+
+        // 实体销毁同时归还有私有/共享两行；陈旧引用立即失效。
+        const ecs::EntityID teardown{ 22u, 1u };
+        Check(table.SetSharedColor(registry, teardown, base_color, serial)
+                && table.SetPrivateCrossfade(registry, teardown, base_color, 0.5f, serial),
+            "建立待销毁实体的共享与私有行");
+        const uint32_t td_shared = table.SharedRowOf(teardown);
+        const uint32_t td_private = table.PrivateRowOf(teardown);
+        Check(table.Retire(registry, teardown, serial), "实体销毁必须按凭据退休自定义行");
+        Check(!table.IsOwned(teardown)
+                && table.RowOf(teardown) == ssbo::kInstanceCustomDataNone
+                && !registry->IsCustomDataRowUsable(td_shared)
+                && !registry->IsCustomDataRowUsable(td_private),
+            "实体销毁必须归还共享与私有两行并使引用失效");
+
+        // 世界级共享色（多实体共用）与建立在它上面的私有淡化互不污染。
+        const math::Vector4f palette_base(0.9f, 0.8f, 0.7f, 1.0f);
+        const uint32_t palette = table.AcquireSharedColor(registry, palette_base, serial);
+        Check(palette != ssbo::kInstanceCustomDataNone
+                && registry->IsCustomDataRowUsable(palette)
+                && table.GetSharedColorCount() == 1,
+            "世界共享基础色行必须可取得");
+        Check(registry->ReadCustomDataRow(palette, row_data)
+                && NearColor(row_data.custom_color, palette_base),
+            "世界共享基础色内容必须正确");
+
+        const math::Vector4f palette_updated(0.2f, 0.4f, 0.6f, 1.0f);
+        Check(table.UpdateSharedColor(registry, palette, palette_updated),
+            "更新世界共享基础色");
+        Check(registry->ReadCustomDataRow(palette, row_data)
+                && NearColor(row_data.custom_color, palette_updated),
+            "世界共享基础色更新必须落行");
+
+        const ecs::EntityID fade_entity{ 23u, 1u };
+        Check(table.SetPrivateCrossfade(registry, fade_entity, palette_updated, 0.5f, serial),
+            "基于共享基础色建立私有淡化行");
+        const uint32_t fade_private = table.PrivateRowOf(fade_entity);
+        Check(registry->ReadCustomDataRow(fade_private, row_data)
+                && NearColor(row_data.custom_color, math::Vector4f(0.2f, 0.4f, 0.6f, 0.5f)),
+            "私有淡化必须保留共享基础色 RGB 并合成 alpha");
+        Check(registry->ReadCustomDataRow(palette, row_data)
+                && NearColor(row_data.custom_color, palette_updated),
+            "私有淡化不得改写世界共享基础色");
+
+        Check(table.ReleaseSharedColor(registry, palette, serial), "释放世界共享基础色行");
+        Check(!table.ReleaseSharedColor(registry, palette, serial),
+            "重复释放陈旧共享色行必须失败");
+        Check(!table.IsSharedColorOwned(palette)
+                && !registry->IsCustomDataRowUsable(palette),
+            "已释放的世界共享色行必须成为陈旧引用");
+
+        const int cleared = table.ClearAll(registry, serial + 7ull);
+        Check(cleared >= 1 && 0 == table.GetOwnedCount() && 0 == table.GetSharedColorCount(),
+            "世界清空必须归还全部受管共享/私有行");
+        Check(0 == table.ClearAll(registry, serial + 8ull), "空表清空必须返回 0");
+
+        registry->SetGPURetireOpen(true);
+        (void)registry->CollectRetiredRowPools(UINT64_MAX);
+        return before == g_failed;
+    }
+
+    /**
      * 自定义行退休的源码契约（rh7-custom-retire）。
      *
      * 台账是 header-only 且只在 `WorldRenderData` 内使用，无法从 build-bridge 侧链接，
@@ -685,11 +873,15 @@ namespace
         AnsiString world_src;
         AnsiString world_hdr;
         AnsiString reg_hdr;
+        AnsiString lod_src;
+        AnsiString publish_src;
 
         if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/storage/InstanceCustomDataRowTable.h"), table_src)
             || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"), world_src)
             || !ReadSource(OS_TEXT("inc/hgl/ecs/support/render/WorldRenderData.h"), world_hdr)
-            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), reg_hdr))
+            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), reg_hdr)
+            || !ReadSource(OS_TEXT("src/ecs/support/impostor/ImpostorLod.cpp"), lod_src)
+            || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_FactPublish.cpp"), publish_src))
         {
             Check(false, "自定义行退休契约源码可读");
             return false;
@@ -752,6 +944,20 @@ namespace
             "世界侧不得自行开退休闸门（闸门归注册表/真机路径）");
         Check(ContainsToken(world_hdr, "InstanceCustomDataRowTable"),
             "WorldRenderData.h：必须持有单一定点台账");
+
+        // sc-color：共享基础色由世界受管行持有，LOD 淡化只走私有组合行，不得直接写裸池行。
+        Check(ContainsToken(world_src, "SetEntityCrossfadeAlpha"),
+            "WorldRenderData：必须提供受管私有淡化组合行入口");
+        Check(ContainsToken(world_src, "PublishedRowOf"),
+            "WorldRenderData：发布行必须经台账解析并校验活跃");
+        Check(ContainsToken(lod_src, "SetEntityCrossfadeAlpha"),
+            "ImpostorLod：模型侧淡化必须走受管私有组合行");
+        Check(!ContainsToken(lod_src, "WriteRowRange"),
+            "ImpostorLod：不得直接写裸自定义数据池行");
+        Check(!ContainsToken(lod_src, "AcquireEntityCustomDataRow"),
+            "ImpostorLod：不得自行申请/复用共享基础色行");
+        Check(ContainsToken(publish_src, "RenderData().EntityCustomDataRow(entity_id)"),
+            "RenderCollect：发布前必须优先读取世界受管自定义行");
 
         return before == g_failed;
     }
@@ -1182,6 +1388,7 @@ int main()
     Check(TestSourceContracts(), "分配策略源码契约");
     Check(TestCustomDataRowContract(), "自定义数据行：哨兵/可用性/发布校验契约");
     Check(TestCustomDataRowRetire(), "自定义行退休：无凭据转 pin，带凭据阈值→回收→行号复用");
+    Check(TestCustomDataManagedColors(), "受管共享色与私有淡化组合行：互不污染/替换/归还/陈旧失效");
     Check(TestCustomDataRowRetireContracts(), "自定义行退休源码契约：台账语义 + 单一泵");
 
     if (g_failed > 0)

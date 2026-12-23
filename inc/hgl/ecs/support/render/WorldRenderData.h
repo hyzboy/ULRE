@@ -12,6 +12,7 @@
 #include <hgl/ecs/support/render/MaterialBindingAdapter.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/components/CameraComponent.h>
+#include <hgl/math/VectorTypes.h>
 #include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
@@ -171,13 +172,48 @@ namespace hgl::ecs
          */
         uint32_t AcquireEntityCustomDataRow(EntityID id);
 
-        /// 实体当前持有的自定义数据行号（未持有 ⇒ 0）。发布 `custom_data_index` 前应以它为准，
-        /// 而不是回读组件里的裸字段（裸字段写什么都有可能，见 `PrimitiveTopologyLedger.h`）。
+        /// 实体当前对外发布的 custom data 行号：私有 LOD 组合行活跃时优先它，否则共享基础色行；
+        /// 行号必须经注册表证明仍活跃且未挂起回收（陈旧行号返回 0）。发布 `custom_data_index`
+        /// 前应以它为准，而不是回读组件里的裸字段。
         /// 注意：非 const —— `AutoDelete` 成员只有非 const 的 `operator->`（核心智能指针无 const 访问器）。
         uint32_t EntityCustomDataRow(EntityID id);
 
-        /// 已持有的自定义数据行条目数（诊断用；特性未启用时恒 0）。
+        /// 实体当前共享基础色行（诊断/解析用；未持有 ⇒ 0）。
+        uint32_t SharedEntityCustomDataRow(EntityID id);
+
+        /// 实体当前私有淡化组合行（诊断/解析用；未持有 ⇒ 0）。
+        uint32_t PrivateEntityCustomDataRow(EntityID id);
+
+        /// 已持有的自定义数据行条目数（诊断用；含共享/私有，未启用时恒 0）。
         int GetCustomDataRowOwnedCount();
+
+        // ── 正式受管自定义色 / 私有淡化组合行（sc-color）──
+
+        /// 写入实体共享基础色（自动取得/复用共享行）。失败保留旧状态（无效输入直接拒绝）。
+        bool SetEntityCustomColor(EntityID id, const math::Vector4f &color);
+
+        /// 释放实体共享基础色行；若存在私有淡化行则同步重算为缺省白色底。
+        bool ClearEntityCustomColor(EntityID id);
+
+        /**
+         * 写入模型侧 LOD 淡化覆盖度（0..1）：私有组合行保留基础色 RGB，只合成
+         * `alpha = 基础色.a × coverage`，共享行不被修改。覆盖度 >= 0.9999 时结束淡化并
+         * 退休私有行。基础色优先取实体共享基础色行，否则取 fallback_color_row（如组件
+         * 引用的共享色行）；陈旧引用校验失败时清除私有行并返回 false。
+         */
+        bool SetEntityCrossfadeAlpha(EntityID id, float model_coverage, uint32_t fallback_color_row = 0u);
+
+        /// 取得一行世界级共享基础色（多个实体可共用，例如棋盘浅/深两色）。
+        uint32_t AcquireSharedCustomColor(const math::Vector4f &color);
+
+        /// 更新世界级共享基础色行内容。
+        bool UpdateSharedCustomColor(uint32_t row, const math::Vector4f &color);
+
+        /// 释放世界级共享基础色行（按提交凭据退休）。
+        bool ReleaseSharedCustomColor(uint32_t row);
+
+        /// 当前持有的世界级共享基础色行数（诊断用）。
+        int GetSharedCustomColorCount();
 
         /**
          * 每帧有界收割全局 SSBO 内容行池的延迟退休（rh7-material-data-retire）。

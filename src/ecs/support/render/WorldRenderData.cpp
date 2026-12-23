@@ -5,9 +5,11 @@
 #include <hgl/ecs/support/storage/InstanceCustomDataRowTable.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/ssbo/InstanceCustomData.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <stdlib.h>
+#include <cmath>
 
 
 
@@ -121,13 +123,113 @@ namespace hgl::ecs
     uint32_t WorldRenderData::EntityCustomDataRow(EntityID id)
     {
         return instance_custom_data_row_table
-            ? instance_custom_data_row_table->RowOf(id)
+            ? instance_custom_data_row_table->PublishedRowOf(EditGlobalSSBORegistry(), id)
+            : scene::ssbo::kInstanceCustomDataNone;
+    }
+
+    uint32_t WorldRenderData::SharedEntityCustomDataRow(EntityID id)
+    {
+        return instance_custom_data_row_table
+            ? instance_custom_data_row_table->SharedRowOf(id)
+            : scene::ssbo::kInstanceCustomDataNone;
+    }
+
+    uint32_t WorldRenderData::PrivateEntityCustomDataRow(EntityID id)
+    {
+        return instance_custom_data_row_table
+            ? instance_custom_data_row_table->PrivateRowOf(id)
             : scene::ssbo::kInstanceCustomDataNone;
     }
 
     int WorldRenderData::GetCustomDataRowOwnedCount()
     {
         return instance_custom_data_row_table ? instance_custom_data_row_table->GetOwnedCount() : 0;
+    }
+
+    bool WorldRenderData::SetEntityCustomColor(EntityID id, const math::Vector4f &color)
+    {
+        return instance_custom_data_row_table
+            && instance_custom_data_row_table->SetSharedColor(
+                   EditGlobalSSBORegistry(), id, color, GetGraphicsSubmitSerial());
+    }
+
+    bool WorldRenderData::ClearEntityCustomColor(EntityID id)
+    {
+        return instance_custom_data_row_table
+            && instance_custom_data_row_table->ClearSharedRow(
+                   EditGlobalSSBORegistry(), id, GetGraphicsSubmitSerial());
+    }
+
+    bool WorldRenderData::SetEntityCrossfadeAlpha(const EntityID id,
+                                                  const float model_coverage,
+                                                  const uint32_t fallback_color_row)
+    {
+        if (!instance_custom_data_row_table || !id.IsValid())
+            return false;
+
+        const uint64_t submit_serial = GetGraphicsSubmitSerial();
+        scene::GlobalSSBOBufferRegistry *registry = EditGlobalSSBORegistry();
+
+        if (!std::isfinite(model_coverage))
+        {
+            (void)instance_custom_data_row_table->ClearPrivateRow(registry, id, submit_serial);
+            return false;
+        }
+
+        const float clamped = model_coverage < 0.0f ? 0.0f
+                            : (model_coverage > 1.0f ? 1.0f : model_coverage);
+
+        if (clamped >= 0.9999f)
+            return instance_custom_data_row_table->ClearPrivateRow(registry, id, submit_serial);
+
+        if (!registry)
+            return false;
+
+        uint32_t base_row = instance_custom_data_row_table->SharedRowOf(id);
+        if (base_row == scene::ssbo::kInstanceCustomDataNone)
+            base_row = fallback_color_row;
+
+        math::Vector4f base_color(1.0f, 1.0f, 1.0f, 1.0f);
+        if (base_row != scene::ssbo::kInstanceCustomDataNone)
+        {
+            scene::ssbo::InstanceCustomData base_data;
+            if (!registry->ReadCustomDataRow(base_row, base_data))
+            {
+                (void)instance_custom_data_row_table->ClearPrivateRow(registry, id, submit_serial);
+                return false;
+            }
+            base_color = base_data.custom_color;
+        }
+
+        return instance_custom_data_row_table->SetPrivateCrossfade(
+                   registry, id, base_color, clamped, submit_serial);
+    }
+
+    uint32_t WorldRenderData::AcquireSharedCustomColor(const math::Vector4f &color)
+    {
+        return instance_custom_data_row_table
+            ? instance_custom_data_row_table->AcquireSharedColor(
+                  EditGlobalSSBORegistry(), color, GetGraphicsSubmitSerial())
+            : scene::ssbo::kInstanceCustomDataNone;
+    }
+
+    bool WorldRenderData::UpdateSharedCustomColor(const uint32_t row, const math::Vector4f &color)
+    {
+        return instance_custom_data_row_table
+            && instance_custom_data_row_table->UpdateSharedColor(
+                   EditGlobalSSBORegistry(), row, color);
+    }
+
+    bool WorldRenderData::ReleaseSharedCustomColor(const uint32_t row)
+    {
+        return instance_custom_data_row_table
+            && instance_custom_data_row_table->ReleaseSharedColor(
+                   EditGlobalSSBORegistry(), row, GetGraphicsSubmitSerial());
+    }
+
+    int WorldRenderData::GetSharedCustomColorCount()
+    {
+        return instance_custom_data_row_table ? instance_custom_data_row_table->GetSharedColorCount() : 0;
     }
 
     MaterialRuntimeSlot &WorldRenderData::GetOrCreateMaterialRuntimeSlot(EntityID owner)
