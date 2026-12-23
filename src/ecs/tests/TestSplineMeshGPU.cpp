@@ -711,6 +711,46 @@ int main()
                 ok = Check(component_pixels.nonblack > 100u,
                            "正式 SplineMeshComponent 必须产生可见像素") && ok;
 
+                // 物理代理直接消费 CPU 烘焙快照，与渲染管线/GPU 版本解耦。
+                SplineCollisionSystem component_collision;
+                const uint32_t component_bodies = component_collision.SyncComponents(world, nullptr);
+                const ModelCollisionProxyComponent *component_proxy = GetModelCollisionProxy(component_entity);
+                ok = Check(component_bodies == 16u && component_proxy
+                           && component_proxy->GetBodyCount() == 16u,
+                           "正式组件 CPU 快照必须生成 16 个分段凸包代理") && ok;
+                component->enable_collision = false;
+                component_collision.SyncComponents(world, nullptr);
+                ok = Check(component_proxy && component_proxy->GetBodyCount() == 0u,
+                           "关闭碰撞必须清理分段代理") && ok;
+                component->enable_collision = true;
+                component_collision.SyncComponents(world, nullptr);
+                ok = Check(component_proxy && component_proxy->GetBodyCount() == 16u,
+                           "重新启用碰撞必须恢复分段代理") && ok;
+
+                // 隐藏父实体只影响渲染可见性，不关闭碰撞代理。
+                Entity *hidden_parent = world->CreateEntity<Entity>("SplineHiddenParentProbe");
+                if (hidden_parent)
+                {
+                    TransformID parent_tid = world->Spatial().GetTransformID(hidden_parent->GetEntityID());
+                    if (!IsValidTransformID(parent_tid))
+                        parent_tid = world->Spatial().CreateTransform(hidden_parent->GetEntityID(), Mobility::Movable);
+                    TransformAccessor child_tf = world->Spatial().GetTransformByEntity(component_entity->GetEntityID());
+                    if (!child_tf.IsValid())
+                    {
+                        const TransformID child_tid = world->Spatial().CreateTransform(
+                            component_entity->GetEntityID(), Mobility::Movable);
+                        child_tf = world->Spatial().GetTransform(child_tid);
+                    }
+                    if (IsValidTransformID(parent_tid) && child_tf.IsValid())
+                        child_tf.SetParent(parent_tid);
+                    world->Spatial().SetEntityVisible(hidden_parent->GetEntityID(), false);
+                    component_collision.SyncComponents(world, nullptr);
+                    ok = Check(!world->Spatial().IsEntityVisible(component_entity->GetEntityID())
+                               && component_proxy && component_proxy->GetBodyCount() == 16u,
+                               "隐藏父实体不得关闭子 SplineMesh 碰撞") && ok;
+                    world->Spatial().SetEntityVisible(hidden_parent->GetEntityID(), true);
+                }
+
                 // 曲线更新：组件修订驱动重建，无需公开 mesh/source ID。
                 const uint64_t previous_rev = component->published_revision;
                 component->SetCurve(MakeSplineCurve(0.2f, 0.0f, 0.25f));
@@ -762,6 +802,10 @@ int main()
                     }
                     ok = Check(instanced_drawable && instanced_record_id != 0u,
                                "正式 InstancedSplineMeshComponent 必须按实例发布并可绘制") && ok;
+                    component_collision.SyncComponents(world, nullptr);
+                    const ModelCollisionProxyComponent *instanced_proxy = GetModelCollisionProxy(instanced_entity);
+                    ok = Check(instanced_proxy && instanced_proxy->GetBodyCount() == 16u,
+                               "实例批次必须按 2x8 段生成碰撞代理") && ok;
                 }
 
                 // 卸载组件后当前记录失效并最终回收。
@@ -778,6 +822,11 @@ int main()
                         && pipe.pending_retirement == 0u && pipe.live_versions == 0u)
                         break;
                 }
+                component_collision.SyncComponents(world, nullptr);
+                ok = Check((!component_proxy || component_proxy->GetBodyCount() == 0u)
+                           && (!instanced_entity || !GetModelCollisionProxy(instanced_entity)
+                               || GetModelCollisionProxy(instanced_entity)->GetBodyCount() == 0u),
+                           "卸载 SplineMesh 组件后碰撞代理必须清理") && ok;
                 ok = Check(pipeline->GetComponentRecordId(component_entity->GetEntityID()) == 0u
                            && (!instanced_entity || pipeline->GetComponentRecordId(instanced_entity->GetEntityID()) == 0u)
                            && pipe.pending_retirement == 0u && pipe.live_versions == 0u,
