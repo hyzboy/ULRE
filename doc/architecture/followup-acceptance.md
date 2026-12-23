@@ -34,3 +34,11 @@ V02 没有重建 `b67845372` 可执行文件；结论来自对该基线的源码
 - 本次只关闭已列出的验收缺口；没有运行全量 CTest/GPU 套件，也没有重新处理 `CascadeShadowMap` 自检、`ImpostorShowcase` 等其他既有示例信号。
 - RTT 旧 Debug 摘要已是迁移前既有失败；当前更新不声称建立了独立渲染参考图，只建立了可重复的结构守卫与配置感知判据。
 - 不引入物理/渲染插件化、DLL 或通用 RHI；模块边界和依赖方向保持交付时状态。
+
+## 后续复核：双世界阴影关闭顺序
+
+在 V10 之后，DWS 的 32 帧 Debug 自检能够完成全部四次采样并打印 `[DWS] PASS`，但进程仍在退出时访问冲突。CDB 栈落在 `MainLightShadowSystem::~MainLightShadowSystem()` → `DisableMainLightShadow()` → 已关闭子世界的 `WorldRenderPipelineRegistry::Get()`。根因是应用额外持有的 `child_csm` 引用跨过了 `OffscreenWorld::DestroyDependents()`；RenderSystem 的 `context` 是非拥有回指，子世界关闭后该系统再析构会访问悬垂上下文。
+
+`DualWorldShadowsApp::ReleaseOwnedTrees()` 现在先归还 `child_csm`，再关闭子世界；子世界成功关闭后才释放 `main_csm`，确保两个系统的最终析构均发生在所属上下文存活期间。兜底析构也先放掉额外系统引用。若子世界关闭阻塞，`OffscreenWorld` 仍保留其依赖树以供既有重试策略使用。
+
+有界验证：Debug 32 帧普通运行退出 0、设备 `Closed`；Debug 32 帧自检四样本 `[DWS] PASS`、退出 0、设备 `Closed`；Release 32 帧自检四样本 `[DWS] PASS`、退出 0、设备 `Closed`。另复跑 `TestMultiWorldCloseGPU`、`TestAppFrameworkClose`、`TestWorldAssemblyOffscreenConsumer`，3/3 通过；DWS 可执行文件的真机自检是本问题的直接回归验证。该范围不代表全量 CTest 或全量构建矩阵通过。

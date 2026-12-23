@@ -709,10 +709,11 @@ public:
     /// 设备静默后、WorkObject 析构前显式拆子世界（不依赖析构顺序）。
     bool ReleaseOwnedTrees(hgl::AnsiString &io_reason) override
     {
-        if (!child)
-            return true;
+        // RenderSystem::context is a non-owning world back-reference. Release
+        // the app's extra system references while their ECS contexts are alive.
+        child_csm.reset();
 
-        if (!child->DestroyDependents(io_reason))
+        if (child && !child->DestroyDependents(io_reason))
         {
             GLogError("[DualWorldShadows] child world dependents retained (leak_and_report): %s",
                       io_reason.c_str());
@@ -720,11 +721,15 @@ public:
         }
 
         child_world = nullptr;
+        main_csm.reset();
         return true;
     }
 
     ~DualWorldShadowsApp()
     {
+        child_csm.reset();
+        main_csm.reset();
+
         // 兜底：正常路径已由 ReleaseOwnedTrees() 显式拆除。
         hgl::AnsiString reason;
         if (child && !child->DestroyDependents(reason))
