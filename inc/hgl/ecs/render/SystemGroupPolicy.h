@@ -21,6 +21,7 @@ namespace hgl::ecs
         Hierarchy2D,    ///< 2D 层级（Transform2D / Layer2D / Sprite2D 驱动）
         SplineMesh,     ///< 实时曲线变形（SplineMesh / InstancedSplineMesh 驱动）
         Particle,       ///< 正式粒子发射器（ParticleEmitter 驱动）
+        DynamicMesh,    ///< 顶点/索引规模或拓扑可变的局部三角形网格
 
         Count
     };
@@ -53,6 +54,7 @@ namespace hgl::ecs
         "Hierarchy2D",
         "SplineMesh",
         "Particle",
+        "DynamicMesh",
     };
 
     constexpr const char *SystemGroupName(const SystemGroupID group) noexcept
@@ -107,6 +109,7 @@ namespace hgl::ecs
         { ComponentType::SplineMesh,           SystemGroupID::SplineMesh },
         { ComponentType::InstancedSplineMesh,  SystemGroupID::SplineMesh },
         { ComponentType::ParticleEmitter,      SystemGroupID::Particle },
+        { ComponentType::DynamicMesh,          SystemGroupID::DynamicMesh },
     };
 
     constexpr SystemGroupID GetComponentGroup(const ComponentType type) noexcept
