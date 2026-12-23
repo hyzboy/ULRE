@@ -911,6 +911,8 @@ namespace
             stream->Update(1.0f / 120.0f);
             device->WaitIdle();
             tm->UpdateUploadQueue();
+            if (graphics->BeginImpostorHostFrame() == 0u)
+                return false;
             TargetPassRequest req{};
             req.target = target;
             req.camera = camera;
@@ -1095,6 +1097,94 @@ namespace
         ok = Check(shared->GetBindingCount() == 0u
                 && shared->GetSharedAssetGroupCount() == 0u,
                    "removing last entity releases shared batch/loader") && ok;
+
+        // Generated source: invalid spec fails closed with reason; valid shared
+        // source converges through coordinator and unsubscribes on unload.
+        const bool old_live = world->Runner().IsImpostorDemandLiveEnabled();
+        world->Runner().SetImpostorDemandLiveEnabled(true);
+        scene::impostor::ImpostorDemandCoordinator *coordinator =
+            graphics->GetImpostorDemandCoordinator();
+        const uint32_t subscriptions_before = coordinator ? coordinator->GetSubscriptionCount() : 0u;
+
+        Entity *bad_entity = world->CreateEntity<Entity>("ImpostorGenInvalid");
+        ImpostorComponent *bad = bad_entity ? bad_entity->AddComponent<ImpostorComponent>() : nullptr;
+        ok = Check(bad != nullptr, "create generated invalid component") && ok;
+        if (bad)
+        {
+            ImpostorGenerateSpec bad_spec;
+            bad_spec.name.Clear();
+            bad->SetGenerated("pack(res):FlightHelmet.ModelAsset/FlightHelmet.model", bad_spec);
+            ok = Check(step(), "render invalid generated source") && ok;
+            ok = Check(!bad->visible && bad->load_state == ImpostorAssetLoadState::Failed
+                    && bad->reason == ImpostorStatusReason::InvalidSpec,
+                       "invalid generated spec fails closed with InvalidSpec") && ok;
+        }
+        if (bad_entity)
+            world->DestroyEntity(bad_entity->GetEntityID());
+        (void)step();
+
+        const AnsiString model_uri = "pack(res):FlightHelmet.ModelAsset/FlightHelmet.model";
+        ImpostorGenerateSpec gen;
+        gen.schema = kImpostorSpecSchema;
+        gen.name = "ComponentGenerated";
+        gen.model_uri = model_uri;
+        gen.mode = ImpostorMaterialMode::FixedColor;
+        gen.depth = ImpostorDepthEncoding::None;
+        gen.strategy = ImpostorGenerationStrategy::OnDemand;
+        gen.views.distribution = ImpostorViewDistribution::HorizontalRing;
+        gen.views.azimuth_count = 2u;
+        gen.views.elevation_count = 1u;
+        gen.views.base_elevation_deg = 0.0f;
+        gen.views.min_elevation_deg = 0.0f;
+        gen.views.max_elevation_deg = 0.0f;
+        gen.width = 16u;
+        gen.height = 16u;
+        gen.SetAllChannelFormats(ImpostorOutputFormat::RGBA8UN);
+
+        Entity *e3 = world->CreateEntity<Entity>("ImpostorGenA");
+        Entity *e4 = world->CreateEntity<Entity>("ImpostorGenB");
+        ok = Check(e3 && e4, "create generated component entities") && ok;
+        if (e3 && e4)
+        {
+            const EntityID e3id = e3->GetEntityID();
+            const EntityID e4id = e4->GetEntityID();
+            world->Spatial().CreateTransform(e3id, Mobility::Static);
+            world->Spatial().CreateTransform(e4id, Mobility::Static);
+            TransformAccessor t3 = world->Spatial().GetTransformByEntity(e3id);
+            TransformAccessor t4 = world->Spatial().GetTransformByEntity(e4id);
+            if (t3.IsValid())
+                t3.SetLocalTRS(glm::vec3(0.0f, -1.2f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.2f));
+            if (t4.IsValid())
+                t4.SetLocalTRS(glm::vec3(0.0f, 1.2f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.2f));
+            ImpostorComponent *c3 = e3->AddComponent<ImpostorComponent>();
+            ImpostorComponent *c4 = e4->AddComponent<ImpostorComponent>();
+            ok = Check(c3 && c4, "add generated ImpostorComponent rows") && ok;
+            if (c3 && c4)
+            {
+                c3->outside_policy = ImpostorOutsidePolicy::NearestEdge;
+                c4->outside_policy = ImpostorOutsidePolicy::NearestEdge;
+                c3->SetGenerated(model_uri, gen);
+                c4->SetGenerated(model_uri, gen);
+                c3->generate_views_per_step = 1u;
+                c4->generate_views_per_step = 1u;
+                ok = Check(tick_until(c3, c4), "shared generated components converge and display") && ok;
+                ok = Check(shared->GetSharedAssetGroupCount() == 1u
+                        && shared->GetBatch(e3id) && shared->GetBatch(e3id) == shared->GetBatch(e4id)
+                        && c3->total_view_count == 2u && c3->ready_view_count > 0u
+                        && c3->load_state == ImpostorAssetLoadState::Ready,
+                           "generated source dedups per shared request and tracks view counts") && ok;
+            }
+            world->DestroyEntity(e4id);
+            world->DestroyEntity(e3id);
+            (void)step();
+            ok = Check(shared->GetBindingCount() == 0u
+                    && shared->GetSharedAssetGroupCount() == 0u
+                    && shared->GetBatch(e3id) == nullptr
+                    && (!coordinator || coordinator->GetSubscriptionCount() == subscriptions_before),
+                       "generated source unload releases binding, batch and subscription") && ok;
+        }
+        world->Runner().SetImpostorDemandLiveEnabled(old_live);
+
         // Let deferred buffer retirement retire across normal frame boundaries.
         for (int warm = 0; warm < 3; ++warm)
             (void)step();
