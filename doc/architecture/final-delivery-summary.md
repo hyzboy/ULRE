@@ -1,5 +1,8 @@
 # Final delivery summary (M16)
 
+> 后续 V01–V10 的验收缺口修复、独立提交和复验结果见
+> [`followup-acceptance.md`](followup-acceptance.md)；本页保留 M16 交付当时的记录。
+
 ## Isolated single-package rollback validation
 
 A detached git worktree was created at `afae4ff42` outside the user checkout

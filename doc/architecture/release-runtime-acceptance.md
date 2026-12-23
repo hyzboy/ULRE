@@ -1,5 +1,7 @@
 # Release and bounded runtime acceptance (M15)
 
+> 后续修复与复验见 [`followup-acceptance.md`](followup-acceptance.md)；本页保留当时的 Release 运行记录。
+
 ## Builds
 
 - Clean multi-config tree `build-m14-sg-on-jolt-on` built the representative

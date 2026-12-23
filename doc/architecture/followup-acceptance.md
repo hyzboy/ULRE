@@ -1,0 +1,36 @@
+# 架构交付后的验收收尾（V01–V10）
+
+本页记录 `refactor/asset-world-render-boundaries` 在 `a3123bd7e` 之后的针对性修复与复验结果。没有改变公开模块契约、持久化资产格式或渲染特性；`res`、`src/Tools/TexConv` 的既有状态未触碰。
+
+## 提交与关闭内容
+
+| 任务 | 提交 | 根因与处理 |
+|---|---|---|
+| V01 | `a31040131` | 边界测试夹具漏写 World 与 CullDiagnostics 的 6 个 manifest 列表，检查器在验证反例规则之前退出。补齐后 20 个夹具用例全部通过，真实仓库边界与示例依赖门禁仍通过。 |
+| V04 | `4e499cb45` | `VerifyMeshletPipeline.py` 把 GLTFConvert 的作者态输出误当作运行时 `.model`。验收目标改为在临时目录经 AssetBakeTool 烘焙，再断言唯一运行模型；不改动源资产。 |
+| V05 | `26c801e93` | LoadModel 探针误用 ActiveRowPool 的 `GetTypedRow` 读取已改为 ArenaRangePool 的 Cluster 池，并把局部偏移当作全局行号；同时脚本把运行时模型放在无挂载上下文。改为区间池读口、按 `ClusterGeometryBaseRow` 解析偏移、在临时挂载目录启动加载器，且按当前 Geometry v5 Cluster 段布局比对。 |
+| V07 | `cd7c37f1f` | RetroCamera 机身被改成了 `(1.0, 1.0, 2.0)*s`，与测试和文档的压扁横向机身不符。恢复为 `(1.4, 0.65, 1.0)*s`，并同步文档中的镜片半径为实际的 `0.20/0.30*s`。 |
+| V06 | `8897d69d5` | 对齐 CSM 源码契约到抽取后的真实位置与拼写：设备无关 SamplerPreset 解析、共享 `SelectMaterialFallbackDecision` 策略、示例扫描改为禁止组件级相机访问、AABB 枚举实际清单、LF 换行以及 ulre_example_project。未放宽运行行为检查。 |
+| V09 | `9289118fd` | GPUInstanceStaticParticles 启用了自检却没有填写 expected_digest，默认全零必失败。按 B02 已有基线补齐 1600x800、distinct>=50、Debug 摘要 0x765F9A1624C04555。 |
+| V02/V03 | `37f72c861` | 源码对照 `b67845372` 确认测试夹具既有路径只做 `BeginRender/EndRender` 空录制；未提交任何渲染通道，交换链图像没有线程范围转换到呈现布局。测试的正常呈现、重建恢复和 Present 注入帧现在录制最小动态渲染通道并转入 `PRESENT_SRC_KHR`。生产 WSI 代码未改。 |
+| V08 | `ed9d3c6a0` | RTT 离屏检查无视构建配置硬钉旧的 Debug 摘要，且旧基线本来就是失败状态。调试主场景摘要更新为当前稳定值；离屏检查与共用 FrameDigest 口径对齐：Debug 钉 512x512 A2BGR10UN distinct>=50 和摘要 0xAB6388C96B69F3C6，Release 只钉尺寸/格式/distinct，不再要求跨优化等级相等的摘要。 |
+
+V02 没有重建 `b67845372` 可执行文件；结论来自对该基线的源码/diff 对照（同一空录制路径已存在于 `b67845372:src/ecs/tests/TestShadowUsesGPU.cpp`），不是运行时基线回归证明。
+
+## 复验证据
+
+- 模块边界：`python -B scripts/tests/test_module_boundaries.py` 20/20；`check_module_boundaries.py` 和 `check_example_dependencies.py` 通过。
+- CSM：`ctest -R '^TestCSMIncrementalPass$'` 1/1 通过（不再停在源码契约检查）。
+- 线条：`TestLineShapeGenerator.exe` 152 项通过。
+- Meshlet：CMake 目标 `LoadModelMeshletPipelineCheck` 通过，输出 `Meshlet pipeline passed: 2 geometries`；转换、烘焙、挂载加载、Cluster 行比对均执行。
+- WSI：`TestShadowUsesGPU.exe` 真实设备 110 项全部通过，无 `VUID-VkPresentInfoKHR-pImageIndices-01430`，设备关闭成功。
+- RTT：Debug 与 Release 各连续运行两次 `RTT_FRAMES=12 RTT_SELFCHECK=1`，`[RTTORT] PASS` 和 `[RTTSELF] PASS`，退出 0，关闭日志 `status=Closed`。Debug 离屏摘要 `0xAB6388C96B69F3C6`、主场景摘要 `0x2FE508B8C8EF5568` 两次一致；Release 摘要仅作记录（离屏 `0x8296906E28E44FD6`）。主场景原始读回的非背景像素为 37,921，包围盒 `(513,248)-(766,496)`（1280x720），确认不是空清屏帧；摘要重定以该结构检查、基线既有失败证据和重复稳定性为依据，不是仅因一次新截图改常量。
+- 粒子：Debug 与 Release 各运行 `GSP_FRAMES=48 GSP_SELFCHECK=1`，自检 PASS，退出 0，完整关闭。
+
+日志位于本地 `build/wsi-v03-test.out.log`、`build/rtt-v08-dbg*.out.log`、`build/rtt-v08-rel*.out.log`、`build/gsp-v09-dbg2.out.log`、`build/gsp-v09-rel2.out.log` 等，属于本地验收产物，不提交仓库。
+
+## 边界与未扩大范围
+
+- 本次只关闭已列出的验收缺口；没有运行全量 CTest/GPU 套件，也没有重新处理 `CascadeShadowMap` 自检、`ImpostorShowcase` 等其他既有示例信号。
+- RTT 旧 Debug 摘要已是迁移前既有失败；当前更新不声称建立了独立渲染参考图，只建立了可重复的结构守卫与配置感知判据。
+- 不引入物理/渲染插件化、DLL 或通用 RHI；模块边界和依赖方向保持交付时状态。
