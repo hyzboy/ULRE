@@ -1,0 +1,99 @@
+#pragma once
+
+#include<hgl/ecs/core/entity/ComponentRow.h>
+#include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/type/String.h>
+#include<hgl/type/ValueArray.h>
+
+namespace hgl::ecs
+{
+    enum class InstanceBatchPrimitive : uint8_t { Square = 0, Circle, Cube };
+    enum class InstanceBatchCoverage : uint8_t { Opaque = 0, AlphaTest, Dither, AlphaBlend };
+
+    /// Formal description of one heterogeneous instanced draw batch. One entity owns
+    /// all rows; rows are CPU-only and are never Vulkan resources or pipeline slots.
+    struct InstanceBatchComponent : public ComponentRow
+    {
+        InstanceBatchPrimitive primitive = InstanceBatchPrimitive::Square;
+        InstanceBatchCoverage coverage = InstanceBatchCoverage::Opaque;
+        scene::ssbo::InstanceTransformBatchConfig config;
+        AnsiString texture_asset_uri;
+        bool enabled = true;
+        bool cast_shadow = false;
+        bool receive_shadow = true;
+
+        ValueArray<scene::ssbo::InstanceTransformRow> rows;
+        uint32_t capacity = 0u;
+        uint32_t requested_revision = 0u;
+        uint32_t published_revision = 0u;
+        uint32_t published_count = 0u;
+        AnsiString status_reason;
+
+        void MarkDirty() { ++requested_revision; }
+        void SetConfig(const InstanceBatchPrimitive value) { if (primitive != value) { primitive = value; MarkDirty(); } }
+        void SetCoverage(const InstanceBatchCoverage value) { if (coverage != value) { coverage = value; MarkDirty(); } }
+        void SetTransformConfig(const scene::ssbo::InstanceTransformBatchConfig &value)
+        {
+            config = value;
+            MarkDirty();
+        }
+        void SetTexture(const AnsiString &uri) { if (texture_asset_uri != uri) { texture_asset_uri = uri; MarkDirty(); } }
+        void SetCapacity(const uint32_t value) { if (capacity != value) { capacity = value; MarkDirty(); } }
+        void SetEnabled(const bool value) { if (enabled != value) { enabled = value; MarkDirty(); } }
+        void SetShadow(const bool cast, const bool receive)
+        {
+            if (cast_shadow != cast || receive_shadow != receive)
+            {
+                cast_shadow = cast;
+                receive_shadow = receive;
+                MarkDirty();
+            }
+        }
+        void SetRows(const scene::ssbo::InstanceTransformRow *source, const uint32_t count)
+        {
+            rows.ClearAndDeallocate();
+            if (source && count)
+                rows.Add(source, static_cast<int>(count));
+            if (capacity < static_cast<uint32_t>(rows.GetCount()))
+                capacity = static_cast<uint32_t>(rows.GetCount());
+            MarkDirty();
+        }
+        int AddRow(const scene::ssbo::InstanceTransformRow &row)
+        {
+            const int index = rows.Add(row);
+            if (index < 0)
+                return -1;
+            if (capacity < static_cast<uint32_t>(rows.GetCount()))
+                capacity = static_cast<uint32_t>(rows.GetCount());
+            MarkDirty();
+            return index;
+        }
+        bool SetRow(const uint32_t index, const scene::ssbo::InstanceTransformRow &row)
+        {
+            if (index >= static_cast<uint32_t>(rows.GetCount()))
+                return false;
+            rows[index] = row;
+            MarkDirty();
+            return true;
+        }
+        void ClearRows() { rows.ClearAndDeallocate(); MarkDirty(); }
+    };
+
+    template<> struct ComponentTypeOf<InstanceBatchComponent>
+    { static constexpr ComponentType value = ComponentType::InstanceBatch; };
+
+    /// A pure CPU description preset; it creates the same component, not another batch path.
+    inline InstanceBatchComponent MakeBillboardPreset(const scene::ssbo::InstanceOrientationMode orientation,
+                                                       const scene::ssbo::InstanceSizeMode size,
+                                                       const InstanceBatchCoverage coverage = InstanceBatchCoverage::AlphaTest)
+    {
+        InstanceBatchComponent component;
+        component.primitive = InstanceBatchPrimitive::Square;
+        component.coverage = coverage;
+        component.config.orientation = orientation;
+        component.config.size = size;
+        component.config.mobility = scene::ssbo::InstanceBatchMobility::Dynamic;
+        component.cast_shadow = size == scene::ssbo::InstanceSizeMode::World;
+        return component;
+    }
+}

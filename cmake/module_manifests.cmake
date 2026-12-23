@@ -314,6 +314,7 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
 set(ULRE_ECS_RENDER_VULKAN_HEADERS
     "inc/hgl/ecs/components/GPUInstancedModelBatchComponent.h"
     "inc/hgl/ecs/components/GeometryData.h"
+    "inc/hgl/ecs/components/InstanceBatchComponent.h"
     "inc/hgl/ecs/components/SplineMeshComponent.h"
     "inc/hgl/ecs/components/InstancedSplineMeshComponent.h"
     "inc/hgl/ecs/components/ImpostorComponent.h"
