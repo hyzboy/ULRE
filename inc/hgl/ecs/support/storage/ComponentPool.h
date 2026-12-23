@@ -44,6 +44,9 @@ namespace hgl
             virtual void Clear() = 0;
 
             virtual ComponentRow *GetRowHeader(uint32_t handle) const = 0;
+
+            /// Identity of the i-th active row, used before clearing a world pool.
+            virtual ComponentRow::Identity GetActiveIdentity(uint32_t i) const = 0;
         };
 
         /**
@@ -236,6 +239,12 @@ namespace hgl
             ComponentType GetComponentType() const override { return ComponentTypeOf<T>::value; }
             uint32_t      GetActiveCount()   const override { return ledger.GetActiveCount(); }
             ComponentRow *GetRowHeader(uint32_t handle) const override { return Row(handle); }
+            ComponentRow::Identity GetActiveIdentity(uint32_t i) const override
+            {
+                const T *row = i < GetActiveCount() ? GetActiveRow(i) : nullptr;
+                return row ? static_cast<const ComponentRow *>(row)->GetIdentity(ComponentTypeOf<T>::value)
+                           : ComponentRow::Identity{};
+            }
 
             /// 句柄 → 行指针（`0` / 越界 / **已释放** ⇒ nullptr）
             T *Row(uint32_t handle) const
@@ -358,6 +367,12 @@ namespace hgl
             ComponentType GetComponentType() const override { return ComponentTypeOf<T>::value; }
             uint32_t      GetActiveCount()   const override { return ledger.GetActiveCount(); }
             ComponentRow *GetRowHeader(uint32_t handle) const override { return Row(handle); }
+            ComponentRow::Identity GetActiveIdentity(uint32_t i) const override
+            {
+                const T *row = i < GetActiveCount() ? GetActiveRow(i) : nullptr;
+                return row ? static_cast<const ComponentRow *>(row)->GetIdentity(ComponentTypeOf<T>::value)
+                           : ComponentRow::Identity{};
+            }
 
             T *Row(uint32_t handle) const
             {

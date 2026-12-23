@@ -5,6 +5,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/system/SystemRegistry.h>
 #include <hgl/ecs/core/WorldRetirementQueue.h>
+#include <hgl/ecs/core/ComponentMountObserver.h>
 #include <hgl/ecs/support/storage/ComponentPoolRegistry.h>
 #include <hgl/ecs/support/storage/ComponentPool.h>
 #include <hgl/type/Smart.h>
@@ -167,8 +168,13 @@ namespace hgl::ecs
             const uint32_t old_row = owner->SetComponentRow(type, 0);
             if (old_row)
             {
+                const ComponentRow *old_header = pool->GetRowHeader(old_row);
+                const ComponentRow::Identity old_identity = old_header
+                    ? old_header->GetIdentity(type) : ComponentRow::Identity{};
                 pool->DestroyRow(old_row);
                 OnComponentRowRemoved(type);
+                if (old_identity.IsValid())
+                    NotifyComponentMountInvalidated(old_identity);
             }
 
             const uint32_t row = pool->Create(owner, std::forward<Args>(args)...);
@@ -230,10 +236,18 @@ namespace hgl::ecs
     private:
         uint64_t next_component_mount_generation_[COMPONENT_TYPE_COUNT] = {};
         WorldRetirementQueue retirement_queue_;
+        ValueArray<ComponentMountObserver *> component_mount_observers_;
+
+        void NotifyComponentMountInvalidated(const ComponentRow::Identity &identity);
 
     public:
         WorldRetirementQueue &GetRetirementQueue() { return retirement_queue_; }
         const WorldRetirementQueue &GetRetirementQueue() const { return retirement_queue_; }
+
+        /// Register a world-local observer.  Returns false for null or duplicate receivers.
+        bool AddComponentMountObserver(ComponentMountObserver *observer);
+        bool RemoveComponentMountObserver(ComponentMountObserver *observer);
+        uint32_t GetComponentMountObserverCount() const;
 
     public:
         /// 绑定存活检查：同实体同类型替换、卸载或销毁后返回 false。

@@ -37,7 +37,66 @@ namespace hgl::ecs
 
     void ECSCoreContext::ClearComponentPools()
     {
+        ValueArray<ComponentRow::Identity> identities;
+        for (uint32_t i = 1; i < COMPONENT_TYPE_COUNT; ++i)
+        {
+            const ComponentType type = static_cast<ComponentType>(i);
+            ComponentPoolBase *pool = component_pool_registry.Get(type);
+            if (!pool)
+                continue;
+            for (uint32_t row = 0; row < pool->GetActiveCount(); ++row)
+            {
+                const ComponentRow::Identity identity = pool->GetActiveIdentity(row);
+                if (identity.IsValid())
+                    identities.Add(identity);
+            }
+        }
+
         component_pool_registry.Clear();
+
+        for (int i = 0; i < identities.GetCount(); ++i)
+            NotifyComponentMountInvalidated(identities[i]);
+    }
+
+    bool ECSCoreContext::AddComponentMountObserver(ComponentMountObserver *observer)
+    {
+        if (!observer || component_mount_observers_.Find(observer) >= 0)
+            return false;
+        component_mount_observers_.Add(observer);
+        return true;
+    }
+
+    bool ECSCoreContext::RemoveComponentMountObserver(ComponentMountObserver *observer)
+    {
+        const int index = component_mount_observers_.Find(observer);
+        if (index < 0)
+            return false;
+        component_mount_observers_[index] = nullptr;
+        return true;
+    }
+
+    uint32_t ECSCoreContext::GetComponentMountObserverCount() const
+    {
+        uint32_t count = 0;
+        for (int i = 0; i < component_mount_observers_.GetCount(); ++i)
+            if (component_mount_observers_[i])
+                ++count;
+        return count;
+    }
+
+    void ECSCoreContext::NotifyComponentMountInvalidated(const ComponentRow::Identity &identity)
+    {
+        if (!identity.IsValid())
+            return;
+
+        ValueArray<ComponentMountObserver *> snapshot;
+        snapshot.Reserve(component_mount_observers_.GetCount());
+        for (int i = 0; i < component_mount_observers_.GetCount(); ++i)
+            if (ComponentMountObserver *observer = component_mount_observers_[i])
+                snapshot.Add(observer);
+
+        for (int i = 0; i < snapshot.GetCount(); ++i)
+            snapshot[i]->OnComponentMountInvalidated(identity);
     }
 
     Entity *ECSCoreContext::GetEntity(EntityID id)
@@ -103,9 +162,14 @@ namespace hgl::ecs
         if (!pool)
             return;
 
+        const ComponentRow *header = pool->GetRowHeader(row);
+        const ComponentRow::Identity identity = header ? header->GetIdentity(type) : ComponentRow::Identity{};
+
         MutationScope scope(mutating_component);
         pool->DestroyRow(row);
         OnComponentRowRemoved(type);
+        if (identity.IsValid())
+            NotifyComponentMountInvalidated(identity);
     }
 
     void ECSCoreContext::SetSystemGroupEnabled(SystemGroupKey group, bool enabled)

@@ -70,6 +70,7 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/components/Transform2DComponent.h"
     "inc/hgl/ecs/core/ECSCoreContext.h"
     "inc/hgl/ecs/core/WorldRetirementQueue.h"
+    "inc/hgl/ecs/core/ComponentMountObserver.h"
     "inc/hgl/ecs/core/entity/ComponentRow.h"
     "inc/hgl/ecs/core/entity/Entity.h"
     "inc/hgl/ecs/core/entity/EntityGPU.h"
