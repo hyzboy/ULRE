@@ -78,3 +78,15 @@ CSM 退出时材质程序 `CascadeShadowMap.AlphaTest` / `purpose=2` 曾留下 8
 现在自检不再使用基类固定帧钩子，而是逐帧验证目标条件：原模型流送就绪；实时生成任务 `Ready`、`total/completed/ready_views` 与目标布局一致且为 50 层，快照有效、层数一致、所需视图全部就绪（预烘焙模式则等待加载器 `Ready`）；Billboard 批次有效、绑定最新快照、实例行存在且当前方向 `draw_billboard=1`、选中与混合层均已就绪（Live 另要求 LOD 选择 Impostor）。条件满足后记录就绪帧，再等待 `IMP_SETTLE_FRAMES`（默认 2）帧才安装帧摘要钩子；`IMP_READY_FRAMES`（默认 240）内未就绪则超时失败，生成/加载失败或仅部分完成立即失败并输出具体原因。森林模式尚无目标就绪判据，自检明确失败而不假通过。Debug 摘要锚更新为就绪后 frame 15 两次连跑一致的 `0x6434A2C2873366A6`（1280x720、distinct>=200），不是固定第 8 帧或零摘要。
 
 有界验证：Debug/Release 各连续两次 `IMP_FRAMES=80 IMP_SELFCHECK=1` 均在 frame 13 就绪（layers=50 ready_views=50 batch=0 instance=0 layer=28 draw_billboard=1）、frame 15 采样，`[IMPSELF] PASS` 且退出 0、关闭为 `status=Closed`；Debug 摘要 `0x6434A2C2873366A6`（distinct=256、mean_luma=0.0872、max_luma=1.0），Release 按既有配置口径不钉像素、实测摘要 `0xC8938910B6809A44` 稳定且结构判据通过。Debug/Release 的 `IMP_READY_FRAMES=5 IMP_FRAMES=80 IMP_SELFCHECK=1` 均退出 1，日志明确报告 `就绪超时（期限 5 帧）：实时生成尚未完成 status=capturing ready=20/50` 并完成设备关闭。以上仅为该配置下的定向验证，不代表全量 CTest 或完整构建矩阵。
+
+## 后续复核：CSM 摘要差异诊断（只取证，不改基线/算法）
+
+现状：Debug `CSM_FRAMES=12 CSM_SELFCHECK=1`（L03/L05 后重建）在 frame 8 得到 `1600x900 A2BGR10UN distinct=256 mean_luma=0.0983 max_luma=1.0 fnv1a64=0x17111E9DEB24EC73`，与 [`example-runtime-baseline.md`](example-runtime-baseline.md) 记录的迁移前 `b67845372` 基线失败摘要完全相同，仍因期望 `0xE3F90B49348EE047` 不同而退出 1；关闭时程序管理器 `borrowed_slots=0 blocked_borrows=0`、设备 `status=Closed`。受控逐帧读回 `CSM_FRAMES=40 CSM_SELFCHECK=1 FRAMEDIGEST_PERFRAME=30` 覆盖 frame 8..37，30 帧摘要全部为 `0x17111E9DEB24EC73`、luma 0.0983 不变，排除固定第 8 帧采样到收敛瞬态或帧间闪烁；日志无 Vulkan 校验/VUID 错误，主光 4 级联启用、Lit/AlphaTest 配方与 shadow-purpose 程序均被请求。
+
+证据对照：
+
+- 期望常量 `0xE3F90B49348EE047` 来自提交 `e54670268`（2026-10-29，帧守卫修复 `bd8779c89` 后重录），并非迁移前可复现的当前画面；`e54670268..b67845372` 期间有 5587 个提交，其中 2026-12-17 的 shadow-proxy 系列改变了 CSM 的卡代理/遮挡层/PCF 接收路径（如 `d91486240`、`0dc528cde`、`2c1ec6e8d`、`eaf98d913`），2026-12-22 又有按用途推导法线需求与采样/材质重构（`d0eba5526`、`3b0bb6b3d`）。
+- 当前 Debug 实测摘要与迁移前 `b67845372` 二进制记录逐字节哈希一致，说明本次生命周期/边界改造（L01–L06）未改变该画面；差异在迁移前已存在，属于 **baseline 过期（后基线渲染/阴影行为变更）**，不是本轮迁移引入的渲染回归，也不足以判定为当前渲染缺陷。
+- 当前 Release `CSM_FRAMES=12 CSM_SELFCHECK=1` 实测 `distinct=256 mean_luma=0.0983 fnv1a64=0xB6B35CD39439E86F`，因 Release 配置口径不钉像素而退出 0；与 Debug 的 luma 一致而摘要不同，符合既有跨优化等级差异，不能把该 PASS 当作画面与旧基线相同的证据。
+
+结论与后续条件：`0xE3F90B49348EE047` 不应仅凭当前一次读回或迁移前已知失败就刷新；本轮不修改 CSM 哈希、不改变阴影算法、不放宽 fail-closed。Debug 自检在更新独立、可复现的预期画面依据前保持失败；只有先取得迁移前/当前均认可的参考画面或明确视觉变更评审结论，才另立修复包决定是否重录基线或修复视觉差异。本轮取证未覆盖独立图像参考对比（仓库无该图），渲染调试桥未用于本结论。
