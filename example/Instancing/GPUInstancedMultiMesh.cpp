@@ -10,6 +10,7 @@
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockAsset.h>
+#include <hgl/scene/vulkan/assets/MaterialDataRowBinding.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
@@ -71,9 +72,8 @@ class GPUInstancedMultiMeshApp final : public ulre_example::ExampleAppBase
     Geometry *mesh_variants[MESH_VARIANT_COUNT]{};
     PrimitiveAsset mesh_primitives[MESH_VARIANT_COUNT]{};
     ::hgl::mtl::MaterialRecipe recipe{};
-    /// 数据块跨帧身份（c42）：不得再存裸指针。
-    hgl::MaterialDataHandle data_block_handle;
-    hgl::ResourceHolderShare<hgl::MaterialDataTag> data_block_share;
+    /// 受管数据块行绑定：身份、消费者份额与整块上传都由它持有，析构时归还。
+    hgl::mtl::MaterialDataRowBinding data_block_binding;
     bool gpu_check = false;
     bool gpu_check_scheduled = false;
     bool gpu_check_completed = false;
@@ -141,48 +141,20 @@ private:
 
     bool InitDataBlock()
     {
-        auto *graphics = GetGraphicsContext();
-        auto *pool = GetManager<GlobalSSBOBufferRegistry>();
-        if (!graphics || !pool)
-            return false;
-
-        auto *blocks = graphics->GetMaterialDataBlockRegistry();
-
-        data_block_handle = blocks->GetOrLoadURIHandle(ToOSString(DATA_PATH));
-        if (!data_block_handle.IsValid())
+        if (!GetMaterialDataBinding(DATA_PATH, 0u, data_block_binding))
         {
-            GLogError(u8"GPUInstancedMultiMesh: data block load failed");
+            GLogError(u8"GPUInstancedMultiMesh: data block binding failed: status=%s reason=%s",
+                      hgl::mtl::GetMaterialDataRowBindingStatusName(data_block_binding.GetStatus()),
+                      data_block_binding.GetFailureReason().c_str());
             return false;
         }
 
-        // 消费者份额（c42）：本示例在用 ⇒ 不得被退休收走。
-        if (!blocks->AcquireShare(data_block_handle, data_block_share))
-        {
-            GLogError(u8"GPUInstancedMultiMesh: data block share acquire failed");
-            return false;
-        }
-
-        ::hgl::mtl::MaterialDataBlockAsset *data_block = blocks->Resolve(data_block_handle);
-        if (!data_block || !data_block->Upload(pool))
-        {
-            GLogError(u8"GPUInstancedMultiMesh: data block upload failed");
-            return false;
-        }
-
-        if (data_block->GetRowCount() != GRID_SIZE * GRID_SIZE)
+        if (data_block_binding.GetRowCount() != GRID_SIZE * GRID_SIZE)
         {
             GLogError(u8"GPUInstancedMultiMesh: expected %u rows, got %u",
-                      GRID_SIZE * GRID_SIZE, data_block->GetRowCount());
+                      GRID_SIZE * GRID_SIZE, data_block_binding.GetRowCount());
             return false;
         }
-
-        const scene::GlobalSSBOBinding block_binding{
-            data_block->GetGlobalSSBOType(),
-            data_block->GetSSBOId(),
-            data_block->RowIDAt(0)};
-
-        if (!(block_binding).IsValid())
-            return false;
 
         for (uint i = 0; i < MESH_VARIANT_COUNT; ++i)
         {
@@ -190,7 +162,7 @@ private:
                 mesh_variants[i], &recipe, PrimitiveType::Triangles);
         }
 
-        return true;
+        return data_block_binding.IsValid();
     }
 
     bool InitWorld()
@@ -303,7 +275,7 @@ public:
         {
             // 帧内按句柄取一次性观测指针。
             auto *blocks = GetGraphicsContext() ? GetGraphicsContext()->GetMaterialDataBlockRegistry() : nullptr;
-            ::hgl::mtl::MaterialDataBlockAsset *data_block = blocks ? blocks->Resolve(data_block_handle) : nullptr;
+            ::hgl::mtl::MaterialDataBlockAsset *data_block = blocks ? blocks->Resolve(data_block_binding.GetBlockHandle()) : nullptr;
 
             if (!data_block
              || !ulre_example::CheckInstancingRows(world, data_block,
