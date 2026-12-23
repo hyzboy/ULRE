@@ -24,6 +24,8 @@
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
+#include<hgl/ecs/components/SplineMeshComponent.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/scene/vulkan/assets/GeometryAsset.h>
 #include<hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
@@ -220,8 +222,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
     CameraComponent *camera = nullptr;
 
     RoadSource road_source;
-    uint32_t source_id = 0u;
-    uint32_t mesh_id = 0u;
+    SplineMeshComponent *road_component = nullptr;
     uint32_t overlay_mesh_id = 0u;
 
     Entity *control_point_entities[kControlPointCount]{};
@@ -240,6 +241,14 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
     bool prev_4 = false;
     bool prev_tab = false;
     bool prev_r = false;
+
+    bool GetRoadMeshStats(SplineMeshRecordStats &out) const
+    {
+        if (!spline_pipeline || !road_source.entity)
+            return false;
+        const uint32_t record_id = spline_pipeline->GetComponentRecordId(road_source.entity->GetEntityID());
+        return record_id != 0u && spline_pipeline->GetRecordStats(record_id, out);
+    }
 
     // SCE_SELF_TEST=1 时用真实 InputSystem 事件驱动同一套 Gizmo/曲线/发布路径，配合 SCE_FRAMES 有界自检。
     struct SelfTestMove
@@ -379,8 +388,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
             case SelfTestPhase::WaitReady:
             {
                 SplineMeshRecordStats stats{};
-                const bool ready = frame_index >= 4u && spline_pipeline
-                    && spline_pipeline->GetRecordStats(mesh_id, stats)
+                const bool ready = frame_index >= 4u && GetRoadMeshStats(stats)
                     && stats.drawable && stats.section_count == kCurveSections;
                 if(!ready)
                 {
@@ -429,7 +437,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
                 const float along = glm::dot(delta, axis);
                 const float off_axis = glm::length(delta - axis * along);
                 SplineMeshRecordStats stats{};
-                const bool stats_ok = spline_pipeline && spline_pipeline->GetRecordStats(mesh_id, stats);
+                const bool stats_ok = GetRoadMeshStats(stats);
                 if(!stats_ok || !stats.drawable || stats.section_count != kCurveSections)
                 {
                     FailSelfTest("mesh not drawable after drag");
@@ -471,7 +479,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
                     return;
                 }
                 SplineMeshRecordStats stats{};
-                if(!spline_pipeline || !spline_pipeline->GetRecordStats(mesh_id, stats))
+                if(!GetRoadMeshStats(stats))
                 {
                     FailSelfTest("record stats unavailable");
                     return;
@@ -509,7 +517,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
                     }
                 }
                 SplineMeshRecordStats stats{};
-                if(!spline_pipeline || !spline_pipeline->GetRecordStats(mesh_id, stats)
+                if(!GetRoadMeshStats(stats)
                    || !stats.drawable || stats.section_count != kCurveSections
                    || stats.published_revision <= self_test_revision || reset_count == 0u)
                 {
@@ -555,7 +563,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
 
     bool PublishEditedCurve()
     {
-        if(!spline_pipeline || mesh_id == 0u)
+        if(!road_component)
             return false;
 
         const CurveData curve = BuildEditedCurve();
@@ -580,19 +588,20 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
                 frame_options.initial_up = candidate_ups[i];
                 status = BuildSplineMeshSections(curve, path, kCurveSections, frame_options, sections);
                 if(status == CurveStatus::Ok)
-                    break;
-            }
-            if(status == CurveStatus::Ok)
-            {
-                SplineDeformParams deform{};
-                deform.forward_axis = SplineForwardAxis::Y;
-                deform.range_start = 0.0f;
-                deform.range_end = 1.0f;
-                ok = spline_pipeline->PublishSections(mesh_id, sections, deform);
-                if(ok)
                 {
+                    road_component->curve = curve;
+                    road_component->bake_mode = SplineBakeMode::Curve3D;
+                    road_component->forward_axis = SplineForwardAxis::Y;
+                    road_component->section_count = kCurveSections;
+                    road_component->bake_options = bake;
+                    road_component->frame_options = frame_options;
+                    road_component->range_start = 0.0f;
+                    road_component->range_end = 1.0f;
+                    road_component->MarkDirty();
                     RebuildCurveGuide(curve);
                     curve_dirty = false;
+                    ok = true;
+                    break;
                 }
             }
         }
@@ -726,7 +735,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
                                                       U8String(u8"runtime:SplineCurveEditor.Road"),
                                                       "[SplineCurveEditor]")
             : nullptr;
-        road_source.entity = world->CreateEntity<Entity>("SplineCurveEditorRoadSource");
+        road_source.entity = world->CreateEntity<Entity>("EditedSplineRoad");
         if(!road_source.entity || !geometry
         || !geometry->EnsureMeshDrawParams(global_ssbo, graphics->GetDevice()))
             return false;
@@ -737,19 +746,32 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
         if(!road_source.primitive.IsValid())
             return false;
 
-        auto *geometry_data = world->GetOrCreateGeometryData(road_source.entity);
-        auto *material_data = world->RenderData().GetOrCreateMaterialData(road_source.entity);
-        if(!geometry_data || !material_data)
+        PrimitiveAssetRegistry *primitive_registry = graphics->GetPrimitiveAssetRegistry();
+        if(!primitive_registry)
             return false;
-        geometry_data->SetPrimitiveAsset(&road_source.primitive);
-        material_data->SetDataResource(material_binding);
-        world->Spatial().SetEntityVisible(road_source.entity->GetEntityID(), false);
+        const PrimitiveHandle road_handle = primitive_registry->RegisterRuntimeAsset(
+            road_source.primitive, U8String(u8"runtime:SplineCurveEditor.RoadPrimitive"));
+        if(!road_handle.IsValid())
+            return false;
 
-        SplineMeshSourceDesc desc{};
-        desc.shape = SplineSourceShape::Plane;
-        source_id = spline_pipeline->CreateSourceMesh(road_source.entity->GetEntityID(), desc);
-        mesh_id = source_id ? spline_pipeline->CreateMesh("EditedSplineRoad", source_id, false, 1u) : 0u;
-        if(mesh_id == 0u)
+        auto *material_data = world->RenderData().GetOrCreateMaterialData(road_source.entity->GetEntityID());
+        if(!material_data)
+            return false;
+        material_data->SetDataResource(material_binding);
+
+        road_component = road_source.entity->AddComponent<SplineMeshComponent>();
+        if(!road_component)
+            return false;
+        road_component->primitive_handle = road_handle;
+        road_component->bake_mode = SplineBakeMode::Curve3D;
+        road_component->forward_axis = SplineForwardAxis::Y;
+        road_component->section_count = kCurveSections;
+        road_component->bake_options.tolerance = 0.005f;
+        road_component->range_start = 0.0f;
+        road_component->range_end = 1.0f;
+        road_component->MarkDirty();
+
+        if(!spline_pipeline)
             return false;
 
         overlay_mesh_id = dynamic_pipeline ? dynamic_pipeline->CreateMesh("SplineControlOverlay") : 0u;
@@ -989,7 +1011,7 @@ public:
         if(frame_index == 1u || (frame_index % 60u) == 0u || self_test_enabled)
         {
             SplineMeshRecordStats stats{};
-            const bool have_mesh = spline_pipeline && spline_pipeline->GetRecordStats(mesh_id, stats);
+            const bool have_mesh = GetRoadMeshStats(stats);
             GLogInfo(u8"[SCE] frame=%llu selected=P%u edits=%u reset=%u drawable=%u revision=%llu sections=%u",
                      static_cast<unsigned long long>(frame_index), selected_point,
                      gizmo_change_count, reset_count, have_mesh && stats.drawable,

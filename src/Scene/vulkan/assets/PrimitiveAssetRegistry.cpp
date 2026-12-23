@@ -250,6 +250,31 @@ namespace hgl::scene
         return(entry?&entry->asset:nullptr);
     }
 
+    PrimitiveHandle PrimitiveAssetRegistry::RegisterRuntimeAsset(const scene::PrimitiveAsset &asset,
+                                                                 const U8String &resource_id)
+    {
+        if (!asset.IsValid() || resource_id.IsEmpty())
+            return PrimitiveHandle();
+
+        if (Entry *found = FindEntry(resource_id))
+            return found->handle;
+
+        if (!AdmissionsAllowed("PrimitiveAssetRegistry::RegisterRuntimeAsset"))
+            return PrimitiveHandle();
+
+        Entry *entry = new Entry;
+        if (!entry)
+            return PrimitiveHandle();
+        entry->resource_id = resource_id;
+        entry->asset = asset;
+        if (!RegisterEntry(entry))
+        {
+            delete entry;
+            return PrimitiveHandle();
+        }
+        return entry->handle;
+    }
+
     const PrimitiveAsset *PrimitiveAssetRegistry::GetAt(const int index)const
     {
         if(index<0||index>=entries.GetCount())

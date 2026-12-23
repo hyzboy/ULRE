@@ -253,6 +253,10 @@ namespace hgl::scene
         /// 按内存规约建（同名去重）。
         scene::PrimitiveAsset *GetOrCreate(const scene::PrimitiveAssetSpec &spec);
 
+        /// 登记调用方自持的运行时图元（如示例运行时 Geometry + 内联配方）。
+        /// 注册表持有资产副本，调用方仍须保证几何与配方指针在其生命周期内有效。
+        PrimitiveHandle RegisterRuntimeAsset(const scene::PrimitiveAsset &asset, const U8String &resource_id);
+
     public:     // 查询
 
         int GetCount()const{return entries.GetCount();}
