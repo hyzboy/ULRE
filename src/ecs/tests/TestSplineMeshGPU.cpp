@@ -692,14 +692,12 @@ int main()
             ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 150u,
                        "Ribbon2D 动态更新后必须继续可见") && ok;
 
-            SplineCollisionSystem ribbon_collision;
-            ok = Check(ribbon_collision.SyncComponents(world, nullptr) == 16u,
-                       "Ribbon2D 必须生成与分段数一致的 16 个碰撞代理体") && ok;
             const ModelCollisionProxyComponent *ribbon_proxy = GetModelCollisionProxy(ribbon_entity);
             ok = Check(ribbon_proxy != nullptr && ribbon_proxy->GetBodyCount() == 16u
-                       && ribbon_proxy->GetBody(0) && ribbon_proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
+                       && SplineCollisionSystem::IsSplineOwnedBody(*ribbon_proxy->GetBody(0))
+                       && ribbon_proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
                        && ribbon_proxy->GetBody(0)->hull_vertex_count == 8u,
-                       "Ribbon2D 分段代理应为 8 顶点定向凸包") && ok;
+                       "Ribbon2D 分段代理应由世界 Tick 生成且为 8 顶点定向凸包") && ok;
         }
         if (ribbon_entity)
             ribbon_entity->RemoveComponent<SplineMeshComponent>();
@@ -735,17 +733,16 @@ int main()
                        "InstancedSplineMesh 必须绘制多个实例") && ok;
 
             // ---- 物理分段代理（CPU 侧证据，不启动 Jolt） ----
-            SplineCollisionSystem collision;
-            ok = Check(collision.SyncComponents(world, nullptr) == 30u,
-                       "实例批次必须生成 3x10=30 个分段代理体") && ok;
             const ModelCollisionProxyComponent *proxy = GetModelCollisionProxy(instanced_entity);
             ok = Check(proxy != nullptr && proxy->GetBodyCount() == 30u,
-                       "碰撞代理体数量必须匹配分段数") && ok;
+                       "实例批次必须随世界 Tick 生成 3x10=30 个分段代理体") && ok;
             if (proxy && proxy->GetBodyCount() > 0u)
-                ok = Check(proxy->GetBody(0) && proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
+                ok = Check(proxy->GetBody(0)
+                           && SplineCollisionSystem::IsSplineOwnedBody(*proxy->GetBody(0))
+                           && proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
                            && proxy->GetBody(0)->hull_vertex_count == 8u,
-                           "分段代理应为 8 顶点定向凸包") && ok;
-            ok = Check(collision.GetTotalSyncedSegments() == 30u,
+                           "分段代理应为带来源标记的 8 顶点定向凸包") && ok;
+            ok = Check(bake && bake->GetCollisionSegmentCount() == 30u,
                        "碰撞同步段数统计必须匹配实例分段") && ok;
         }
         if (instanced_entity)
@@ -821,19 +818,17 @@ int main()
                 ok = Check(component_pixels.nonblack > 100u,
                            "正式 SplineMeshComponent 必须产生可见像素") && ok;
 
-                // 物理代理直接消费 CPU 烘焙快照，与渲染管线/GPU 版本解耦。
-                SplineCollisionSystem component_collision;
-                const uint32_t component_bodies = component_collision.SyncComponents(world, nullptr);
+                // 物理代理由世界 Tick 的烘焙系统自动消费 CPU 快照，与渲染管线/GPU 版本解耦。
                 const ModelCollisionProxyComponent *component_proxy = GetModelCollisionProxy(component_entity);
-                ok = Check(component_bodies == 16u && component_proxy
-                           && component_proxy->GetBodyCount() == 16u,
-                           "正式组件 CPU 快照必须生成 16 个分段凸包代理") && ok;
+                ok = Check(component_proxy && component_proxy->GetBodyCount() == 16u
+                           && bake && bake->GetCollisionSegmentCount() == 16u,
+                           "正式组件 CPU 快照必须随世界 Tick 生成 16 个分段凸包代理") && ok;
                 component->enable_collision = false;
-                component_collision.SyncComponents(world, nullptr);
+                world->Tick(0.016f);
                 ok = Check(component_proxy && component_proxy->GetBodyCount() == 0u,
                            "关闭碰撞必须清理分段代理") && ok;
                 component->enable_collision = true;
-                component_collision.SyncComponents(world, nullptr);
+                world->Tick(0.016f);
                 ok = Check(component_proxy && component_proxy->GetBodyCount() == 16u,
                            "重新启用碰撞必须恢复分段代理") && ok;
 
@@ -854,7 +849,7 @@ int main()
                     if (IsValidTransformID(parent_tid) && child_tf.IsValid())
                         child_tf.SetParent(parent_tid);
                     world->Spatial().SetEntityVisible(hidden_parent->GetEntityID(), false);
-                    component_collision.SyncComponents(world, nullptr);
+                    world->Tick(0.016f);
                     ok = Check(!world->Spatial().IsEntityVisible(component_entity->GetEntityID())
                                && component_proxy && component_proxy->GetBodyCount() == 16u,
                                "隐藏父实体不得关闭子 SplineMesh 碰撞") && ok;
@@ -912,10 +907,9 @@ int main()
                     }
                     ok = Check(instanced_drawable && instanced_record_id != 0u,
                                "正式 InstancedSplineMeshComponent 必须按实例发布并可绘制") && ok;
-                    component_collision.SyncComponents(world, nullptr);
                     const ModelCollisionProxyComponent *instanced_proxy = GetModelCollisionProxy(instanced_entity);
                     ok = Check(instanced_proxy && instanced_proxy->GetBodyCount() == 16u,
-                               "实例批次必须按 2x8 段生成碰撞代理") && ok;
+                               "实例批次必须随世界 Tick 按 2x8 段生成碰撞代理") && ok;
                 }
 
                 // 卸载组件后当前记录失效并最终回收。
@@ -932,7 +926,7 @@ int main()
                         && pipe.pending_retirement == 0u && pipe.live_versions == 0u)
                         break;
                 }
-                component_collision.SyncComponents(world, nullptr);
+                world->Tick(0.016f);
                 ok = Check((!component_proxy || component_proxy->GetBodyCount() == 0u)
                            && (!instanced_entity || !GetModelCollisionProxy(instanced_entity)
                                || GetModelCollisionProxy(instanced_entity)->GetBodyCount() == 0u),

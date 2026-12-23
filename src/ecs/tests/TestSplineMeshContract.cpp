@@ -2,8 +2,14 @@
 
 #include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
+#include <hgl/ecs/core/GameplayContext.h>
 #include <hgl/ecs/components/SplineMeshComponent.h>
 #include <hgl/ecs/components/InstancedSplineMeshComponent.h>
+#include <hgl/ecs/components/ModelCollisionProxyComponent.h>
+#include <hgl/ecs/support/spline/SplineMeshBakeSystem.h>
+#include <hgl/ecs/support/spline/SplineCollisionSystem.h>
+#include <hgl/ecs/systems/tick/TransformSystem.h>
+#include <hgl/curve/CurvePath.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/io/FileInputStream.h>
@@ -145,6 +151,116 @@ namespace
               "SMC-16 same-type InstancedSplineMesh replacement keeps normal mount semantics");
     }
 
+    class TestCollisionSink final : public System, public ICollisionProxySink
+    {
+    public:
+        uint32_t update_count = 0u;
+        EntityID last_entity{};
+
+        TestCollisionSink() : System("TestCollisionSink") {}
+
+        void OnCollisionProxyUpdated(Entity *entity) override
+        {
+            ++update_count;
+            if (entity)
+                last_entity = entity->GetEntityID();
+        }
+    };
+
+    void TestCollisionRuntimeNoGpu()
+    {
+        bool ok = true;
+        ECSGameplayContext world("SplineCollisionNoGpuWorld");
+        world.SetActive(true);
+
+        ok = Check(world.RegisterSystem<TransformSystem>() != nullptr,
+                   "SMC-17 CPU world registers transform system") && ok;
+        auto bake = world.RegisterSystem<SplineMeshBakeSystem>();
+        if (bake)
+            bake->SetWorld(&world);
+        ok = Check(bake != nullptr, "SMC-17 CPU world registers bake/collision consumer") && ok;
+
+        Entity *entity = world.CreateEntity<Entity>("SplineNoGpuOwner");
+        ModelCollisionProxyComponent *proxy = entity
+            ? entity->AddComponent<ModelCollisionProxyComponent>() : nullptr;
+        if (proxy)
+            proxy->AddBox(math::Vector3f(0.0f), math::Vector3f(0.25f, 0.25f, 0.25f));
+
+        SplineMeshComponent *component = entity
+            ? entity->AddComponent<SplineMeshComponent>() : nullptr;
+        ok = Check(entity && proxy && component, "SMC-17 CPU world fixture created") && ok;
+        if (!entity || !proxy || !component || !bake)
+            return;
+
+        math::Vector3f points[2] = {
+            math::Vector3f(0.0f, 0.0f, 0.0f),
+            math::Vector3f(0.0f, 2.0f, 0.0f)
+        };
+        component->curve = curve::MakePolylineCurve(points, 2u, false);
+        component->section_count = 4u;
+        component->SetSourceBounds(math::Vector3f(-0.5f, -0.5f, -0.5f),
+                                   math::Vector3f(0.5f, 0.5f, 0.5f));
+
+        world.Tick(0.016f);
+        ok = Check(proxy->GetBodyCount() == 5u
+                   && proxy->GetBody(0)
+                   && proxy->GetBody(0)->shape == ModelCollisionShape::Box
+                   && !SplineCollisionSystem::IsSplineOwnedBody(*proxy->GetBody(0))
+                   && proxy->GetBody(1)
+                   && SplineCollisionSystem::IsSplineOwnedBody(*proxy->GetBody(1))
+                   && proxy->GetBody(1)->shape == ModelCollisionShape::ConvexHull
+                   && bake->GetCollisionSegmentCount() == 4u,
+                   "SMC-17 world tick syncs spline collision without GPU and preserves foreign bodies") && ok;
+
+        TestCollisionSink *sink = world.RegisterSystem<TestCollisionSink>().get();
+        world.Tick(0.016f);
+        ok = Check(sink && sink->update_count > 0u && sink->last_entity == entity->GetEntityID(),
+                   "SMC-17 late attached sink receives existing proxy state") && ok;
+
+        if (sink)
+            sink->update_count = 0u;
+        component->collision_width_scale = 2.0f;
+        world.Tick(0.016f);
+        ok = Check(proxy->GetBodyCount() == 5u && sink && sink->update_count > 0u,
+                   "SMC-17 collision config change rebuilds proxy and notifies sink") && ok;
+
+        if (sink)
+            sink->update_count = 0u;
+        component->enable_collision = false;
+        world.Tick(0.016f);
+        ok = Check(proxy->GetBodyCount() == 1u
+                   && proxy->GetBody(0)
+                   && proxy->GetBody(0)->shape == ModelCollisionShape::Box
+                   && !SplineCollisionSystem::IsSplineOwnedBody(*proxy->GetBody(0))
+                   && bake->GetCollisionSegmentCount() == 0u
+                   && sink && sink->update_count > 0u,
+                   "SMC-17 disabling collision removes only source bodies and preserves foreign bodies") && ok;
+
+        component->enable_collision = true;
+        world.Tick(0.016f);
+        ok = Check(proxy->GetBodyCount() == 5u && bake->GetCollisionSegmentCount() == 4u,
+                   "SMC-17 re-enabling collision restores spline bodies") && ok;
+
+        proxy->ClearBodies();
+        world.Tick(0.016f);
+        ok = Check(proxy->GetBodyCount() == 4u
+                   && SplineCollisionSystem::IsSplineOwnedBody(*proxy->GetBody(0))
+                   && bake->GetCollisionSegmentCount() == 4u,
+                   "SMC-17 lost proxy bodies are rebuilt on next world tick") && ok;
+
+        proxy->AddBox(math::Vector3f(0.0f), math::Vector3f(0.5f, 0.5f, 0.5f));
+        entity->RemoveComponent<SplineMeshComponent>();
+        world.Tick(0.016f);
+        ok = Check(proxy->GetBodyCount() == 1u
+                   && proxy->GetBody(0)
+                   && proxy->GetBody(0)->shape == ModelCollisionShape::Box
+                   && !SplineCollisionSystem::IsSplineOwnedBody(*proxy->GetBody(0))
+                   && bake->GetCollisionSegmentCount() == 0u,
+                   "SMC-17 unloading last spline component cleans only source bodies") && ok;
+
+        Check(ok, "SMC-17 CPU-only collision lifecycle complete");
+    }
+
     void TestSourceContracts()
     {
         AnsiString pipeline_cpp, pipeline_h, collision_cpp, collision_h, systems_cpp,
@@ -254,9 +370,11 @@ namespace
            && !Contains(collision_cpp, "JoltPhysicsSystem")
            && !Contains(collision_cpp, "GetVkBuffer") && !Contains(collision_cpp, "GetBufferDeviceAddress"),
               "SMC-6 physics proxies consume CPU sections only and never read GPU BDA");
-        Check(Contains(collision_h, "SyncComponents") && Contains(collision_h, "component_revisions_")
-           && Contains(collision_cpp, "component_revisions_"),
-              "SMC-6 collision sync is revision-gated");
+        Check(Contains(collision_h, "SyncWorld") && Contains(collision_h, "component_states_")
+           && Contains(collision_h, "kSourceCollisionFlag")
+           && Contains(collision_cpp, "component_states_")
+           && Contains(collision_cpp, "RemoveOwnedBodies"),
+              "SMC-6 collision sync tracks source flag and per-entity proxy state");
 
         Check(Contains(systems_cpp, "ExecutionPhase::RenderBatch")
            && Contains(systems_cpp, "ExecutionPhase::RenderDrawSubmit"), "SMC-7 build/render phases");
@@ -346,14 +464,16 @@ namespace
            && Contains(pipeline_cpp, "SyncRecord")
            && Contains(pipeline_h, "component_entity"),
               "SMC-15 render pipeline consumes component snapshots, deformed bounds and visibility");
-        Check(Contains(collision_h, "SyncComponents")
-           && Contains(collision_cpp, "SyncComponents")
+        Check(Contains(collision_h, "SyncWorld")
+           && Contains(collision_cpp, "SyncWorld")
            && Contains(collision_cpp, "local_sections")
            && Contains(collision_cpp, "SplineMeshBakeSystem")
-           && Contains(collision_cpp, "component_revisions_")
-           && Contains(collision_cpp, "ClearComponentProxy")
-           && ContainsInOrder(collision_cpp, "SplineCollisionSystem::SyncComponents", "local_sections"),
-              "SMC-15 collision consumes baked CPU snapshots and has independent lifecycle");
+           && Contains(collision_cpp, "component_states_")
+           && Contains(collision_cpp, "RemoveOwnedBodies")
+           && Contains(collision_cpp, "ForEachRegisteredSystem")
+           && Contains(bake_system_cpp, "collision_.SyncWorld")
+           && ContainsInOrder(collision_cpp, "SplineCollisionSystem::SyncWorld", "local_sections"),
+              "SMC-15 world tick collision consumes baked CPU snapshots, tracks sinks and preserves foreign bodies");
     }
 }
 
@@ -361,6 +481,7 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestSplineMeshContract"));
     TestExclusivityRuntime();
+    TestCollisionRuntimeNoGpu();
     TestSourceContracts();
     if (failed)
     {

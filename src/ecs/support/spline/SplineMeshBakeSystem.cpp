@@ -3,6 +3,7 @@
 #include <hgl/ecs/components/SplineMeshComponent.h>
 #include <hgl/ecs/components/InstancedSplineMeshComponent.h>
 #include <hgl/ecs/render/SystemPhases.h>
+#include <hgl/ecs/core/GameplayContext.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
@@ -22,13 +23,27 @@ namespace hgl::ecs
     }
 
     bool SplineMeshBakeSystem::ResolveSourceBounds(const hgl::PrimitiveHandle &handle,
+                                                   const bool use_explicit_bounds,
+                                                   const hgl::math::Vector3f &explicit_min,
+                                                   const hgl::math::Vector3f &explicit_max,
                                                    hgl::math::Vector3f &out_min,
                                                    hgl::math::Vector3f &out_max) const
     {
+        if (use_explicit_bounds)
+        {
+            out_min = explicit_min;
+            out_max = explicit_max;
+            return true;
+        }
+
         if (!world_ || !handle.IsValid())
             return false;
 
-        scene::GraphicsContext *graphics = world_->Environment().GetGraphicsContext();
+        ECSContext *render_world = dynamic_cast<ECSContext *>(world_);
+        if (!render_world)
+            return false;
+
+        scene::GraphicsContext *graphics = render_world->Environment().GetGraphicsContext();
         scene::PrimitiveAssetRegistry *registry = graphics ? graphics->GetPrimitiveAssetRegistry() : nullptr;
         if (!registry)
             return false;
@@ -80,9 +95,26 @@ namespace hgl::ecs
             return;
         }
 
-        const TransformAccessor transform = world_->Spatial().GetTransformByEntity(entity_id);
-        const glm::mat4 world_matrix = transform.IsValid() ? transform.GetWorldMatrix() : glm::mat4(1.0f);
-        const uint64_t transform_version = transform.IsValid() ? transform.GetVersion() : 0u;
+        glm::mat4 world_matrix(1.0f);
+        uint64_t transform_version = 0u;
+        if (ECSContext *render_world = dynamic_cast<ECSContext *>(world_))
+        {
+            const TransformAccessor transform = render_world->Spatial().GetTransformByEntity(entity_id);
+            if (transform.IsValid())
+            {
+                world_matrix = transform.GetWorldMatrix();
+                transform_version = transform.GetVersion();
+            }
+        }
+        else if (ECSGameplayContext *gameplay_world = dynamic_cast<ECSGameplayContext *>(world_))
+        {
+            const TransformAccessor transform = gameplay_world->Spatial().GetTransformByEntity(entity_id);
+            if (transform.IsValid())
+            {
+                world_matrix = transform.GetWorldMatrix();
+                transform_version = transform.GetVersion();
+            }
+        }
 
         const bool revision_changed = !state->attempted
             || state->last_attempt_revision != component->requested_revision;
@@ -97,7 +129,11 @@ namespace hgl::ecs
 
         hgl::math::Vector3f source_min{};
         hgl::math::Vector3f source_max{};
-        if (!ResolveSourceBounds(component->primitive_handle, source_min, source_max))
+        if (!ResolveSourceBounds(component->primitive_handle,
+                                 component->use_explicit_source_bounds,
+                                 component->source_bounds_min,
+                                 component->source_bounds_max,
+                                 source_min, source_max))
         {
             component->status_reason = SplineMeshStatusReason::WaitingResources;
             state->retry_resources = true;
@@ -152,9 +188,26 @@ namespace hgl::ecs
             return;
         }
 
-        const TransformAccessor transform = world_->Spatial().GetTransformByEntity(entity_id);
-        const glm::mat4 world_matrix = transform.IsValid() ? transform.GetWorldMatrix() : glm::mat4(1.0f);
-        const uint64_t transform_version = transform.IsValid() ? transform.GetVersion() : 0u;
+        glm::mat4 world_matrix(1.0f);
+        uint64_t transform_version = 0u;
+        if (ECSContext *render_world = dynamic_cast<ECSContext *>(world_))
+        {
+            const TransformAccessor transform = render_world->Spatial().GetTransformByEntity(entity_id);
+            if (transform.IsValid())
+            {
+                world_matrix = transform.GetWorldMatrix();
+                transform_version = transform.GetVersion();
+            }
+        }
+        else if (ECSGameplayContext *gameplay_world = dynamic_cast<ECSGameplayContext *>(world_))
+        {
+            const TransformAccessor transform = gameplay_world->Spatial().GetTransformByEntity(entity_id);
+            if (transform.IsValid())
+            {
+                world_matrix = transform.GetWorldMatrix();
+                transform_version = transform.GetVersion();
+            }
+        }
 
         const bool revision_changed = !state->attempted
             || state->last_attempt_revision != component->requested_revision;
@@ -169,7 +222,11 @@ namespace hgl::ecs
 
         hgl::math::Vector3f source_min{};
         hgl::math::Vector3f source_max{};
-        if (!ResolveSourceBounds(component->primitive_handle, source_min, source_max))
+        if (!ResolveSourceBounds(component->primitive_handle,
+                                 component->use_explicit_source_bounds,
+                                 component->source_bounds_min,
+                                 component->source_bounds_max,
+                                 source_min, source_max))
         {
             component->status_reason = SplineMeshStatusReason::WaitingResources;
             state->retry_resources = true;
@@ -233,6 +290,14 @@ namespace hgl::ecs
         }
 
         ReapRemoved();
+
+        // 碰撞代理与烘焙同相位推进；现有物理阶段更早时消费下一物理步。
+        collision_.SyncWorld(world_);
+    }
+
+    void SplineMeshBakeSystem::Shutdown()
+    {
+        collision_.Reset();
     }
 
     void SplineMeshBakeSystem::ReapRemoved()

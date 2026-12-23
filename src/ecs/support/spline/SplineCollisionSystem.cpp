@@ -2,7 +2,8 @@
 #include<hgl/ecs/support/spline/SplineMeshBakeSystem.h>
 #include<hgl/ecs/components/SplineMeshComponent.h>
 #include<hgl/ecs/components/InstancedSplineMeshComponent.h>
-#include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/ecs/core/ECSCoreContext.h>
+#include<hgl/ecs/core/system/System.h>
 #include<hgl/curve/CurvePath.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -168,83 +169,203 @@ namespace hgl::ecs
         }
     }
 
-    bool SplineCollisionSystem::ClearComponentProxy(Entity *entity, ICollisionProxySink *sink)
+    uint32_t SplineCollisionSystem::CountOwnedBodies(const ModelCollisionProxyComponent *proxy) const
     {
-        if (!entity)
+        if (!proxy)
+            return 0u;
+
+        uint32_t count = 0u;
+        for (int i = 0; i < proxy->bodies.GetCount(); ++i)
+        {
+            if (IsSplineOwnedBody(proxy->bodies[i]))
+                ++count;
+        }
+        return count;
+    }
+
+    uint32_t SplineCollisionSystem::RemoveOwnedBodies(ModelCollisionProxyComponent *proxy)
+    {
+        if (!proxy || proxy->bodies.IsEmpty())
+            return 0u;
+
+        ValueArray<ModelCollisionBody> kept_bodies;
+        ValueArray<math::Vector3f> kept_hulls;
+        kept_bodies.Reserve(proxy->bodies.GetCount());
+        kept_hulls.Reserve(proxy->hulls.GetCount());
+
+        uint32_t removed = 0u;
+        for (int i = 0; i < proxy->bodies.GetCount(); ++i)
+        {
+            ModelCollisionBody body = proxy->bodies[i];
+            if (IsSplineOwnedBody(body))
+            {
+                ++removed;
+                continue;
+            }
+
+            if (body.hull_vertex_count > 0u)
+            {
+                const uint64_t offset = body.hull_vertex_offset;
+                const uint64_t end = offset + body.hull_vertex_count;
+                if (end <= static_cast<uint64_t>(proxy->hulls.GetCount()))
+                {
+                    const uint32_t new_offset = static_cast<uint32_t>(kept_hulls.GetCount());
+                    for (uint32_t v = 0u; v < body.hull_vertex_count; ++v)
+                        kept_hulls.Add(proxy->hulls[static_cast<int>(offset + v)]);
+                    body.hull_vertex_offset = new_offset;
+                }
+                else
+                {
+                    body.hull_vertex_offset = 0u;
+                    body.hull_vertex_count = 0u;
+                }
+            }
+            else
+            {
+                body.hull_vertex_offset = 0u;
+            }
+
+            kept_bodies.Add(body);
+        }
+
+        if (removed == 0u)
+            return 0u;
+
+        proxy->bodies.Clear();
+        proxy->hulls.Clear();
+        if (!kept_bodies.IsEmpty())
+            proxy->bodies.Add(kept_bodies.GetData(), kept_bodies.GetCount());
+        if (!kept_hulls.IsEmpty())
+            proxy->hulls.Add(kept_hulls.GetData(), kept_hulls.GetCount());
+
+        return removed;
+    }
+
+    bool SplineCollisionSystem::SinksEqual(const ValueArray<SinkRef> &sinks) const
+    {
+        if (sinks.GetCount() != last_sinks_.GetCount())
             return false;
-        ModelCollisionProxyComponent *proxy = GetModelCollisionProxy(entity);
-        if (!proxy || proxy->GetBodyCount() == 0u)
-            return false;
-        proxy->ClearBodies();
-        if (sink)
-            sink->OnCollisionProxyUpdated(entity);
+
+        for (int i = 0; i < sinks.GetCount(); ++i)
+        {
+            if (sinks[i].owner != last_sinks_[i].owner
+             || sinks[i].sink != last_sinks_[i].sink)
+                return false;
+        }
         return true;
     }
 
-    void SplineCollisionSystem::ClearComponentState(ECSContext *world, ICollisionProxySink *sink)
+    void SplineCollisionSystem::Reset()
     {
-        if (world)
-        {
-            for (const auto &pair : component_revisions_)
-            {
-                Entity *entity = world->GetEntity(pair.first);
-                if (entity)
-                    ClearComponentProxy(entity, sink);
-            }
-        }
-        component_revisions_.Clear();
+        component_states_.Clear();
+        last_sinks_.Clear();
         component_segments_ = 0u;
     }
 
-    uint32_t SplineCollisionSystem::SyncComponents(ECSContext *world, ICollisionProxySink *sink)
+    void SplineCollisionSystem::SyncWorld(ECSCoreContext *world)
     {
         if (!world)
-            return 0u;
+            return;
+
         SplineMeshBakeSystem *bake = world->GetSystem<SplineMeshBakeSystem>().get();
         if (!bake)
-            return 0u;
+            return;
 
-        uint32_t total_added = 0u;
-        component_segments_ = 0u;
+        ValueArray<SinkRef> sinks;
+        world->GetSystemRegistry().ForEachRegisteredSystem([&sinks](System *system)
+        {
+            if (!system)
+                return;
+            if (auto *sink = dynamic_cast<ICollisionProxySink *>(system))
+                sinks.Add(SinkRef{system, sink});
+        });
+
+        const bool sink_set_changed = !SinksEqual(sinks);
+        if (sink_set_changed)
+            last_sinks_ = sinks;
+
+        const auto notify = [&](Entity *entity, const bool changed)
+        {
+            if (!entity || (!changed && !sink_set_changed))
+                return;
+            for (int i = 0; i < sinks.GetCount(); ++i)
+            {
+                if (sinks[i].sink)
+                    sinks[i].sink->OnCollisionProxyUpdated(entity);
+            }
+        };
+
+        uint32_t total_segments = 0u;
         ValueArray<EntityID> alive;
         const auto sync_one = [&](Entity *entity, const SplineBakedSnapshot *snapshot,
-                                  const bool enabled, const bool enable_collision,
-                                  const float width_scale, const float thickness_scale,
-                                  auto *component)
+                                  const bool instanced, auto *component)
         {
-            if (!entity)
+            if (!entity || !component)
                 return;
+
             const EntityID entity_id = entity->GetEntityID();
             alive.Add(entity_id);
-            if (!enabled || !enable_collision || !snapshot || !snapshot->valid
-             || !snapshot->drawable || snapshot->local_sections.IsEmpty()
-             || snapshot->section_count == 0u || !snapshot->has_source_bounds)
+
+            const bool enabled = component->enabled;
+            const bool enable_collision = component->enable_collision;
+            const float width_scale = component->collision_width_scale;
+            const float thickness_scale = component->collision_thickness_scale;
+            const uint64_t component_generation = component->mount_generation;
+
+            const bool has_collision = enabled && enable_collision && snapshot
+                && snapshot->valid && snapshot->drawable
+                && !snapshot->local_sections.IsEmpty()
+                && snapshot->section_count != 0u && snapshot->has_source_bounds;
+
+            SourceState *state = component_states_.GetValuePointer(entity_id);
+            if (!has_collision)
             {
-                ClearComponentProxy(entity, sink);
-                component_revisions_.DeleteByKey(entity_id);
-                if (component)
-                    component->collision_revision = 0u;
+                bool changed = false;
+                if (state)
+                {
+                    changed = RemoveOwnedBodies(GetModelCollisionProxy(entity)) > 0u;
+                    component_states_.DeleteByKey(entity_id);
+                }
+                component->collision_revision = 0u;
+                notify(entity, changed);
                 return;
             }
 
-            const uint64_t revision = snapshot->serial;
-            const uint64_t *previous = component_revisions_.GetValuePointer(entity_id);
-            if (previous && *previous == revision)
-            {
-                ModelCollisionProxyComponent *existing_proxy = GetModelCollisionProxy(entity);
-                if (existing_proxy)
-                    component_segments_ += existing_proxy->GetBodyCount();
-                if (component)
-                    component->collision_revision = revision;
-                return;
-            }
+            const uint64_t serial = snapshot->serial;
+            bool rebuild = !state
+                || state->snapshot_serial != serial
+                || state->component_generation != component_generation
+                || state->instanced != instanced
+                || state->enable_collision != enable_collision
+                || state->width_scale != width_scale
+                || state->thickness_scale != thickness_scale;
 
             ModelCollisionProxyComponent *proxy = GetModelCollisionProxy(entity);
+            if (!rebuild && state)
+            {
+                const uint32_t owned = CountOwnedBodies(proxy);
+                if (!proxy || owned != state->expected_bodies || owned == 0u)
+                    rebuild = true;
+            }
+
+            if (!rebuild)
+            {
+                component->collision_revision = serial;
+                total_segments += state->expected_bodies;
+                notify(entity, false);
+                return;
+            }
+
+            const uint32_t removed = RemoveOwnedBodies(proxy);
             if (!proxy)
                 proxy = entity->AddComponent<ModelCollisionProxyComponent>();
             if (!proxy)
+            {
+                component_states_.DeleteByKey(entity_id);
+                component->collision_revision = 0u;
+                notify(entity, removed > 0u);
                 return;
-            proxy->ClearBodies();
+            }
 
             const float effective_width_scale = width_scale > 0.0f ? width_scale : 1.0f;
             const float effective_thickness_scale = thickness_scale > 0.0f ? thickness_scale : 1.0f;
@@ -259,25 +380,36 @@ namespace hgl::ecs
                                       snapshot->source_bounds_min, snapshot->source_bounds_max,
                                       snapshot->section_count, center, corners))
                     continue;
-                if (proxy->AddConvexHull(corners, 8u, center)
-                    != ModelCollisionProxyComponent::kInvalidBodyIndex)
-                    ++added;
+
+                const uint32_t body_index = proxy->AddConvexHull(corners, 8u, center);
+                if (body_index == ModelCollisionProxyComponent::kInvalidBodyIndex)
+                    continue;
+                if (body_index < static_cast<uint32_t>(proxy->bodies.GetCount()))
+                    proxy->bodies[static_cast<int>(body_index)].collision_flags |= kSourceCollisionFlag;
+                ++added;
             }
+
             if (added == 0u)
             {
-                proxy->ClearBodies();
-                component_revisions_.DeleteByKey(entity_id);
-                if (component)
-                    component->collision_revision = 0u;
+                component_states_.DeleteByKey(entity_id);
+                component->collision_revision = 0u;
+                notify(entity, removed > 0u);
                 return;
             }
-            component_revisions_[entity_id] = revision;
-            if (component)
-                component->collision_revision = revision;
-            if (sink)
-                sink->OnCollisionProxyUpdated(entity);
-            total_added += added;
-            component_segments_ += added;
+
+            SourceState new_state;
+            new_state.snapshot_serial = serial;
+            new_state.component_generation = component_generation;
+            new_state.expected_bodies = added;
+            new_state.instanced = instanced;
+            new_state.enable_collision = enable_collision;
+            new_state.width_scale = width_scale;
+            new_state.thickness_scale = thickness_scale;
+            component_states_[entity_id] = new_state;
+
+            component->collision_revision = serial;
+            total_segments += added;
+            notify(entity, true);
         };
 
         ValueArray<SplineMeshComponent *> single_components;
@@ -288,10 +420,7 @@ namespace hgl::ecs
             if (!component || !component->GetOwner())
                 continue;
             const EntityID id = component->GetOwnerID();
-            sync_one(component->GetOwner(), bake->GetSnapshot(id),
-                     component->enabled, component->enable_collision,
-                     component->collision_width_scale, component->collision_thickness_scale,
-                     component);
+            sync_one(component->GetOwner(), bake->GetSnapshot(id), false, component);
         }
 
         ValueArray<InstancedSplineMeshComponent *> instanced_components;
@@ -302,32 +431,35 @@ namespace hgl::ecs
             if (!component || !component->GetOwner())
                 continue;
             const EntityID id = component->GetOwnerID();
-            sync_one(component->GetOwner(), bake->GetInstancedSnapshot(id),
-                     component->enabled, component->enable_collision,
-                     component->collision_width_scale, component->collision_thickness_scale,
-                     component);
+            sync_one(component->GetOwner(), bake->GetInstancedSnapshot(id), true, component);
         }
 
         ValueArray<EntityID> dead;
-        for (const auto &pair : component_revisions_)
+        for (const auto &pair : component_states_)
         {
             bool found = false;
             for (int i = 0; i < alive.GetCount(); ++i)
+            {
                 if (alive[i] == pair.first)
                 {
                     found = true;
                     break;
                 }
+            }
             if (!found)
                 dead.Add(pair.first);
         }
+
         for (int i = 0; i < dead.GetCount(); ++i)
         {
             Entity *entity = world->GetEntity(dead[i]);
-            if (entity)
-                ClearComponentProxy(entity, sink);
-            component_revisions_.DeleteByKey(dead[i]);
+            const bool changed = entity
+                && RemoveOwnedBodies(GetModelCollisionProxy(entity)) > 0u;
+            component_states_.DeleteByKey(dead[i]);
+            if (changed)
+                notify(entity, true);
         }
-        return total_added;
+
+        component_segments_ = total_segments;
     }
 }

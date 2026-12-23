@@ -41,6 +41,10 @@ namespace hgl::ecs
         float range_start = 0.0f;
         float range_end = 1.0f;
 
+        bool use_explicit_source_bounds = false;
+        hgl::math::Vector3f source_bounds_min{-0.5f, -0.5f, -0.5f};
+        hgl::math::Vector3f source_bounds_max{0.5f, 0.5f, 0.5f};
+
         bool enabled = true;
         bool enable_collision = true;
         float collision_width_scale = 1.0f;
@@ -67,6 +71,20 @@ namespace hgl::ecs
         void SetCurve(const hgl::curve::CurveData &value)
         {
             curve = value;
+            MarkDirty();
+        }
+
+        void SetSourceBounds(const hgl::math::Vector3f &min_value, const hgl::math::Vector3f &max_value)
+        {
+            use_explicit_source_bounds = true;
+            source_bounds_min = min_value;
+            source_bounds_max = max_value;
+            MarkDirty();
+        }
+
+        void ClearSourceBounds()
+        {
+            use_explicit_source_bounds = false;
             MarkDirty();
         }
 

@@ -1,39 +1,78 @@
 #pragma once
 
-#include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include<hgl/ecs/support/spatial/ICollisionProxySink.h>
 #include<hgl/type/UnorderedMap.h>
+#include<hgl/type/ValueArray.h>
 #include<cstdint>
 
 namespace hgl::ecs
 {
-    class ECSContext;
+    class ECSCoreContext;
+    class System;
+    class SplineMeshBakeSystem;
 
     /**
      * 实时 SplineMesh 分段复合碰撞代理同步器。
      *
-     * 只消费 SplineMeshComponent / InstancedSplineMeshComponent 的 CPU 烘焙快照，
+     * 由世界 Tick 内的 SplineMeshBakeSystem 在烘焙后驱动，只消费
+     * SplineMeshComponent / InstancedSplineMeshComponent 的 CPU 烘焙快照，
      * 生成分段定向盒（以 ConvexHull 8 顶点表达）写入目标实体的
-     * ModelCollisionProxyComponent，再交由 JoltPhysicsSystem 重建刚体。
+     * ModelCollisionProxyComponent，再通知世界内挂接的 ICollisionProxySink。
      * 物理侧不依赖渲染管线或 GPU 版本。
+     *
+     * 每个代理体带本源标志位，关闭碰撞/卸载时只移除本系统写入的体，
+     * 保留同一实体上其它来源的刚体代理。
      */
     class SplineCollisionSystem
     {
     public:
+        static constexpr uint32_t kSourceCollisionFlag = 0x80000000u;
+
+        static bool IsSplineOwnedBody(const ModelCollisionBody &body) noexcept
+        {
+            return (body.collision_flags & kSourceCollisionFlag) != 0u;
+        }
+
         SplineCollisionSystem() = default;
         ~SplineCollisionSystem() = default;
 
-        /// 从正式组件的 CPU 烘焙快照同步碰撞代理（仅 revision 变化时重建碰撞体）。
-        uint32_t SyncComponents(ECSContext *world, ICollisionProxySink *sink = nullptr);
-        void ClearComponentState(ECSContext *world, ICollisionProxySink *sink = nullptr);
-
         uint32_t GetTotalSyncedSegments() const { return component_segments_; }
+        uint32_t GetSyncedEntityCount() const
+        {
+            return static_cast<uint32_t>(component_states_.GetCount());
+        }
+
+        void Reset();
 
     private:
-        hgl::UnorderedMap<EntityID, uint64_t> component_revisions_;
-        uint32_t component_segments_ = 0u;
+        friend class SplineMeshBakeSystem;
 
-        bool ClearComponentProxy(Entity *entity, ICollisionProxySink *sink);
+        struct SourceState
+        {
+            uint64_t snapshot_serial = 0u;
+            uint64_t component_generation = 0u;
+            uint32_t expected_bodies = 0u;
+            bool instanced = false;
+            bool enable_collision = true;
+            float width_scale = 1.0f;
+            float thickness_scale = 1.0f;
+        };
+
+        struct SinkRef
+        {
+            const System *owner = nullptr;
+            ICollisionProxySink *sink = nullptr;
+        };
+
+        void SyncWorld(ECSCoreContext *world);
+
+        bool SinksEqual(const ValueArray<SinkRef> &sinks) const;
+        uint32_t CountOwnedBodies(const ModelCollisionProxyComponent *proxy) const;
+        uint32_t RemoveOwnedBodies(ModelCollisionProxyComponent *proxy);
+
+        hgl::UnorderedMap<EntityID, SourceState> component_states_;
+        ValueArray<SinkRef> last_sinks_;
+        uint32_t component_segments_ = 0u;
     };
 }

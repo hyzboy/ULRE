@@ -9,6 +9,8 @@
 //   4) [1]/[2]/[3]/[4] 切换模式；Space 暂停；[ ] 调节曲线分段数；B 重置小球；
 //      鼠标左拖旋转、右拖平移、滚轮缩放。
 #include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/ecs/core/DefaultSystems.h>
+#include<hgl/ecs/render/SystemGroupPolicy.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/components/CameraControlMode.h>
@@ -25,7 +27,6 @@
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
-#include<hgl/ecs/support/spline/SplineCollisionSystem.h>
 #include<hgl/ecs/components/SplineMeshComponent.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include<hgl/mtl/MaterialRecipe.h>
@@ -209,7 +210,6 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
 
     Entity *surface_entity = nullptr;
     SplineMeshComponent *surface_component = nullptr;
-    SplineCollisionSystem collision_system;
 
     static constexpr uint32_t kBallCount = 4u;
     Entity *ball_entities[kBallCount]{};
@@ -635,8 +635,11 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         text += U16String::numberOf(pipe.range_stats.active_ranges);
         text += U16_TEXT("  blocks=");
         text += U16String::numberOf(pipe.range_stats.block_count);
+        const ModelCollisionProxyComponent *surface_proxy =
+            GetModelCollisionProxy(surface_entity);
         text += U16_TEXT("\ncollision_segments=");
-        text += U16String::numberOf(collision_system.GetTotalSyncedSegments());
+        text += U16String::numberOf(surface_proxy
+            ? static_cast<uint64>(surface_proxy->GetBodyCount()) : 0ull);
         text += U16_TEXT("  physics_bodies=");
         text += U16String::numberOf(kBallCount + 1u);
 
@@ -685,6 +688,12 @@ public:
         light_system->SetMainLightDirection(math::Vector3f(0.35f, -0.75f, 0.55f));
         light_system->SetMainLightColor(Color4f(1.0f, 0.94f, 0.86f, 1.0f));
         light_system->SetMainLightIntensity(3.0f);
+
+        if(!EnsureSystemGroupSystems(world, SystemGroupID::SplineMesh, GetActiveRenderTarget()))
+        {
+            GLogError(u8"[SplineShowcase] SplineMesh 系统组安装失败");
+            return false;
+        }
 
         pipeline = dynamic_cast<SplineMeshRenderPipeline *>(
             world->PipelineRegistry().Get(SplineMeshRenderPipeline::kName));
@@ -800,9 +809,6 @@ public:
         if(!PublishActiveCurve())
             GLogError(u8"[SplineShowcase] 发布曲线分段帧失败");
 
-        if(physics_raw)
-            collision_system.SyncComponents(world, physics_raw);
-
         UpdateHud();
     }
 
@@ -815,11 +821,13 @@ public:
         {
             SplineMeshPipelineStats pipe{};
             pipeline->GetPipelineStats(pipe);
+            const ModelCollisionProxyComponent *surface_proxy =
+                GetModelCollisionProxy(surface_entity);
             GLogInfo(u8"[SplineShowcase] frame=%llu mode=%s sections=%u ranges=%u blocks=%u live_versions=%u retired=%u collision_segments=%u",
                      static_cast<unsigned long long>(frame_index), ModeName(mode), section_count,
                      pipe.range_stats.active_ranges, pipe.range_stats.block_count,
                      pipe.live_versions, pipe.pending_retirement,
-                     collision_system.GetTotalSyncedSegments());
+                     surface_proxy ? surface_proxy->GetBodyCount() : 0u);
         }
     }
 };

@@ -13,6 +13,8 @@
 // 不提供多段曲线、增删节点或旋转/缩放 Gizmo。源几何仍由示例调用方生成，管线只负责变形绘制。
 #include<hgl/world/assembly/gizmo/TransformGizmoSystem.h>
 #include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/ecs/core/DefaultSystems.h>
+#include<hgl/ecs/render/SystemGroupPolicy.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/components/CameraControlMode.h>
@@ -968,6 +970,12 @@ public:
         light_system->SetMainLightDirection(math::Vector3f(0.35f, -0.75f, 0.55f));
         light_system->SetMainLightColor(Color4f(1.0f, 0.94f, 0.86f, 1.0f));
         light_system->SetMainLightIntensity(3.0f);
+
+        if(!EnsureSystemGroupSystems(world, SystemGroupID::SplineMesh, GetActiveRenderTarget()))
+        {
+            GLogError(u8"[SCE] SplineMesh 系统组安装失败");
+            return false;
+        }
 
         spline_pipeline = dynamic_cast<SplineMeshRenderPipeline *>(
             world->PipelineRegistry().Get(SplineMeshRenderPipeline::kName));
