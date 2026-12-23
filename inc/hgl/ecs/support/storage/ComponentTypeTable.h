@@ -68,6 +68,7 @@ namespace hgl
             SplineMesh,         ///< 实时曲线变形网格（CPU-only 类型号）；渲染由 SplineMesh 管线消费，无 GPU 行
             InstancedSplineMesh,///< 实时曲线变形实例批次（CPU-only 类型号）；同一源图元 + 多实例分段帧，无 GPU 行
             InstanceBatch,      ///< 通用图元/Billboard/静态粒子实例批次（CPU-only 描述行）
+            ParticleEmitter,    ///< 正式 GPU 粒子发射器（CPU-only 描述行；GPU 模拟由管线持有）
             End,
         };
 
@@ -129,6 +130,7 @@ namespace hgl
             { ComponentType::SplineMesh,          ComponentScope::World,  "ECS:SplineMesh",        0, "SplineMeshComponent" }, ///< CPU-only：实时曲线变形网格（无 GPU 行，渲染由 SplineMesh 管线消费）
             { ComponentType::InstancedSplineMesh, ComponentScope::World,  "ECS:InstancedSplineMesh", 0, "InstancedSplineMeshComponent" }, ///< CPU-only：实时曲线变形实例批次（无 GPU 行）
             { ComponentType::InstanceBatch,       ComponentScope::World,  "ECS:InstanceBatch",      0, "InstanceBatchComponent" }, ///< CPU-only：图元实例与 Billboard 预设描述
+            { ComponentType::ParticleEmitter,     ComponentScope::World,  "ECS:ParticleEmitter",    0, "ParticleEmitterComponent" }, ///< CPU-only：容量/步长/模块计划/发修订；GPU 模拟器归管线
         };
 
         namespace detail
@@ -230,6 +232,7 @@ namespace hgl
             /* SplineMesh */ 0,
             /* InstancedSplineMesh */ 0,
             /* InstanceBatch */ 0,
+            /* ParticleEmitter */ 0,
         };
 
         /// implies 掩码的**不动点展开**：把掩码里每个槽位的蕴含并进来，反复迭代到不变。
