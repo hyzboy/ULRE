@@ -346,6 +346,8 @@ add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
 add_ulre_unit_test(TestArenaRangePool tests/TestArenaRangePool.cpp LIBS ULRE.Render.Vulkan)
 # sc-proof：共享子区间提交证明台账（状态机/预算 fail-closed/强句柄语义，纯 CPU）。
 add_ulre_unit_test(TestSharedRangeProof tests/TestSharedRangeProof.cpp LIBS ULRE.Render.Vulkan)
+# sc-lease：共享范围租约管理器（原子回滚/碎片度量/代际 ABA/耗尽恢复，纯 CPU）。
+add_ulre_unit_test(TestSharedRangeLease tests/TestSharedRangeLease.cpp LIBS ULRE.Render.Vulkan)
 add_ulre_unit_test(TestRangeAllocator tests/TestRangeAllocator.cpp LIBS ULRE.Render.Vulkan)
 add_ulre_unit_test(TestRangeCore tests/TestRangeCore.cpp)
 
@@ -837,6 +839,8 @@ add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
 add_ecs_test(TestBufferRangePoolGPU tests/TestBufferRangePoolGPU.cpp)
 # sc-proof：共享子区间提交证明台账真机验收（已录制未提交/在飞提交/Unknown 隔离/双队列 token）。
 add_ecs_test(TestSharedRangeProofGPU tests/TestSharedRangeProofGPU.cpp)
+# sc-lease：共享范围租约真机验收（构建期回滚/录制丢弃/在飞提交/隔离/双队列/终局归还）。
+add_ecs_test(TestSharedRangeLeaseGPU tests/TestSharedRangeLeaseGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
 add_ecs_test(TestProductionBoundaryGuardGPU tests/TestProductionBoundaryGuardGPU.cpp)
 # rh11-geometry-holds：几何经 BufferManager 路径装配时的 BDA 保活份额真机验收。
@@ -2265,6 +2269,14 @@ if(BUILD_TESTING)
         TestSharedRangeProofGPU
         PROPERTIES LABELS "ecs;buffer;gpu;lifecycle" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
+    add_test(
+        NAME TestSharedRangeLeaseGPU
+        COMMAND TestSharedRangeLeaseGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSharedRangeLeaseGPU
+        PROPERTIES LABELS "ecs;buffer;gpu;lifecycle" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
     # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）
     add_test(
         NAME TestProductionBoundaryGuardGPU
@@ -2909,6 +2921,13 @@ if(BUILD_TESTING)
         COMMAND TestSharedRangeProof)
     set_tests_properties(
         TestSharedRangeProof
+        PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
+
+    add_test(
+        NAME TestSharedRangeLease
+        COMMAND TestSharedRangeLease)
+    set_tests_properties(
+        TestSharedRangeLease
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
 
     add_test(

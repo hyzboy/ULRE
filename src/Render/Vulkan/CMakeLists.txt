@@ -123,6 +123,7 @@ SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_HEADER_PATH}/BufferRangePool.h
                         ${BUFFER_HEADER_PATH}/SharedRangeRegistry.h
                         ${BUFFER_HEADER_PATH}/SharedRangeProofRegistry.h
+                        ${BUFFER_HEADER_PATH}/SharedRangeLeaseManager.h
                         ${BUFFER_HEADER_PATH}/ActiveRowView.h
                         ${BUFFER_HEADER_PATH}/ActiveRowLease.h
                         ${BUFFER_SOURCE_PATH}/BufferOwner.cpp
@@ -146,7 +147,8 @@ SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_SOURCE_PATH}/BufferRangeRegistry.cpp
                         ${BUFFER_SOURCE_PATH}/BufferRangePool.cpp
                         ${BUFFER_SOURCE_PATH}/SharedRangeRegistry.cpp
-                        ${BUFFER_SOURCE_PATH}/SharedRangeProofRegistry.cpp)
+                        ${BUFFER_SOURCE_PATH}/SharedRangeProofRegistry.cpp
+                        ${BUFFER_SOURCE_PATH}/SharedRangeLeaseManager.cpp)
 
 SOURCE_GROUP("Buffer" FILES ${VK_BUFFER_FILES})
 

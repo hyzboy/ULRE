@@ -157,6 +157,10 @@ namespace hgl::scene
         // 世界销毁只归还强句柄；条目在这里收敛，隔离条目计数上报、永不回收。
         shared_range_proof_.Collect();
 
+        // sc-lease：台账 Collect 之后回收已收敛区间（含句柄被直接丢弃的对账回收）；
+        // 隔离区永不复用。跨世界回收泵归本上下文：世界缓存只持受管强引用，不自行归还空间。
+        released += static_cast<int>(shared_range_leases_.ReclaimConverged());
+
         return released > 0 ? static_cast<uint32>(released) : 0;
     }
 
@@ -688,6 +692,23 @@ namespace hgl::scene
         {
             MLogErrorF(SceneRender,"[GraphicsContext] GlobalSSBOBufferRegistry initialization failed");
             return false;
+        }
+
+        // sc-lease：设备级租约管理器接管连续区间池（Spline 双池）。
+        // 必须晚于 InitializePools（SetGraphicsContext 内完成）：池须已 Create 就绪。
+        if (!shared_range_leases_.Init(device, &shared_range_proof_))
+            return false;
+        for (const auto type : {::hgl::scene::GlobalSSBOType::SplineCurvePool,
+                                ::hgl::scene::GlobalSSBOType::SplineSectionPool})
+        {
+            ::hgl::render::vulkan::ArenaRangePool *range_pool = global_ssbo_registry->GetRangePool(type);
+            if (!range_pool
+             || !shared_range_leases_.RegisterPool(range_pool, AnsiString("SharedRangeLease:") + AnsiString::numberOf(static_cast<uint32>(type))))
+            {
+                MLogErrorF(SceneRender,"[GraphicsContext] shared range lease pool registration failed: type={}",
+                          static_cast<uint32>(type));
+                return false;
+            }
         }
 
         // 统一 Sampler 注册：解析 contract/sampler.toml → 按序 vkCreateSampler 写 binding=1。
@@ -1231,6 +1252,8 @@ namespace hgl::scene
         // sc-proof：共享子区间台账同样借关闭闸位停止新绑定；已录制用途的收敛
         // 留给下面的退休阶段按证据处理。
         shared_range_proof_.BeginClose();
+        // sc-lease：停止新租约受理；在途租约由退休阶段按证据收敛。
+        shared_range_leases_.BeginClose();
 
         // ── 阶段 StopProducers：幂等停掉全部异步生产源（读盘底座 / 车道 / CPU 池）。
         report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
@@ -1415,6 +1438,10 @@ namespace hgl::scene
                         report.reason.c_str());
             return close_report_;
         }
+
+        // sc-lease：台账已排空（设备静默已证明/设备丢失终局）⇒ 租约台账区间全部
+        // 强制归还（含隔离区）。设备丢失时跳过宿主清零，不再触碰可能失效的映射。
+        shared_range_leases_.Finalize(device && device->IsDeviceLost());
 
         for (auto callback : shutdown_callbacks_)
             callback();

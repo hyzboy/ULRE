@@ -435,6 +435,61 @@ bool ArenaRangePool::ReleaseRangeByEvidence(const RowID first, const uint32_t co
     return ReleaseRange(first, count, latest_touch_serial);
 }
 
+bool ArenaRangePool::ReleaseRangeProven(const RowID first, const uint32_t count)
+{
+    if (count == 0
+     || first == InvalidRowID
+     || uint64_t(first) + count > uint64_t(row_capacity)
+     || first < reserved_rows)
+    {
+        MLogErrorF(Vulkan,"[ArenaRangePool] ReleaseRangeProven rejected: ssbo_id={} first={} count={} capacity={} reserved={}",
+                  ssbo_id, first, count, row_capacity, reserved_rows);
+        return false;
+    }
+
+    if (!IsReleasableRange(first, count))
+    {
+        MLogErrorF(Vulkan,"[ArenaRangePool] ReleaseRangeProven rejected inactive/pending range: ssbo_id={} first={} count={}",
+                  ssbo_id, first, count);
+        return false;
+    }
+
+    // 证据已在调用方确证（或区间从未暴露）：清零防陈旧内容复用，整段归还。
+    ClearRangeBytes(first, count);
+    AddFreeSpan(first, count);
+    active_row_count -= count;
+    ++layout_version;
+    ++content_version;
+    return true;
+}
+
+uint32_t ArenaRangePool::GetFreeRowCount() const
+{
+    uint32_t total = uint32_t(uint64_t(row_capacity) - watermark);
+    for (int i = 0; i < free_spans.GetCount(); ++i)
+        total += free_spans[i].count;
+    return total;
+}
+
+uint32_t ArenaRangePool::GetMaxContiguousFree() const
+{
+    // free_spans 按 first 排序插入且相邻合并，故与尾部相接的只可能是最后一段；
+    // 合并后才是真正可分配的最大连续段（first-fit 会连用空闲段+watermark 余量）。
+    uint64_t tail = uint64_t(row_capacity) - watermark;
+    if (free_spans.GetCount() > 0)
+    {
+        const Span &last = free_spans[free_spans.GetCount() - 1];
+        if (uint64_t(last.first) + last.count == watermark)
+            tail += last.count;
+    }
+
+    uint32_t max_span = static_cast<uint32_t>(tail);
+    for (int i = 0; i < free_spans.GetCount(); ++i)
+        if (free_spans[i].count > max_span)
+            max_span = free_spans[i].count;
+    return max_span;
+}
+
 void ArenaRangePool::AddFreeSpan(const uint32_t first, const uint32_t count)
 {
     if (count == 0)

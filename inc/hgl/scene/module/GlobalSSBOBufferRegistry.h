@@ -207,6 +207,9 @@ private:
             case ::hgl::scene::GlobalSSBOType::ClusterGroupPool:
             case ::hgl::scene::GlobalSSBOType::ClusterMemberPool:
             case ::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool:
+            // sc-lease：Spline 双池为「整块分配、整块确证退休」的连续区间语义。
+            case ::hgl::scene::GlobalSSBOType::SplineCurvePool:
+            case ::hgl::scene::GlobalSSBOType::SplineSectionPool:
                 return true;
             default:
                 return false;

@@ -72,6 +72,7 @@ namespace hgl::render::vulkan
             bool blocked = false;
             bool quarantined = false;
             uint32_t token = 0;
+            uint64_t generation = 0;    // sc-lease：单调代际号（永不复用；0=无效）
             VkBuffer vk_buffer = VK_NULL_HANDLE;
             ResourceIdentity physical_identity;
             uint64_t base_gpu_address = 0;
@@ -92,6 +93,7 @@ namespace hgl::render::vulkan
         VkDeviceSize alignment = 16;
         uint32_t max_ranges = 4096;
         uint32_t next_token = 1;
+        uint64_t next_generation = 1;   // sc-lease：代际单调递增，永不复用（无 ABA）
         bool initialized = false;
         bool closing = false;
         bool shutdown_done = false;
@@ -126,10 +128,11 @@ namespace hgl::render::vulkan
         hgl::SharedPtr<SharedRangeProofCore> core;
         uint32_t entry_index = 0;
         uint32_t token = 0;
+        bool borrowed = false;   // sc-lease：借用控制块不拥有生命周期（析构不触发 NotifyControlGone）
 
         ~SharedRangeControl()
         {
-            if (core)
+            if (core && !borrowed)
                 core->NotifyControlGone(entry_index, token);
         }
     };
@@ -733,6 +736,9 @@ namespace hgl::render::vulkan
         entry.token = core.next_token++;
         if (core.next_token == 0)
             core.next_token = 1;
+        entry.generation = core.next_generation++;
+        if (core.next_generation == 0)
+            core.next_generation = 1;
 
         hgl::SharedPtr<SharedRangeControl> control(new SharedRangeControl);
         control->core = core_;
@@ -755,6 +761,98 @@ namespace hgl::render::vulkan
         if (!core_ || !handle.control_ || handle.control_->core.get() != core_.get())
             return false;
         return core_->AbortBuilding(handle.control_->entry_index, handle.control_->token);
+    }
+
+    SharedRangeHandle SharedRangeProofRegistry::RegisterWithGeneration(VkBuffer buffer,
+                                                                       const ResourceIdentity &physical_identity,
+                                                                       const uint64_t base_gpu_address,
+                                                                       const VkDeviceSize offset,
+                                                                       const VkDeviceSize size,
+                                                                       const AnsiString &debug_name,
+                                                                       uint64_t &out_generation)
+    {
+        out_generation = 0;
+        SharedRangeHandle handle = Register(buffer, physical_identity, base_gpu_address,
+                                            offset, size, debug_name);
+        if (!handle.IsValid() || !handle.control_ || handle.control_->core.get() != core_.get())
+            return handle;
+
+        hgl::MutexLock guard(&core_->lock);
+        const uint32_t index = handle.control_->entry_index;
+        if (index < static_cast<uint32_t>(core_->entries.GetCount()))
+        {
+            const SharedRangeProofCore::Entry &entry = core_->entries[index];
+            if (entry.used && entry.token == handle.control_->token)
+                out_generation = entry.generation;
+        }
+        return handle;
+    }
+
+    SharedRangeState SharedRangeProofRegistry::QueryState(const uint64_t generation) const
+    {
+        if (!core_ || generation == 0)
+            return SharedRangeState::NotFound;
+        hgl::MutexLock guard(&core_->lock);
+        for (int i = 0; i < core_->entries.GetCount(); ++i)
+        {
+            const SharedRangeProofCore::Entry &entry = core_->entries[i];
+            if (!entry.used || entry.generation != generation)
+                continue;
+            if (entry.quarantined)
+                return SharedRangeState::Quarantined;
+            if (!entry.published)
+                return SharedRangeState::Building;
+            if (entry.retire_requested)
+                return SharedRangeState::Retiring;
+            return SharedRangeState::Published;
+        }
+        return SharedRangeState::NotFound;
+    }
+
+    bool SharedRangeProofRegistry::RetireByGeneration(const uint64_t generation)
+    {
+        if (!core_ || generation == 0)
+            return false;
+        hgl::MutexLock guard(&core_->lock);
+        SharedRangeProofCore &core = *core_.get();
+        if (core.shutdown_done)
+            return false;
+        for (int i = 0; i < core.entries.GetCount(); ++i)
+        {
+            SharedRangeProofCore::Entry &entry = core.entries[i];
+            if (!entry.used || entry.generation != generation || !entry.published)
+                continue;
+            entry.retire_requested = true;
+            if (!entry.identity_closed)
+                entry.identity_closed = CloseIdentityIfPossible(core.device, entry.identity);
+            // 受理即成功：身份闭包失败时 Collect 每轮重试 CloseIdentity，收敛不依赖此刻。
+            return true;
+        }
+        return false;
+    }
+
+    SharedRangeHandle SharedRangeProofRegistry::HandleByGeneration(const uint64_t generation) const
+    {
+        SharedRangeHandle handle;
+        if (!core_ || generation == 0)
+            return handle;
+        hgl::MutexLock guard(&core_->lock);
+        if (core_->shutdown_done)
+            return handle;
+        for (int i = 0; i < core_->entries.GetCount(); ++i)
+        {
+            const SharedRangeProofCore::Entry &entry = core_->entries[i];
+            if (!entry.used || entry.generation != generation)
+                continue;
+            hgl::SharedPtr<SharedRangeControl> control(new SharedRangeControl);
+            control->core = core_;
+            control->entry_index = static_cast<uint32_t>(i);
+            control->token = entry.token;
+            control->borrowed = true;   // 借用观察/操作句柄：析构不得改写条目生命周期
+            handle.control_ = control;
+            return handle;
+        }
+        return handle;
     }
 
     void SharedRangeProofRegistry::Collect()

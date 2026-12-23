@@ -40,6 +40,7 @@
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/render/vulkan/GeometryBufferAllocator.h>
 #include <hgl/render/vulkan/buffer/SharedRangeProofRegistry.h>
+#include <hgl/render/vulkan/buffer/SharedRangeLeaseManager.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/render/vulkan/ResourceRetirementRing.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
@@ -278,6 +279,13 @@ namespace hgl::scene
          */
         ::hgl::render::vulkan::SharedRangeProofRegistry shared_range_proof_;
 
+        /**
+         * 共享范围租约管理器（sc-lease）。设备级：连续区间分配 + 提交证据退休，
+         * 未暴露构建期可整段回滚，已录制走确证丢弃；跨世界回收由本上下文泵动。
+         * 不拥有池；池归 GlobalSSBOBufferRegistry。
+         */
+        ::hgl::render::vulkan::SharedRangeLeaseManager shared_range_leases_;
+
         /// G5: lazily created after managers exist; one on-demand coordination
         /// service per GraphicsContext (registry + job manager), never per pass/world.
         AutoDelete<impostor::ImpostorDemandCoordinator> impostor_coordinator_;
@@ -511,6 +519,9 @@ namespace hgl::scene
 
         /// 共享子区间提交证明台账（sc-proof；设备级，世界只持强句柄）。
         ::hgl::render::vulkan::SharedRangeProofRegistry *GetSharedRangeProofRegistry() { return &shared_range_proof_; }
+
+        /// 共享范围租约管理器（sc-lease；设备级，连续区间分配与证据退休）。
+        ::hgl::render::vulkan::SharedRangeLeaseManager *GetSharedRangeLeaseManager() { return &shared_range_leases_; }
 
         /**
          * 泵一次缓冲退休：完成预言机按**设备提交跟踪器**现场装配

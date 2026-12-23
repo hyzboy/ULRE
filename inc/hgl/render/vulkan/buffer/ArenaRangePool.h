@@ -132,9 +132,21 @@ public:
     bool ReleaseRangeByEvidence(RowID first, uint32_t count);
     bool ReleaseDeferred(RowID first, uint32_t count, uint64_t ready_epoch, const void *owner = nullptr);
 
+    /**
+     * 确证归还（sc-lease）：调用方必须已持有真实提交证据（用途台账确证收敛），
+     * 或该区间从未对外暴露（构建期回滚）。原子校验 → 清零 → 整段归还空闲表，
+     * 不询问退休闸门（证据即权威，关闭期 pin 不拦截确证归还）。
+     * 任何校验失败整体拒绝、不产生部分副作用。
+     */
+    bool ReleaseRangeProven(RowID first, uint32_t count);
+
     uint32_t CollectRecyclable(uint64_t completed_epoch,
                                const void *owner = nullptr,
                                uint32_t max_rows = UINT32_MAX);
+
+    /// 空闲行总数 / 最大连续空闲段（sc-lease 耗尽诊断与碎片度量）。
+    uint32_t GetFreeRowCount() const;
+    uint32_t GetMaxContiguousFree() const;
 
     bool IsActive(RowID id) const;
     bool IsRangeActive(RowID first, uint32_t count) const { return IsAllocatedRange(first, count); }
