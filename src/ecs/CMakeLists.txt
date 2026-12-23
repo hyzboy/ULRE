@@ -769,13 +769,16 @@ add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.c
 # l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestSplineCurveCacheKey tests/TestSplineCurveCacheKey.cpp)
+add_ecs_test(TestSplineLocalCache tests/TestSplineLocalCache.cpp)
 add_ecs_test(TestDynamicMeshComponent tests/TestDynamicMeshComponent.cpp)
 add_ecs_test(TestDynamicMeshMountPublication tests/TestDynamicMeshMountPublication.cpp)
 add_ecs_test(TestWorldDomainQuery tests/TestWorldDomainQuery.cpp)
 add_ecs_test(TestDynamicMeshContract tests/TestDynamicMeshContract.cpp)
 add_ecs_test(TestDynamicMeshGPU tests/TestDynamicMeshGPU.cpp)
 add_ulre_unit_test(TestSplineMeshBake tests/TestSplineMeshBake.cpp
-                   EXTRA_SOURCES support/spline/SplineBakedSnapshot.cpp LIBS CMMath)
+                   EXTRA_SOURCES support/spline/SplineBakedSnapshot.cpp
+                                 support/spline/SplineCurveCacheKey.cpp
+                   LIBS CMMath)
 add_ecs_test(TestSplineMeshContract tests/TestSplineMeshContract.cpp)
 add_ecs_test(TestSplineMeshGPU tests/TestSplineMeshGPU.cpp)
 add_ecs_test(TestParticleRenderGPU tests/TestParticleRenderGPU.cpp)
@@ -3767,6 +3770,14 @@ if(BUILD_TESTING)
 
     if(ULRE_ENABLE_JOLT)
         add_test(
+            NAME TestSplineLocalCache
+            COMMAND TestSplineLocalCache
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+            set_tests_properties(
+            TestSplineLocalCache
+            PROPERTIES LABELS "ecs;spline" TIMEOUT 120)
+
+            add_test(
             NAME TestCollisionProxySink
             COMMAND TestCollisionProxySink
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

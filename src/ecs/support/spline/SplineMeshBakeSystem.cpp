@@ -74,6 +74,268 @@ namespace hgl::ecs
         return raw;
     }
 
+    hgl::SharedPtr<SplineLocalCurveSnapshot> SplineMeshBakeSystem::FindOrBakeLocalCurve(
+        const SplineMeshComponent &component,
+        const hgl::math::Vector3f &source_min,
+        const hgl::math::Vector3f &source_max,
+        SplineMeshStatusReason &out_reason)
+    {
+        SplineLocalCacheKey key{};
+        out_reason = MakeSplineLocalCacheKey(component, source_min, source_max, key);
+        if (out_reason != SplineMeshStatusReason::None)
+            return nullptr;
+
+        if (SharedPtr<LocalCacheBucket> *existing = local_caches_.GetValuePointer(key.hash))
+        {
+            for (SharedPtr<LocalCacheBucket> bucket = *existing; bucket; bucket = bucket->next)
+            {
+                if (bucket->key == key)
+                    return bucket->snapshot;
+            }
+        }
+
+        SharedPtr<SplineLocalCurveSnapshot> entry(new SplineLocalCurveSnapshot());
+        if (!entry)
+        {
+            out_reason = SplineMeshStatusReason::WaitingResources;
+            return nullptr;
+        }
+        const uint64_t serial = next_local_serial_;
+        out_reason = BakeSplineLocalSnapshot(component, source_min, source_max, serial, *entry.get());
+        ++local_bake_count_;
+        if (out_reason != SplineMeshStatusReason::None)
+        {
+            entry->status_reason = out_reason;
+            return nullptr;
+        }
+        ++next_local_serial_;
+
+        SharedPtr<LocalCacheBucket> created(new LocalCacheBucket());
+        if (!created)
+        {
+            out_reason = SplineMeshStatusReason::WaitingResources;
+            return nullptr;
+        }
+        created->key = key;
+        created->snapshot = entry;
+        if (SharedPtr<LocalCacheBucket> *existing = local_caches_.GetValuePointer(key.hash))
+            created->next = *existing;
+        local_caches_[key.hash] = created;
+        ++local_cache_entry_count_;
+        out_reason = SplineMeshStatusReason::None;
+        return entry;
+    }
+
+    void SplineMeshBakeSystem::UpdateSingleLocal(Entity * /*entity*/,
+                                                 SplineMeshComponent *component,
+                                                 State &state)
+    {
+        if (!component)
+            return;
+
+        if (!component->enabled)
+        {
+            state.local_snapshot = nullptr;
+            state.local_attempted = true;
+            state.local_last_attempt_revision = component->requested_revision;
+            state.local_retry_resources = false;
+            state.local_last_status = SplineMeshStatusReason::Disabled;
+            return;
+        }
+
+        const bool need = !state.local_attempted
+            || state.local_last_attempt_revision != component->requested_revision
+            || state.local_retry_resources
+            || state.local_last_status == SplineMeshStatusReason::Disabled;
+        if (!need)
+            return;
+
+        state.local_attempted = true;
+        state.local_last_attempt_revision = component->requested_revision;
+
+        hgl::math::Vector3f source_min{};
+        hgl::math::Vector3f source_max{};
+        if (!ResolveSourceBounds(component->primitive_handle,
+                                 component->use_explicit_source_bounds,
+                                 component->source_bounds_min,
+                                 component->source_bounds_max,
+                                 source_min, source_max))
+        {
+            state.local_retry_resources = true;
+            state.local_last_status = SplineMeshStatusReason::WaitingResources;
+            return;
+        }
+
+        state.local_retry_resources = false;
+        SplineMeshStatusReason reason = SplineMeshStatusReason::None;
+        SharedPtr<SplineLocalCurveSnapshot> curve =
+            FindOrBakeLocalCurve(*component, source_min, source_max, reason);
+        state.local_last_status = reason;
+        if (reason != SplineMeshStatusReason::None)
+        {
+            if (reason == SplineMeshStatusReason::EmptyCurve || reason == SplineMeshStatusReason::Disabled)
+                state.local_snapshot = nullptr;
+            return;
+        }
+
+        SharedPtr<SplineLocalCacheSnapshot> view(new SplineLocalCacheSnapshot());
+        if (!view)
+        {
+            state.local_retry_resources = true;
+            state.local_last_status = SplineMeshStatusReason::WaitingResources;
+            return;
+        }
+        view->valid = true;
+        view->drawable = true;
+        view->status_reason = SplineMeshStatusReason::None;
+        view->cpu_revision = component->requested_revision;
+        view->serial = next_local_view_serial_++;
+        view->section_count = curve->section_count;
+        view->instance_count = 1u;
+        view->deform_params = curve->deform_params;
+        view->has_source_bounds = true;
+        view->source_bounds_min = source_min;
+        view->source_bounds_max = source_max;
+        view->single_curve = curve.get();
+        view->has_bounds = curve->has_bounds;
+        view->bounds_min = curve->bounds_min;
+        view->bounds_max = curve->bounds_max;
+        state.local_snapshot = view;
+    }
+
+    void SplineMeshBakeSystem::UpdateInstancedLocal(Entity * /*entity*/,
+                                                    InstancedSplineMeshComponent *component,
+                                                    State &state)
+    {
+        if (!component)
+            return;
+
+        if (!component->enabled)
+        {
+            state.local_snapshot = nullptr;
+            state.local_attempted = true;
+            state.local_last_attempt_revision = component->requested_revision;
+            state.local_retry_resources = false;
+            state.local_last_status = SplineMeshStatusReason::Disabled;
+            return;
+        }
+
+        const bool need = !state.local_attempted
+            || state.local_last_attempt_revision != component->requested_revision
+            || state.local_retry_resources
+            || state.local_last_status == SplineMeshStatusReason::Disabled;
+        if (!need)
+            return;
+
+        state.local_attempted = true;
+        state.local_last_attempt_revision = component->requested_revision;
+
+        hgl::math::Vector3f source_min{};
+        hgl::math::Vector3f source_max{};
+        if (!ResolveSourceBounds(component->primitive_handle,
+                                 component->use_explicit_source_bounds,
+                                 component->source_bounds_min,
+                                 component->source_bounds_max,
+                                 source_min, source_max))
+        {
+            state.local_retry_resources = true;
+            state.local_last_status = SplineMeshStatusReason::WaitingResources;
+            return;
+        }
+
+        state.local_retry_resources = false;
+        if (component->instances.IsEmpty())
+        {
+            state.local_snapshot = nullptr;
+            state.local_last_status = SplineMeshStatusReason::EmptyCurve;
+            return;
+        }
+
+        SplineMeshComponent batch_view;
+        batch_view.primitive_handle = component->primitive_handle;
+        batch_view.source_uri = component->source_uri;
+        batch_view.bake_mode = component->bake_mode;
+        batch_view.forward_axis = component->forward_axis;
+        batch_view.section_count = component->section_count;
+        batch_view.frame_options = component->frame_options;
+        batch_view.ribbon_up = component->ribbon_up;
+        batch_view.bake_options = component->bake_options;
+        batch_view.range_start = component->range_start;
+        batch_view.range_end = component->range_end;
+        batch_view.enabled = true;
+
+        SharedPtr<SplineLocalCacheSnapshot> view(new SplineLocalCacheSnapshot());
+        if (!view)
+        {
+            state.local_retry_resources = true;
+            state.local_last_status = SplineMeshStatusReason::WaitingResources;
+            return;
+        }
+        view->valid = true;
+        view->drawable = true;
+        view->cpu_revision = component->requested_revision;
+        view->section_count = component->section_count;
+        view->instance_count = component->GetInstanceCount();
+        view->has_source_bounds = true;
+        view->source_bounds_min = source_min;
+        view->source_bounds_max = source_max;
+
+        bool bounds_initialized = false;
+        hgl::math::Vector3f bounds_min{};
+        hgl::math::Vector3f bounds_max{};
+        for (int i = 0; i < component->instances.GetCount(); ++i)
+        {
+            const SplineInstanceItem *item = component->instances[i];
+            if (!item)
+            {
+                state.local_last_status = SplineMeshStatusReason::InvalidCurve;
+                state.local_snapshot = nullptr;
+                return;
+            }
+            SplineMeshComponent item_view = batch_view;
+            item_view.curve = item->curve;
+            SplineMeshStatusReason reason = SplineMeshStatusReason::None;
+            SharedPtr<SplineLocalCurveSnapshot> curve =
+                FindOrBakeLocalCurve(item_view, source_min, source_max, reason);
+            if (reason != SplineMeshStatusReason::None)
+            {
+                state.local_last_status = reason;
+                if (reason == SplineMeshStatusReason::EmptyCurve || reason == SplineMeshStatusReason::Disabled)
+                    state.local_snapshot = nullptr;
+                return;
+            }
+            if (view->instance_curves.IsEmpty())
+                view->deform_params = curve->deform_params;
+            view->instance_curves.Add(curve.get());
+            if (curve->has_bounds)
+            {
+                if (!bounds_initialized)
+                {
+                    bounds_min = curve->bounds_min;
+                    bounds_max = curve->bounds_max;
+                    bounds_initialized = true;
+                }
+                else
+                {
+                    if (curve->bounds_min.x < bounds_min.x) bounds_min.x = curve->bounds_min.x;
+                    if (curve->bounds_min.y < bounds_min.y) bounds_min.y = curve->bounds_min.y;
+                    if (curve->bounds_min.z < bounds_min.z) bounds_min.z = curve->bounds_min.z;
+                    if (curve->bounds_max.x > bounds_max.x) bounds_max.x = curve->bounds_max.x;
+                    if (curve->bounds_max.y > bounds_max.y) bounds_max.y = curve->bounds_max.y;
+                    if (curve->bounds_max.z > bounds_max.z) bounds_max.z = curve->bounds_max.z;
+                }
+            }
+        }
+
+        view->serial = next_local_view_serial_++;
+        view->has_bounds = bounds_initialized;
+        view->bounds_min = bounds_min;
+        view->bounds_max = bounds_max;
+        view->status_reason = SplineMeshStatusReason::None;
+        state.local_snapshot = view;
+        state.local_last_status = SplineMeshStatusReason::None;
+    }
+
     void SplineMeshBakeSystem::UpdateSingle(Entity *entity, SplineMeshComponent *component)
     {
         if (!world_ || !entity || !component)
@@ -83,6 +345,8 @@ namespace hgl::ecs
         State *state = EnsureState(single_states_, entity_id);
         if (!state)
             return;
+
+        UpdateSingleLocal(entity, component, *state);
 
         if (!component->enabled)
         {
@@ -176,6 +440,8 @@ namespace hgl::ecs
         State *state = EnsureState(instanced_states_, entity_id);
         if (!state)
             return;
+
+        UpdateInstancedLocal(entity, component, *state);
 
         if (!component->enabled)
         {
@@ -298,6 +564,14 @@ namespace hgl::ecs
     void SplineMeshBakeSystem::Shutdown()
     {
         collision_.Reset();
+        for (const auto &pair : single_states_)
+            if (pair.second)
+                pair.second->local_snapshot = nullptr;
+        for (const auto &pair : instanced_states_)
+            if (pair.second)
+                pair.second->local_snapshot = nullptr;
+        local_caches_.Clear();
+        local_cache_entry_count_ = 0u;
     }
 
     void SplineMeshBakeSystem::ReapRemoved()
@@ -339,5 +613,21 @@ namespace hgl::ecs
             return nullptr;
         const SplineBakedSnapshot *snapshot = (*state)->snapshot;
         return snapshot;
+    }
+
+    const SplineLocalCacheSnapshot *SplineMeshBakeSystem::GetLocalSnapshot(const EntityID entity) const
+    {
+        const SharedPtr<State> *state = single_states_.GetValuePointer(entity);
+        if (!state || !*state)
+            return nullptr;
+        return (*state)->local_snapshot;
+    }
+
+    const SplineLocalCacheSnapshot *SplineMeshBakeSystem::GetInstancedLocalSnapshot(const EntityID entity) const
+    {
+        const SharedPtr<State> *state = instanced_states_.GetValuePointer(entity);
+        if (!state || !*state)
+            return nullptr;
+        return (*state)->local_snapshot;
     }
 }
