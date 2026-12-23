@@ -595,6 +595,7 @@ TextureManager::~TextureManager()
     if(RetireAllowed("TextureManager::~TextureManager"))
     {
         StopTextureArrayOperations();
+        ReleaseAllCandidateUploads("TextureManager::~TextureManager");
         // R1-a：析构只能**提交**关闭请求，不能在此完成不可失败的清理。
         // 静默未证明 ⇒ 保留队列、命令缓冲、传输环与在飞任务/staging，只断引用
         // （O1 = leak_and_report）。删掉它们等于在 GPU 仍引用时释放。
@@ -729,6 +730,10 @@ void TextureManager::Release()
     StopTextureArrayOperations();
     if (CloseUploadQueueForShutdown() == GpuUploadQueue::CloseResult::BlockedNotProven)
         return;
+
+    // 候选上传事务的候选图/staging/命令缓冲同样只有在设备静默已证明后
+    // （RetireAllowed 已放行）才允许释放；未知完成记录不得在此猜测回收。
+    ReleaseAllCandidateUploads("TextureManager::Release");
 
     // Close 已同步派发终态；没有 IO 宿主的残留操作在这里只释放管理记录。
     while (!array_operations_.IsEmpty())
@@ -1890,6 +1895,8 @@ uint64_t TextureManager::GetProvenCompletedEpoch()const
 
 void TextureManager::UpdateUploadQueue(::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)
 {
+    PollTextureCandidateUploads();
+
     const uint64_t proven_epoch=GetProvenCompletedEpoch();
 
     if(bindless_mgr)

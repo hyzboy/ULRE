@@ -15,6 +15,7 @@
 #include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/module/GpuUploadTask.h>
 #include<hgl/scene/module/GpuUploadQueue.h>
+#include<hgl/scene/module/TextureCandidateUpload.h>
 #include<hgl/render/vulkan/UploadLaneProvider.h>
 #include<hgl/render/vulkan/TextureRetireClock.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
@@ -43,6 +44,25 @@ GRAPH_MODULE_CLASS(TextureManager), public ::hgl::render::vulkan::TextureOwner, 
 
     /// R1-a：上传队列关闭被"静默未证明"挡住（资源按残留保留，可重试）。
     bool upload_close_blocked=false;
+
+private:
+
+    /// 候选整图上传事务（sc-texsync）：按逻辑目标串行化、独立候选图与 staging。
+    ValueArray<TextureCandidateUpload *> candidate_uploads_;
+    uint64 next_candidate_upload_id_ = 1;
+    VkDeviceSize candidate_upload_budget_bytes_ = ~0ull;
+    VkDeviceSize candidate_upload_used_bytes_ = 0;
+
+    TextureCandidateUpload *FindCandidateUpload(uint64 id) const;
+    TextureCandidateUpload *FindActiveCandidateUpload(const ::hgl::render::vulkan::Texture2DArray *target) const;
+    bool CreateCandidateTexture2DArrayForUpdate(const TextureCandidateImageSpec &spec,
+                                                VkImageAspectFlags aspect,
+                                                ::hgl::render::vulkan::Texture2DArray *&out_texture,
+                                                const char *&out_reason);
+    void DestroyCandidateTexture(::hgl::render::vulkan::Texture2DArray *candidate);
+    void ReleaseCandidateUploadData(TextureCandidateUpload &upload,bool release_image,const char *reason);
+    void ReleaseAllCandidateUploads(const char *reason);
+    TextureCandidatePublishOutcome TryPublishCandidateUpload(TextureCandidateUpload &upload,const char **out_reason);
 
 private:
 
@@ -469,6 +489,48 @@ public: // Async Upload Queue
      * `GetProvenCompletedSerial()` 水位；没有水位（0）时一个都不收。
      */
     void UpdateUploadQueue(::hgl::render::vulkan::BindlessTextureManager *bindless_mgr = nullptr);
+
+    // ── 候选整图上传事务（sc-texsync）────────────────────────────────────
+    //
+    // 孤立于旧图的候选图 + 受管 CPU 快照 + staging；只在候选图上录制/提交，
+    // 真实 token/证据证明完成后才允许原子发布。完全由调用方提供整图快照
+    // （CPU 权威副本与逻辑修订归 sc-tex 层）；本组不声称自动支持所有数组。
+
+    /// 准备候选上传；返回事务 id（0 = 拒绝，参数/预算/串行化/规格均显式失败）。
+    uint64_t BeginTextureCandidateUpload(::hgl::render::vulkan::Texture2DArray *target,
+                                         const void *pixels,uint64_t bytes,
+                                         uint64_t expected_base_revision,
+                                         TextureCandidatePublishFn publish_hook = nullptr,
+                                         void *publish_user = nullptr,
+                                         const char *reason = nullptr);
+
+    /// 录制候选专属拷贝并真实提交。确定性未提交立即确认丢弃；失败/未知隔离保留。
+    TextureCandidateSubmitOutcome SubmitTextureCandidateUpload(uint64_t upload_id,const char **out_reason = nullptr);
+
+    /// 查询单个/全部候选；Complete 后释放 staging/CPU 快照/命令缓冲，保留候选图。
+    TextureCandidateState PollTextureCandidateUpload(uint64_t upload_id);
+    int PollTextureCandidateUploads();
+
+    /// 在发布边界复核完成证据、目标身份、基准修订与规格，然后调用发布钩子。
+    TextureCandidatePublishOutcome PublishTextureCandidateUpload(uint64_t upload_id,const char **out_reason = nullptr);
+
+    /// 主动丢弃 Prepared/Complete 候选（Submitted/Quarantined/Published 拒绝）。
+    bool DiscardTextureCandidateUpload(uint64_t upload_id,const char *reason = nullptr);
+
+    /// 未知完成隔离只能在设备静默/丢失被证明后收口并释放资源。
+    bool FinalizeQuarantinedTextureCandidateUpload(uint64_t upload_id,bool device_quiesce_proven,
+                                                   const char *reason = nullptr);
+
+    /// 移除 Discarded/Published 终态记录（Published 记录会销毁候选图，调用方须确认已解绑）。
+    bool ReleaseTextureCandidateUpload(uint64_t upload_id,const char *reason = nullptr);
+
+    bool GetTextureCandidateUploadInfo(uint64_t upload_id,TextureCandidateUploadInfo &out) const;
+    ::hgl::render::vulkan::Texture2DArray *GetTextureCandidateImage(uint64_t upload_id) const;
+
+    uint32 CountTextureCandidateUploads() const;
+    uint32 CountQuarantinedTextureCandidateUploads() const;
+    VkDeviceSize GetTextureCandidateUploadBytes() const { return candidate_upload_used_bytes_; }
+    void SetTextureCandidateUploadBudgetBytes(const VkDeviceSize bytes) { candidate_upload_budget_bytes_ = bytes; }
 
     /**
      * 绑定退休时钟来源（主图形队列）。

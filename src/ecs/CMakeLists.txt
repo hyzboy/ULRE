@@ -993,6 +993,12 @@ add_ecs_test(TestPbrGridDataBlock tests/TestPbrGridDataBlock.cpp)
 add_ecs_test(TestTextureArraySpec tests/TestTextureArraySpec.cpp)
 add_ecs_test(TestTextureMipStreaming tests/TestTextureMipStreaming.cpp)
 
+# sc-texsync：候选纹理整图上传事务核心契约（子资源计划、layout 记账、真实 token、
+# 确定性未提交丢弃、未知完成隔离、完成/复核后才允许发布；纯 CPU）。
+add_ulre_unit_test(TestTextureCandidateUpload tests/TestTextureCandidateUpload.cpp
+                   EXTRA_SOURCES ../Scene/module/texture/TextureCandidateCore.cpp
+                   LIBS ULRE.Render.Vulkan)
+
 # 手工建实体示例的行绑定入口：`GetRowBinding` / `GetGlobalSSBOBindingAt` /
 # `WorkObject::GetMaterialDataBinding` 三层契约（失败不写 out、先上传再取行号）。
 add_ecs_test(TestMaterialDataRowBinding tests/TestMaterialDataRowBinding.cpp)
@@ -2610,6 +2616,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextureArraySpec
         PROPERTIES LABELS "ecs;texture;example" TIMEOUT 120)
+
+    add_test(
+        NAME TestTextureCandidateUpload
+        COMMAND TestTextureCandidateUpload
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureCandidateUpload
+        PROPERTIES LABELS "ecs;texture;candidate" TIMEOUT 120)
 
     add_test(
         NAME TestTextureMipStreaming
