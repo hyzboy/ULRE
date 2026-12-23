@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include<hgl/ecs/core/WorldRetirementQueue.h>
 #include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/components/ParticleEmitterComponent.h>
@@ -23,6 +24,38 @@ namespace hgl::ecs
 
 namespace hgl::ecs
 {
+    struct ParticleRetiredTracker
+    {
+        uint32_t pending = 0u;
+        uint64_t completed = 0u;
+        ValueArray<ComponentRow::Identity> identities;
+    };
+
+    /// Self-contained GPU particle retirement: the payload owns the simulation
+    /// and tracker; it never depends on the pipeline object still existing.
+    class ParticleRetiredTask final : public WorldRetirementPayload
+    {
+    public:
+        ParticleRetiredTask(ECSContext *context,
+                            const hgl::SharedPtr<ParticleRetiredTracker> &tracker,
+                            const ComponentRow::Identity &identity,
+                            const bool drawn,
+                            const uint64_t graphics_ready_epoch);
+
+        bool Ready() const override;
+        void Execute() override;
+
+    private:
+        ECSContext *context = nullptr;
+        hgl::SharedPtr<ParticleRetiredTracker> tracker;
+        ComponentRow::Identity identity;
+        AutoDelete<scene::particle::GPUParticleSimulation> simulation;
+        bool drawn = false;
+        uint64_t graphics_ready_epoch = 0u;
+
+        friend class ParticleRenderPipeline;
+    };
+
     /// 首版 GPU 粒子直连的显式状态；不支持组合必须可见地拒绝而不是静默换路径。
     enum class ParticleRenderStatus : uint8_t
     {
@@ -144,16 +177,6 @@ namespace hgl::ecs
             ParticleEmitterStatus status = ParticleEmitterStatus::Pending;
         };
 
-        struct RetiredEmitter
-        {
-            ParticleRenderPipeline *owner = nullptr;
-            ComponentRow::Identity identity;
-            AutoDelete<scene::particle::GPUParticleSimulation> simulation;
-            bool queue_submitted = false;
-            bool drawn = false;
-            uint64_t graphics_ready_epoch = 0u;
-        };
-
         bool testing_dispatch_limits_ = false;
         uint32_t testing_limit_x_ = 0u;
         uint32_t testing_limit_y_ = 0u;
@@ -172,7 +195,8 @@ namespace hgl::ecs
         ParticleRenderStats stats_{};
 
         ManagedArray<EmitterRecord> emitters_;
-        ManagedArray<RetiredEmitter> retired_;
+        hgl::SharedPtr<ParticleRetiredTracker> retired_tracker_;
+        ManagedArray<hgl::SharedPtr<WorldRetirementPayload>> local_retired_;
         ParticleEmitterScheduler scheduler_;
         uint64_t retired_completed_ = 0u;
         uint64_t tick_count_ = 0u;
@@ -191,9 +215,5 @@ namespace hgl::ecs
         bool EnsureEmitterSimulation(EmitterRecord &record, const uint32_t capacity);
         void ScheduleRetirement(EmitterRecord &record);
         void PumpRetiredManual();
-        void OnRetiredExecuted(RetiredEmitter *item);
-
-        static bool RetiredReady(const void *payload);
-        static void RetiredExecute(void *payload);
     };
 }

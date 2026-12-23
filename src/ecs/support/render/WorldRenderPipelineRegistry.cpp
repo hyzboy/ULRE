@@ -1,8 +1,31 @@
 #include <hgl/ecs/support/render/WorldRenderPipelineRegistry.h>
+#include <hgl/ecs/core/WorldRetirementQueue.h>
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>
 
 namespace hgl::ecs
 {
+    namespace
+    {
+        class RetiredPipelinePayload final : public WorldRetirementPayload
+        {
+        public:
+            explicit RetiredPipelinePayload(RenderPipelineBase *pipeline)
+                : pipeline_(pipeline)
+            {}
+
+            /// Replacement/Clear is not GPU completion evidence. Hold until a proven
+            /// world close force-drains, or until an owner proves readiness elsewhere.
+            bool Ready() const override { return false; }
+
+            /// The task removal after Execute drops the last reference and destructs
+            /// the pipeline, matching the former immediate-delete lifetime point.
+            void Execute() override {}
+
+        private:
+            hgl::SharedPtr<RenderPipelineBase> pipeline_;
+        };
+    }
+
     WorldRenderPipelineRegistry::~WorldRenderPipelineRegistry()
     {
         Clear();
@@ -22,6 +45,23 @@ namespace hgl::ecs
         return pipeline ? *pipeline : nullptr;
     }
 
+    void WorldRenderPipelineRegistry::Retire(RenderPipelineBase *pipeline)
+    {
+        if (!pipeline)
+            return;
+
+        if (retirement_queue)
+        {
+            hgl::SharedPtr<WorldRetirementPayload> payload(
+                new RetiredPipelinePayload(pipeline));
+            if (retirement_queue->SubmitOwned(payload))
+                return;
+            return;
+        }
+
+        delete pipeline;
+    }
+
     void WorldRenderPipelineRegistry::Register(const char *name, RenderPipelineBase *pipeline)
     {
         if (!name)
@@ -37,7 +77,13 @@ namespace hgl::ecs
 
         RenderPipelineBase **old = pipelines.GetValuePointer(name);
         if (old && *old)
-            delete *old;
+        {
+            if (*old == pipeline)
+                return;
+            Retire(*old);
+            *old = pipeline;
+            return;
+        }
 
         pipelines[name] = pipeline;
     }
@@ -45,8 +91,9 @@ namespace hgl::ecs
     void WorldRenderPipelineRegistry::Clear()
     {
         for (auto &pair : pipelines)
-            delete pair.second;
+            Retire(pair.second);
 
         pipelines.Clear();
     }
 }
+

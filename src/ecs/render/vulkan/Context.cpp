@@ -69,6 +69,8 @@ namespace hgl
             , render_runner(this)
             , geometry_bindings(this)
         {
+            render_pipeline_registry.AttachRetirementQueue(&GetRetirementQueue());
+
             RegisterRenderSystemGroups(system_registry);
 
             // 空间域初始化（绑定 CoreContext/World 指针并注册观察者）
@@ -463,6 +465,11 @@ namespace hgl
             // pipeline registry destroys the pipelines themselves.
             ReleaseVulkanPipelineDependents(system_registry);
             render_pipeline_registry.Clear();
+
+            // The close proof covers world-owned retirement: run all retained work
+            // before entities/systems/resources are torn down. Blocked closes never
+            // reach here, so unresolved evidence stays owned and retryable.
+            GetRetirementQueue().ForceDrain();
 
             // Release render-frame items first  (only clears renderItems, keeps materialBatches for reuse)
             render_runner.ClearFrameCache();

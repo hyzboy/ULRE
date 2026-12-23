@@ -212,104 +212,103 @@ namespace hgl::ecs
         return true;
     }
 
+    ParticleRetiredTask::ParticleRetiredTask(ECSContext *context,
+                                             const hgl::SharedPtr<ParticleRetiredTracker> &tracker,
+                                             const ComponentRow::Identity &identity,
+                                             const bool drawn,
+                                             const uint64_t graphics_ready_epoch)
+        : context(context), tracker(tracker), identity(identity), drawn(drawn),
+          graphics_ready_epoch(graphics_ready_epoch)
+    {
+    }
+
+    bool ParticleRetiredTask::Ready() const
+    {
+        const scene::particle::GPUParticleSimulation *sim = simulation;
+        if(!sim)
+            return true;
+        if(!sim->IsLastSubmitComplete())
+            return false;
+        if(drawn)
+        {
+            if(!context)
+                return false;
+            const uint64_t proven =
+                context->Environment().GetProvenCompletedSerial();
+            if(graphics_ready_epoch == 0u || proven < graphics_ready_epoch)
+                return false;
+        }
+        return true;
+    }
+
+    void ParticleRetiredTask::Execute()
+    {
+        if(simulation)
+        {
+            simulation->Shutdown(false);
+            simulation = nullptr;
+        }
+        if(tracker.get())
+        {
+            for(int i = 0; i < tracker->identities.GetCount(); ++i)
+            {
+                if(tracker->identities[i] == identity)
+                {
+                    tracker->identities.Delete(i);
+                    break;
+                }
+            }
+            if(tracker->pending > 0u)
+                --tracker->pending;
+            ++tracker->completed;
+        }
+    }
+
     void ParticleRenderPipeline::ScheduleRetirement(EmitterRecord &record)
     {
         if(record.simulation)
         {
-            RetiredEmitter *item = retired_.Create();
-            if(!item)
+            const bool drawn = record.was_drawn || record.draw_submitted > 0u;
+            const uint64_t graphics_ready_epoch = (drawn && context_)
+                ? context_->Environment().GetGraphicsSubmitSerial() : 0u;
+
+            if(!retired_tracker_)
+                retired_tracker_ = hgl::SharedPtr<ParticleRetiredTracker>(new ParticleRetiredTracker());
+            ParticleRetiredTask *item = new ParticleRetiredTask(
+                context_, retired_tracker_, record.identity, drawn, graphics_ready_epoch);
+            item->simulation = record.simulation.Finish();
+
+            hgl::SharedPtr<WorldRetirementPayload> owned(item);
+            const bool queued = context_
+                && context_->GetRetirementQueue().SubmitOwned(owned);
+            if(!queued)
             {
-                MLogErrorF(ECSRender,"[ParticleRenderPipeline] 无法分配退休记录，释放发射器");
-                record.simulation->Shutdown(false);
-                record.simulation = nullptr;
+                hgl::SharedPtr<WorldRetirementPayload> *slot = local_retired_.Create();
+                *slot = owned;
             }
-            else
-            {
-                item->owner = this;
-                item->identity = record.identity;
-                item->drawn = record.was_drawn || record.draw_submitted > 0u;
-                item->graphics_ready_epoch = (item->drawn && context_)
-                    ? context_->Environment().GetGraphicsSubmitSerial() : 0u;
-                item->simulation = record.simulation.Finish();
-                item->queue_submitted = context_
-                    && context_->GetRetirementQueue().Submit(
-                        this, item,
-                        &ParticleRenderPipeline::RetiredExecute,
-                        &ParticleRenderPipeline::RetiredReady);
-            }
+            ++retired_tracker_->pending;
+            retired_tracker_->identities.Add(record.identity);
         }
         record.simulation = nullptr;
         record.published = false;
         record.status = ParticleEmitterStatus::Pending;
     }
 
-    bool ParticleRenderPipeline::RetiredReady(const void *payload)
-    {
-        const auto *item = static_cast<const RetiredEmitter *>(payload);
-        if(!item)
-            return true;
-        const scene::particle::GPUParticleSimulation *simulation = item->simulation;
-        if(!simulation)
-            return true;
-        if(!simulation->IsLastSubmitComplete())
-            return false;
-        if(item->drawn)
-        {
-            if(!item->owner || !item->owner->context_)
-                return false;
-            const uint64_t proven =
-                item->owner->context_->Environment().GetProvenCompletedSerial();
-            if(item->graphics_ready_epoch == 0u || proven < item->graphics_ready_epoch)
-                return false;
-        }
-        return true;
-    }
-
-    void ParticleRenderPipeline::RetiredExecute(void *payload)
-    {
-        auto *item = static_cast<RetiredEmitter *>(payload);
-        if(!item)
-            return;
-        ParticleRenderPipeline *owner = item->owner;
-        if(item->simulation)
-        {
-            item->simulation->Shutdown(false);
-            item->simulation = nullptr;
-        }
-        if(owner)
-            owner->OnRetiredExecuted(item);
-    }
-
-    void ParticleRenderPipeline::OnRetiredExecuted(RetiredEmitter *item)
-    {
-        for(int i = 0; i < retired_.GetCount(); ++i)
-        {
-            if(retired_[i] == item)
-            {
-                retired_.DeleteAt(i);
-                ++retired_completed_;
-                stats_.retired_completed = retired_completed_;
-                return;
-            }
-        }
-    }
-
     void ParticleRenderPipeline::PumpRetiredManual()
     {
-        for(int i = retired_.GetCount() - 1; i >= 0; --i)
+        for(int i = local_retired_.GetCount() - 1; i >= 0; --i)
         {
-            RetiredEmitter *item = retired_[i];
-            if(!item || item->queue_submitted)
+            hgl::SharedPtr<WorldRetirementPayload> *slot = local_retired_[i];
+            if(!slot || !*slot || !(*slot)->Ready())
                 continue;
-            if(!RetiredReady(item))
-                continue;
-            if(item->simulation)
-            {
-                item->simulation->Shutdown(false);
-                item->simulation = nullptr;
-            }
-            retired_.DeleteAt(i);
-            ++retired_completed_;
+            const hgl::SharedPtr<WorldRetirementPayload> item = *slot;
+            local_retired_.DeleteAt(i);
+            item->Execute();
+        }
+        if(retired_tracker_)
+        {
+            stats_.retired_pending = retired_tracker_->pending;
+            stats_.retired_completed = retired_tracker_->completed;
         }
     }
 
@@ -335,8 +334,8 @@ namespace hgl::ecs
         stats_.bound = active_emitters > 0u;
         stats_.capacity = total_capacity;
         stats_.groups_x = groups;
-        stats_.retired_pending = static_cast<uint32_t>(retired_.GetCount());
-        stats_.retired_completed = retired_completed_;
+        stats_.retired_pending = retired_tracker_ ? retired_tracker_->pending : 0u;
+        stats_.retired_completed = retired_tracker_ ? retired_tracker_->completed : retired_completed_;
         stats_.tick_count = tick_count_;
         stats_.steps_submitted = steps_submitted_;
         if(emitters_.IsEmpty())
@@ -630,16 +629,18 @@ namespace hgl::ecs
             return true;
         }
 
-        for(int i = 0; i < retired_.GetCount(); ++i)
+        if(retired_tracker_)
         {
-            const RetiredEmitter *item = retired_[i];
-            if(item && item->identity == identity)
+            for(int i = 0; i < retired_tracker_->identities.GetCount(); ++i)
             {
-                out.exists = true;
-                out.retired = true;
-                out.published = false;
-                out.drawable = false;
-                return true;
+                if(retired_tracker_->identities[i] == identity)
+                {
+                    out.exists = true;
+                    out.retired = true;
+                    out.published = false;
+                    out.drawable = false;
+                    return true;
+                }
             }
         }
         return false;
@@ -654,11 +655,14 @@ namespace hgl::ecs
             if(record && record->identity.entity == entity)
                 return GetEmitterStats(record->identity, out);
         }
-        for(int i = 0; i < retired_.GetCount(); ++i)
+        if(retired_tracker_)
         {
-            const RetiredEmitter *item = retired_[i];
-            if(item && item->identity.entity == entity)
-                return GetEmitterStats(item->identity, out);
+            for(int i = 0; i < retired_tracker_->identities.GetCount(); ++i)
+            {
+                const ComponentRow::Identity &id = retired_tracker_->identities[i];
+                if(id.entity == entity)
+                    return GetEmitterStats(id, out);
+            }
         }
         out = ParticleEmitterRecordStats{};
         return false;
@@ -938,13 +942,12 @@ namespace hgl::ecs
     void ParticleRenderPipeline::Shutdown()
     {
         const bool has_resources = initialized_ || material_ || pipeline_ || device_
-            || !emitters_.IsEmpty() || !retired_.IsEmpty();
+            || !emitters_.IsEmpty()
+            || (retired_tracker_ && retired_tracker_->pending > 0u);
         if(!has_resources)
             return;
 
-        if(context_)
-            context_->GetRetirementQueue().CancelOwner(this);
-
+        // 已排入世界退休队列的任务由队列持有；绝不 CancelOwner 丢弃证据。
         if(device_ && !device_->WaitIdle())
         {
             shutdown_deferred_ = true;
@@ -952,16 +955,18 @@ namespace hgl::ecs
             return;
         }
 
-        for(int i = 0; i < retired_.GetCount(); ++i)
+        if(context_)
+            context_->GetRetirementQueue().ForceDrain();
+        for(int i = local_retired_.GetCount() - 1; i >= 0; --i)
         {
-            RetiredEmitter *item = retired_[i];
-            if(item && item->simulation)
-            {
-                item->simulation->Shutdown(false);
-                item->simulation = nullptr;
-            }
+            hgl::SharedPtr<WorldRetirementPayload> *slot = local_retired_[i];
+            if(!slot || !*slot)
+                continue;
+            const hgl::SharedPtr<WorldRetirementPayload> item = *slot;
+            local_retired_.DeleteAt(i);
+            item->Execute();
         }
-        retired_.Clear();
+        retired_tracker_ = nullptr;
 
         for(int i = 0; i < emitters_.GetCount(); ++i)
         {

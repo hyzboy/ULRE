@@ -1,12 +1,24 @@
 #pragma once
 
-#include <hgl/type/ValueArray.h>
+#include <hgl/type/ManagedArray.h>
+#include <hgl/type/Smart.h>
 #include <cstdint>
 
 namespace hgl::ecs
 {
-    /// World-owned deferred retirement. Payloads must outlive their owner; CancelOwner
-    /// removes pending callbacks before that owner is destroyed.
+    /// Owned retirement work. Unlike a raw callback, the payload keeps everything
+    /// it needs alive and can be retained until the world has proven quiescence.
+    class WorldRetirementPayload
+    {
+    public:
+        virtual ~WorldRetirementPayload() = default;
+        virtual bool Ready() const { return true; }
+        virtual void Execute() = 0;
+    };
+
+    /// World-owned deferred retirement. Raw payloads are non-owning and must outlive
+    /// their owner; managed payloads carry their own ownership and are never dropped
+    /// by CancelOwner. ForceDrain is only for a proven quiescent/lost world close.
     class WorldRetirementQueue
     {
     public:
@@ -17,14 +29,24 @@ namespace hgl::ecs
         {
             if (!owner || !payload || !execute)
                 return false;
-            const int index = tasks_.GetCount();
-            if (!tasks_.Resize(index + 1))
+            Task *task = tasks_.Create();
+            if (!task)
                 return false;
-            Task &task = tasks_[index];
-            task.owner = owner;
-            task.payload = payload;
-            task.execute = execute;
-            task.ready = ready;
+            task->owner = owner;
+            task->payload = payload;
+            task->execute = execute;
+            task->ready = ready;
+            return true;
+        }
+
+        bool SubmitOwned(const hgl::SharedPtr<WorldRetirementPayload> &payload)
+        {
+            if (!payload)
+                return false;
+            Task *task = tasks_.Create();
+            if (!task)
+                return false;
+            task->owned = payload;
             return true;
         }
 
@@ -38,12 +60,26 @@ namespace hgl::ecs
             bool retired = false;
             for (int i = 0; i < tasks_.GetCount(); ++i)
             {
-                Task &task = tasks_[i];
-                if (task.ready && !task.ready(task.payload))
+                Task *task = tasks_[i];
+                if (!task)
                     continue;
-                const ExecuteFn execute = task.execute;
-                void *payload = task.payload;
-                tasks_.Delete(i);
+                if (task->owned)
+                {
+                    if (!task->owned->Ready())
+                        continue;
+
+                    const hgl::SharedPtr<WorldRetirementPayload> owned = task->owned;
+                    tasks_.DeleteAt(i);
+                    owned->Execute();
+                    retired = true;
+                    break;
+                }
+
+                if (task->ready && !task->ready(task->payload))
+                    continue;
+                const ExecuteFn execute = task->execute;
+                void *payload = task->payload;
+                tasks_.DeleteAt(i);
                 execute(payload);
                 retired = true;
                 break;
@@ -52,12 +88,52 @@ namespace hgl::ecs
             return retired;
         }
 
-        /// Cancel before destroying the callback owner. Never executes payloads.
+        /// Execute all retained work after quiescence/device-loss has been proven,
+        /// including items whose readiness could not be observed. FIFO order is kept.
+        bool ForceDrain()
+        {
+            if (pumping_)
+                return false;
+            pumping_ = true;
+            bool retired = false;
+            while (tasks_.GetCount() > 0)
+            {
+                Task *task = tasks_[0];
+                if (!task)
+                {
+                    tasks_.DeleteAt(0);
+                    continue;
+                }
+                if (task->owned)
+                {
+                    const hgl::SharedPtr<WorldRetirementPayload> owned = task->owned;
+                    tasks_.DeleteAt(0);
+                    owned->Execute();
+                }
+                else
+                {
+                    const ExecuteFn execute = task->execute;
+                    void *payload = task->payload;
+                    tasks_.DeleteAt(0);
+                    if (execute)
+                        execute(payload);
+                }
+                retired = true;
+            }
+            pumping_ = false;
+            return retired;
+        }
+
+        /// Cancel raw callbacks before destroying their owner. Never executes or drops
+        /// managed evidence; those carry their own lifetime and are drained by close.
         void CancelOwner(void *owner)
         {
             for (int i = tasks_.GetCount() - 1; i >= 0; --i)
-                if (tasks_[i].owner == owner)
-                    tasks_.Delete(i);
+            {
+                const Task *task = tasks_[i];
+                if (task && !task->owned && task->owner == owner)
+                    tasks_.DeleteAt(i);
+            }
         }
 
         uint32_t GetPendingCount() const { return static_cast<uint32_t>(tasks_.GetCount()); }
@@ -69,9 +145,10 @@ namespace hgl::ecs
             void *payload = nullptr;
             ExecuteFn execute = nullptr;
             ReadyFn ready = nullptr;
+            hgl::SharedPtr<WorldRetirementPayload> owned;
         };
 
-        ValueArray<Task> tasks_;
+        ManagedArray<Task> tasks_;
         bool pumping_ = false;
     };
 }
