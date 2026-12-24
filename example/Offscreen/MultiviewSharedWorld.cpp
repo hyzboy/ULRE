@@ -3,7 +3,6 @@
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
-#include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/components/InstanceBatchComponent.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
@@ -105,9 +104,10 @@ int main()
                 cam1->yaw=0.75f;
                 cam1->viewport_info=rt1->GetViewportInfo();
 
-                auto *pipeline=dynamic_cast<InstanceRenderPipeline *>(
-                    world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
-                ok=Check(pipeline!=nullptr,"instance pipeline missing") && ok;
+                const DomainCapabilities caps =
+                    world->QueryDomainCapabilities(ComponentType::InstanceBatch);
+                ok=Check(caps.assembly==DomainAssemblyState::Assembled,
+                         "instance domain not assembled") && ok;
                 if(ok)
                 {
                     Entity *batch_entity=world->CreateEntity<Entity>("MultiviewBatch");

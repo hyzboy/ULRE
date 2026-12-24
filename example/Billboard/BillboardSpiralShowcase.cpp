@@ -27,7 +27,6 @@
 
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
-#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/components/InstanceBatchComponent.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
@@ -115,13 +114,13 @@ namespace
         "FixedPixel.AlphaBlend"
     };
 
-    const InstanceRenderPipeline::InstanceCoverageMode kGroupCoverage[kGroupCount] = {
-        InstanceRenderPipeline::InstanceCoverageMode::Opaque,
-        InstanceRenderPipeline::InstanceCoverageMode::Dither,
-        InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend,
-        InstanceRenderPipeline::InstanceCoverageMode::Opaque,
-        InstanceRenderPipeline::InstanceCoverageMode::Dither,
-        InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+    const InstanceBatchCoverage kGroupCoverage[kGroupCount] = {
+        InstanceBatchCoverage::Opaque,
+        InstanceBatchCoverage::Dither,
+        InstanceBatchCoverage::AlphaBlend,
+        InstanceBatchCoverage::Opaque,
+        InstanceBatchCoverage::Dither,
+        InstanceBatchCoverage::AlphaBlend
     };
 
     GeometryVertexFormat CreateGridVertexFormat()
@@ -137,7 +136,6 @@ namespace
 class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *ecs_context = nullptr;
-    InstanceRenderPipeline *pipeline = nullptr;
     CameraComponent *camera = nullptr;
 
     float spiral_x[kIconCount]{};
@@ -249,9 +247,9 @@ class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
             if (!component)
                 return false;
             component->primitive = InstanceBatchPrimitive::Square;
-            component->coverage = kGroupCoverage[g] == InstanceRenderPipeline::InstanceCoverageMode::Dither
+            component->coverage = kGroupCoverage[g] == InstanceBatchCoverage::Dither
                 ? InstanceBatchCoverage::Dither
-                : (kGroupCoverage[g] == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                : (kGroupCoverage[g] == InstanceBatchCoverage::AlphaBlend
                     ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque);
             component->config.orientation = ssbo::InstanceOrientationMode::ScreenParallel;
             component->config.size = (g < kSizeModeGroupCount)
@@ -360,11 +358,14 @@ public:
         if (auto cull_system = ecs_context->GetSystem<GPUCullSystem>())
             cull_system->SetHZBCullingEnabled(false);
 
-        pipeline = dynamic_cast<InstanceRenderPipeline *>(
-            ecs_context->PipelineRegistry().Get(InstanceRenderPipeline::kName));
-        if (!pipeline)
+        const DomainCapabilities caps =
+            ecs_context->QueryDomainCapabilities(ComponentType::InstanceBatch);
+        if (caps.assembly != DomainAssemblyState::Assembled)
         {
-            GLogError(u8"[BSS] InstanceRenderPipeline 未注册");
+            GLogError(u8"[BSS] 实例域未装配完成：assembly=%u group=%d pipeline=%d systems=%u/%u",
+                      static_cast<uint32_t>(caps.assembly), caps.group_installed ? 1 : 0,
+                      caps.pipeline_registered ? 1 : 0, caps.enabled_required_system_count,
+                      caps.required_system_count);
             return false;
         }
 

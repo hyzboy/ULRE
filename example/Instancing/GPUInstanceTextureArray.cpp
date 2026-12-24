@@ -20,7 +20,6 @@
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/InstanceBatchComponent.h>
-#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
@@ -50,7 +49,6 @@ namespace
 class GPUInstanceTextureArrayApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *ecs_context = nullptr;
-    InstanceRenderPipeline *pipeline = nullptr;
     Entity *batch_entity = nullptr;
     InstanceBatchComponent *batch_component = nullptr;
     uint32_t mode = 2u;
@@ -97,11 +95,14 @@ class GPUInstanceTextureArrayApp final : public ulre_example::ExampleAppBase
         if (!ecs_context || !InitCamera())
             return false;
 
-        pipeline = dynamic_cast<InstanceRenderPipeline *>(
-            ecs_context->PipelineRegistry().Get(InstanceRenderPipeline::kName));
-        if (!pipeline)
+        const DomainCapabilities caps =
+            ecs_context->QueryDomainCapabilities(ComponentType::InstanceBatch);
+        if (caps.assembly != DomainAssemblyState::Assembled)
         {
-            GLogError(u8"[GITA] InstanceRenderPipeline 未注册");
+            GLogError(u8"[GITA] 实例域未装配完成：assembly=%u group=%d pipeline=%d systems=%u/%u",
+                      static_cast<uint32_t>(caps.assembly), caps.group_installed ? 1 : 0,
+                      caps.pipeline_registered ? 1 : 0, caps.enabled_required_system_count,
+                      caps.required_system_count);
             return false;
         }
 

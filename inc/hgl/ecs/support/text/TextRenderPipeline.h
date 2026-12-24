@@ -5,6 +5,7 @@
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/ecs/render/FamilyPresentationFacts.h>
+#include<hgl/ecs/render/WorldDomainQuery.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/scene/font/TextLayout.h>
 #include<hgl/scene/font/FontSourceRegistry.h>
@@ -207,23 +208,7 @@ namespace hgl
             bool IsTeardownDeferred() const { return teardown_deferred_; }
 
             /// 测试/诊断：观察某个字体桶当前已发布版本与三表容量，不改变资源状态。
-            struct TextResourceStats
-            {
-                uint32_t draw_char_count = 0u;
-                uint32_t char_info_capacity = 0u;
-                uint32_t char_style_capacity = 0u;
-                uint32_t char_instance_capacity = 0u;
-                uint32_t retired_ssbo_count = 0u;
-                uint32_t reusable_ssbo_count = 0u;
-                uint32_t range_block_count = 0u;
-                uint32_t range_retiring_count = 0u;
-                uint32_t range_blocked_count = 0u;
-                uint64_t range_allocated_bytes = 0u;
-                uint64_t range_free_bytes = 0u;
-                uint64_t range_block_creations = 0u;
-                uint64_t range_allocation_failures = 0u;
-                uint64_t published_generation = 0u;
-            };
+            using TextResourceStats = TextRenderStats;
             bool GetResourceStats(hgl::FontAggregateHandle font_handle,
                                   ::hgl::mtl::RenderLayer layer,
                                   TextResourceStats &out) const;

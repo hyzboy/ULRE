@@ -10,7 +10,6 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
-#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/components/InstanceBatchComponent.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
@@ -75,7 +74,6 @@ namespace
 class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *ecs_context = nullptr;
-    InstanceRenderPipeline *pipeline = nullptr;
     CameraComponent *camera = nullptr;
     uint32_t scene = 0u;
     TextureHandle pattern_handle{};
@@ -192,7 +190,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                       ssbo::InstanceOrientationMode orientation,
                       ssbo::InstanceSizeMode size,
                       InstancePrimitiveType primitive,
-                      InstanceRenderPipeline::InstanceCoverageMode coverage,
+                      InstanceBatchCoverage coverage,
                       float z, float scale, float pixel_w, float pixel_h,
                       uint32_t count, uint32_t layer_mode, float spacing = 1.85f)
     {
@@ -210,11 +208,11 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
         component->primitive = primitive == InstancePrimitiveType::Circle
             ? InstanceBatchPrimitive::Circle
             : (primitive == InstancePrimitiveType::Cube ? InstanceBatchPrimitive::Cube : InstanceBatchPrimitive::Square);
-        component->coverage = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+        component->coverage = coverage == InstanceBatchCoverage::AlphaTest
             ? InstanceBatchCoverage::AlphaTest
-            : (coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither
+            : (coverage == InstanceBatchCoverage::Dither
                 ? InstanceBatchCoverage::Dither
-                : (coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                : (coverage == InstanceBatchCoverage::AlphaBlend
                     ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque));
         component->config.orientation = orientation;
         component->config.size = size;
@@ -262,7 +260,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                               ssbo::InstanceOrientationMode orientation,
                               ssbo::InstanceSizeMode size,
                               InstancePrimitiveType primitive,
-                              InstanceRenderPipeline::InstanceCoverageMode coverage,
+                              InstanceBatchCoverage coverage,
                               uint32_t count, uint32_t layer_mode)
     {
         Entity *entity = ecs_context->CreateEntity<Entity>(name);
@@ -279,11 +277,11 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
         component->primitive = primitive == InstancePrimitiveType::Circle
             ? InstanceBatchPrimitive::Circle
             : (primitive == InstancePrimitiveType::Cube ? InstanceBatchPrimitive::Cube : InstanceBatchPrimitive::Square);
-        component->coverage = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+        component->coverage = coverage == InstanceBatchCoverage::AlphaTest
             ? InstanceBatchCoverage::AlphaTest
-            : (coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither
+            : (coverage == InstanceBatchCoverage::Dither
                 ? InstanceBatchCoverage::Dither
-                : (coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend
+                : (coverage == InstanceBatchCoverage::AlphaBlend
                     ? InstanceBatchCoverage::AlphaBlend : InstanceBatchCoverage::Opaque));
         component->config.orientation = orientation;
         component->config.size = size;
@@ -333,7 +331,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
     {
         using O = ssbo::InstanceOrientationMode;
         using S = ssbo::InstanceSizeMode;
-        using C = InstanceRenderPipeline::InstanceCoverageMode;
+        using C = InstanceBatchCoverage;
         uint32_t last = 0u;
         if (scene == 0u)
         {
@@ -413,11 +411,14 @@ public:
         ecs_context = GetECSContext();
         if (!ecs_context || !InitCamera())
             return false;
-        pipeline = dynamic_cast<InstanceRenderPipeline *>(
-            ecs_context->PipelineRegistry().Get(InstanceRenderPipeline::kName));
-        if (!pipeline)
+        const DomainCapabilities caps =
+            ecs_context->QueryDomainCapabilities(ComponentType::InstanceBatch);
+        if (caps.assembly != DomainAssemblyState::Assembled)
         {
-            GLogError(u8"[BBS] InstanceRenderPipeline 未注册");
+            GLogError(u8"[BBS] 实例域未装配完成：assembly=%u group=%d pipeline=%d systems=%u/%u",
+                      static_cast<uint32_t>(caps.assembly), caps.group_installed ? 1 : 0,
+                      caps.pipeline_registered ? 1 : 0, caps.enabled_required_system_count,
+                      caps.required_system_count);
             return false;
         }
         if (const char *inject_env = getenv("BBS_INJECT_USE_FAIL_FRAME"))

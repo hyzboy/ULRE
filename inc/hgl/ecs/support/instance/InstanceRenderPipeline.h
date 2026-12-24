@@ -14,6 +14,7 @@
 #include<hgl/ecs/support/instance/InstanceWorldPolicy.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/ecs/core/entity/ComponentRow.h>
+#include<hgl/ecs/components/InstanceBatchComponent.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/mtl/MaterialRecipe.h>
@@ -27,17 +28,6 @@ namespace hgl::ecs
     class GPUCullSystem;
     class ImpostorBillboardBatch;
     class InstanceBatchInternalAccess;
-    struct InstanceBatchComponent;
-
-    /// Built-in 2D instance primitive shapes sharing the same transform/data path.
-    enum class InstancePrimitiveType : uint8_t
-    {
-        Square = 0, ///< Local XZ unit quad [-1,1] x [-1,1], +Y front.
-        Circle = 1, ///< Local XZ unit disc, radius 1, +Y front (64 segments).
-        Cube = 2,   ///< Local cube [-1,1]^3, +Y front; 3D model shape validation primitive.
-        Count
-    };
-
     /// Generic GPU instance render pipeline.
     ///
     /// Batches are explicit compact records (InstanceBatch); no per-instance ECS

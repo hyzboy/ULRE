@@ -6,7 +6,7 @@
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/ParticleEmitterComponent.h>
-#include<hgl/ecs/support/particle/ParticleRenderPipeline.h>
+#include<hgl/ecs/render/WorldDomainQuery.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/color/Color.h>
@@ -153,9 +153,14 @@ public:
         emitter->SetMaxSubsteps(2u);
         emitter->SetModulePlan(MakePlan());
 
-        if (!ecs_context->PipelineRegistry().Get(ParticleRenderPipeline::kName))
+        const DomainCapabilities caps =
+            ecs_context->QueryDomainCapabilities(ComponentType::ParticleEmitter);
+        if (caps.assembly != DomainAssemblyState::Assembled)
         {
-            GLogError(u8"[GCDP] ParticleRenderPipeline 未按需安装");
+            GLogError(u8"[GCDP] 粒子域未装配完成：assembly=%u group=%d pipeline=%d systems=%u/%u",
+                      static_cast<uint32_t>(caps.assembly), caps.group_installed ? 1 : 0,
+                      caps.pipeline_registered ? 1 : 0, caps.enabled_required_system_count,
+                      caps.required_system_count);
             startup_failed = true;
             return false;
         }
@@ -169,17 +174,13 @@ public:
         if (startup_failed || !ecs_context || !emitter)
             return;
 
-        ParticleRenderPipeline *pipeline = dynamic_cast<ParticleRenderPipeline *>(
-            ecs_context->PipelineRegistry().Get(ParticleRenderPipeline::kName));
-        if (!pipeline)
+        ParticleRenderStats stats{};
+        if (!ecs_context->QueryParticleRenderStats(stats))
         {
-            GLogError(u8"[GCDP] ParticleRenderPipeline 缺失");
+            GLogError(u8"[GCDP] 粒子域观测不可用");
             RequestExit(1);
             return;
         }
-
-        ParticleRenderStats stats{};
-        pipeline->GetStats(stats);
         if (emitter->status == ParticleEmitterStatus::Failed
          || emitter->status == ParticleEmitterStatus::InvalidConfig
          || stats.last_status == ParticleRenderStatus::UnsupportedDispatch

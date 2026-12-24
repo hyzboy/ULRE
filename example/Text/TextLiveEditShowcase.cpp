@@ -1,4 +1,4 @@
-// TextLiveEditShowcase —— TextRenderPipeline 不可变代际发布演示。
+// TextLiveEditShowcase —— 文字域不可变代际发布演示（经世界观测查询诊断）。
 //
 // 覆盖点：
 //   1) 同长度内容每帧轮换：三表容量不变也必须发布完整新代际，绝不原地覆盖旧命令数据；
@@ -7,7 +7,7 @@
 //   4) HUD 持续显示 published_generation、RangePool Block/占用/退休阻塞统计与表计数，观察旧代际收敛。
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
-#include<hgl/ecs/support/text/TextRenderPipeline.h>
+#include<hgl/ecs/render/WorldDomainQuery.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/scene/font/FontSource.h>
 #include<hgl/scene/font/TextCharSSBO.h>
@@ -53,7 +53,7 @@ class TextLiveEditShowcaseApp final : public ulre_example::ExampleAppBase
     };
 
     ECSContext *world = nullptr;
-    TextRenderPipeline *text_pipeline = nullptr;
+    bool text_domain_ready = false;
     FontSourceLease display_font;
     FontSourceLease hud_font;
 
@@ -240,12 +240,12 @@ class TextLiveEditShowcaseApp final : public ulre_example::ExampleAppBase
         text += U16_TEXT("   tick=");
         text += U16String::numberOf(tick);
 
-        if (text_pipeline && display_font)
+        if (text_domain_ready && display_font)
         {
-            TextRenderPipeline::TextResourceStats stats{};
-            if (text_pipeline->GetResourceStats(display_font.Handle(),
-                                                ::hgl::mtl::RenderLayer::UI2D,
-                                                stats))
+            TextRenderStats stats{};
+            if (world->QueryTextResourceStats(display_font.Handle(),
+                                              ::hgl::mtl::RenderLayer::UI2D,
+                                              stats))
             {
                 text += U16_TEXT("\ngeneration=");
                 text += U16String::numberOf(static_cast<uint64>(stats.published_generation));
@@ -318,11 +318,15 @@ public:
         if (!world)
             return false;
 
-        text_pipeline = dynamic_cast<TextRenderPipeline *>(
-            world->PipelineRegistry().Get("Text"));
-        if (!text_pipeline)
+        const DomainCapabilities caps =
+            world->QueryDomainCapabilities(ComponentType::Text);
+        text_domain_ready = caps.assembly == DomainAssemblyState::Assembled;
+        if (!text_domain_ready)
         {
-            GLogError(u8"[TLE] TextRenderPipeline 未注册");
+            GLogError(u8"[TLE] 文字域未装配完成：assembly=%u group=%d pipeline=%d systems=%u/%u",
+                      static_cast<uint32_t>(caps.assembly), caps.group_installed ? 1 : 0,
+                      caps.pipeline_registered ? 1 : 0, caps.enabled_required_system_count,
+                      caps.required_system_count);
             return false;
         }
 
@@ -372,11 +376,11 @@ public:
 
         if (tick == 1u || (tick % 60u) == 0u)
         {
-            TextRenderPipeline::TextResourceStats stats{};
-            if (text_pipeline && display_font
-             && text_pipeline->GetResourceStats(display_font.Handle(),
-                                                ::hgl::mtl::RenderLayer::UI2D,
-                                                stats))
+            TextRenderStats stats{};
+            if (text_domain_ready && display_font
+             && world->QueryTextResourceStats(display_font.Handle(),
+                                              ::hgl::mtl::RenderLayer::UI2D,
+                                              stats))
             {
                 GLogInfo(u8"[TLE] stats tick=%u gen=%llu blocks=%u block_creates=%llu retiring=%u blocked=%u alloc_fail=%llu allocated=%llu free=%llu",
                          tick,

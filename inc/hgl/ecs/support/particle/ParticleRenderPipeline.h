@@ -6,6 +6,7 @@
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/components/ParticleEmitterComponent.h>
 #include<hgl/ecs/support/particle/ParticleEmitterScheduler.h>
+#include<hgl/ecs/render/WorldDomainQuery.h>
 #include<hgl/scene/particle/ParticleSimulation.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/mtl/PipelineConfig.h>
@@ -56,37 +57,6 @@ namespace hgl::ecs
         friend class ParticleRenderPipeline;
     };
 
-    /// 首版 GPU 粒子直连的显式状态；不支持组合必须可见地拒绝而不是静默换路径。
-    enum class ParticleRenderStatus : uint8_t
-    {
-        Ok = 0,
-        NoSource,
-        ProducerNotInitialized,
-        DeviceMismatch,
-        UnsupportedDispatch,
-        PipelineUnavailable,
-        NoColorPass,
-        InvalidConfig,
-        SimulationFailed
-    };
-
-    struct ParticleRenderStats
-    {
-        bool bound = false;
-        bool source_ready = false;
-        uint32_t capacity = 0u;
-        uint32_t groups_x = 0u;
-        uint64_t draw_submitted = 0u;
-        ParticleRenderStatus last_status = ParticleRenderStatus::NoSource;
-
-        uint32_t published_emitters = 0u;
-        uint32_t drawn_emitters = 0u;
-        uint32_t retired_pending = 0u;
-        uint64_t retired_completed = 0u;
-        uint64_t tick_count = 0u;
-        uint64_t steps_submitted = 0u;
-    };
-
     struct ParticleEmitterRecordStats
     {
         bool exists = false;
@@ -107,8 +77,6 @@ namespace hgl::ecs
         double accumulated_time = 0.0;
         ParticleEmitterStatus status = ParticleEmitterStatus::Pending;
     };
-
-    const char *GetParticleRenderStatusName(ParticleRenderStatus status) noexcept;
 
     /**
      * 正式 GPU 粒子发射器管线。

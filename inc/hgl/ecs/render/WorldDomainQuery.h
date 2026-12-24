@@ -119,6 +119,59 @@ namespace hgl::ecs
         uint8_t source_status = 0u;
     };
 
+    /// Explicit particle render status exposed as a value (no pipeline pointer).
+    enum class ParticleRenderStatus : uint8_t
+    {
+        Ok = 0,
+        NoSource,
+        ProducerNotInitialized,
+        DeviceMismatch,
+        UnsupportedDispatch,
+        PipelineUnavailable,
+        NoColorPass,
+        InvalidConfig,
+        SimulationFailed
+    };
+
+    /// Value-only particle diagnostics (no pipeline pointer exposed).
+    struct ParticleRenderStats
+    {
+        bool bound = false;
+        bool source_ready = false;
+        uint32_t capacity = 0u;
+        uint32_t groups_x = 0u;
+        uint64_t draw_submitted = 0u;
+        ParticleRenderStatus last_status = ParticleRenderStatus::NoSource;
+
+        uint32_t published_emitters = 0u;
+        uint32_t drawn_emitters = 0u;
+        uint32_t retired_pending = 0u;
+        uint64_t retired_completed = 0u;
+        uint64_t tick_count = 0u;
+        uint64_t steps_submitted = 0u;
+    };
+
+    const char *GetParticleRenderStatusName(ParticleRenderStatus status) noexcept;
+
+    /// Value-only text font bucket diagnostics (no pipeline pointer exposed).
+    struct TextRenderStats
+    {
+        uint32_t draw_char_count = 0u;
+        uint32_t char_info_capacity = 0u;
+        uint32_t char_style_capacity = 0u;
+        uint32_t char_instance_capacity = 0u;
+        uint32_t retired_ssbo_count = 0u;
+        uint32_t reusable_ssbo_count = 0u;
+        uint32_t range_block_count = 0u;
+        uint32_t range_retiring_count = 0u;
+        uint32_t range_blocked_count = 0u;
+        uint64_t range_allocated_bytes = 0u;
+        uint64_t range_free_bytes = 0u;
+        uint64_t range_block_creations = 0u;
+        uint64_t range_allocation_failures = 0u;
+        uint64_t published_generation = 0u;
+    };
+
     /// Read-only state for a component-driven render system group.
     struct RenderGroupStatus
     {

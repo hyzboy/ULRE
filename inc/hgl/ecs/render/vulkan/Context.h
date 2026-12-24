@@ -33,6 +33,8 @@
 #include<hgl/ecs/support/spatial/WorldSpatialState.h>
 #include <hgl/ecs/render/WorldRenderSyncView.h>
 #include <hgl/ecs/render/WorldDomainQuery.h>
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/mtl/RenderLayer.h>
 #include<hgl/ecs/support/render/WorldRenderData.h>
 #include<hgl/ecs/support/render/WorldGPUResources.h>
 #include<hgl/ecs/support/render/WorldRenderRunner.h>
@@ -460,6 +462,14 @@ namespace hgl
 
             /// Installed/activity/component/system state for a component-driven render system group.
             RenderGroupStatus QueryRenderGroup(SystemGroupID group) const;
+
+            /// Value-only particle diagnostics from the assembled domain; false when unavailable.
+            bool QueryParticleRenderStats(ParticleRenderStats &out) const;
+
+            /// Value-only text font bucket diagnostics; false when unavailable.
+            bool QueryTextResourceStats(hgl::FontAggregateHandle font_handle,
+                                        ::hgl::mtl::RenderLayer layer,
+                                        TextRenderStats &out) const;
 
         public:
 

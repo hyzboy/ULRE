@@ -8,6 +8,24 @@
 #include <hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include <hgl/ecs/support/spline/SplineMeshRenderSystem.h>
 #include <hgl/ecs/support/spline/SplineMeshBakeSystem.h>
+#include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include <hgl/ecs/support/instance/InstanceRenderSystem.h>
+#include <hgl/ecs/support/particle/ParticleRenderPipeline.h>
+#include <hgl/ecs/support/particle/ParticleRenderSystem.h>
+#include <hgl/ecs/support/text/TextRenderPipeline.h>
+#include <hgl/ecs/support/text/TextCollectSystem.h>
+#include <hgl/ecs/support/text/TextBuildSystem.h>
+#include <hgl/ecs/support/text/TextSyncSystem.h>
+#include <hgl/ecs/support/text/TextRenderSystem.h>
+#include <hgl/ecs/support/text/TextOverlayRenderSystem.h>
+#include <hgl/ecs/support/line/LineRenderPipeline.h>
+#include <hgl/ecs/support/line/LineCollectSystem.h>
+#include <hgl/ecs/support/line/LineBuildSystem.h>
+#include <hgl/ecs/support/line/LineRenderSystem.h>
+#include <hgl/ecs/support/line/SimpleLineRenderPipeline.h>
+#include <hgl/ecs/support/line/SimpleLineCollectSystem.h>
+#include <hgl/ecs/support/line/SimpleLineBuildSystem.h>
+#include <hgl/ecs/support/line/SimpleLineRenderSystem.h>
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>
 
 namespace
@@ -423,13 +441,13 @@ namespace hgl::ecs
 
         out.world_scoped = info->scope == ComponentScope::World;
         out.group = GetComponentGroup(component_type);
-        if (out.group == SystemGroupID::None)
-            return out;
-
-        const RenderGroupStatus group_status = QueryRenderGroup(out.group);
-        out.group_installed = group_status.installed;
-        out.group_tracked_system_count = group_status.tracked_system_count;
-        out.group_enabled_tracked_system_count = group_status.enabled_tracked_system_count;
+        if (out.group != SystemGroupID::None)
+        {
+            const RenderGroupStatus group_status = QueryRenderGroup(out.group);
+            out.group_installed = group_status.installed;
+            out.group_tracked_system_count = group_status.tracked_system_count;
+            out.group_enabled_tracked_system_count = group_status.enabled_tracked_system_count;
+        }
 
         uint32_t required = 0u;
         uint32_t present = 0u;
@@ -455,6 +473,46 @@ namespace hgl::ecs
                 ProbeRequiredSystem<SplineMeshRenderSystem>(*this, required, present, enabled_required);
                 break;
 
+            case ComponentType::InstanceBatch:
+                out.supported = true;
+                out.pipeline_registered = FindRegisteredPipeline(*this, InstanceRenderPipeline::kName) != nullptr;
+                ProbeRequiredSystem<InstanceBuildSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<InstanceRenderSystem>(*this, required, present, enabled_required);
+                break;
+
+            case ComponentType::ParticleEmitter:
+                out.supported = true;
+                out.pipeline_registered = FindRegisteredPipeline(*this, ParticleRenderPipeline::kName) != nullptr;
+                ProbeRequiredSystem<ParticleSimulationSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<ParticleRenderSystem>(*this, required, present, enabled_required);
+                break;
+
+            case ComponentType::Text:
+                out.supported = true;
+                out.pipeline_registered = FindRegisteredPipeline(*this, AnsiString("Text")) != nullptr;
+                ProbeRequiredSystem<TextCollectSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<TextBuildSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<TextSyncSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<TextRenderSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<TextOverlayRenderSystem>(*this, required, present, enabled_required);
+                break;
+
+            case ComponentType::Lines:
+                out.supported = true;
+                out.pipeline_registered = FindRegisteredPipeline(*this, LineRenderPipeline::kName) != nullptr;
+                ProbeRequiredSystem<LineCollectSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<LineBuildSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<LineRenderSystem>(*this, required, present, enabled_required);
+                break;
+
+            case ComponentType::SimpleLines:
+                out.supported = true;
+                out.pipeline_registered = FindRegisteredPipeline(*this, SimpleLineRenderPipeline::kName) != nullptr;
+                ProbeRequiredSystem<SimpleLineCollectSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<SimpleLineBuildSystem>(*this, required, present, enabled_required);
+                ProbeRequiredSystem<SimpleLineRenderSystem>(*this, required, present, enabled_required);
+                break;
+
             default:
                 break;
         }
@@ -467,18 +525,19 @@ namespace hgl::ecs
         out.systems_present = required > 0u && present == required;
         out.systems_enabled = required > 0u && enabled_required == required;
 
+        const bool group_ok = out.group == SystemGroupID::None || out.group_installed;
         if (out.type_registered
             && out.world_scoped
-            && out.group_installed
+            && group_ok
             && out.pipeline_registered
             && out.systems_present)
         {
             out.assembly = DomainAssemblyState::Assembled;
         }
-        else if (out.group_installed
+        else if (group_ok && (out.group_installed
                  || out.pipeline_registered
                  || present > 0u
-                 || out.group_tracked_system_count > 0u)
+                 || out.group_tracked_system_count > 0u))
         {
             out.assembly = DomainAssemblyState::Partial;
         }
@@ -546,8 +605,14 @@ namespace hgl::ecs
 
         if (query.component_type == ComponentType::DynamicMesh)
             QueryDynamicMeshMount(*this, *entity, query.expected_identity, caps, out);
-        else
+        else if (query.component_type == ComponentType::SplineMesh
+              || query.component_type == ComponentType::InstancedSplineMesh)
             QuerySplineMeshMount(*this, *entity, query.component_type, query.expected_identity, caps, out);
+        else
+        {
+            out.state = DomainMountState::NotAssembled;
+            out.reason = DomainQueryReason::UnsupportedComponentType;
+        }
 
         return out;
     }
@@ -606,5 +671,27 @@ namespace hgl::ecs
             && out.enabled_tracked_system_count == out.tracked_system_count;
         out.active = out.installed && out.component_count > 0u;
         return out;
+    }
+
+    bool ECSContext::QueryParticleRenderStats(ParticleRenderStats &out) const
+    {
+        out = ParticleRenderStats{};
+        const RenderPipelineBase *pipeline = FindRegisteredPipeline(*this, ParticleRenderPipeline::kName);
+        if (!pipeline)
+            return false;
+        const auto *particle = dynamic_cast<const ParticleRenderPipeline *>(pipeline);
+        return particle && particle->GetStats(out);
+    }
+
+    bool ECSContext::QueryTextResourceStats(const hgl::FontAggregateHandle font_handle,
+                                            const ::hgl::mtl::RenderLayer layer,
+                                            TextRenderStats &out) const
+    {
+        out = TextRenderStats{};
+        const RenderPipelineBase *pipeline = FindRegisteredPipeline(*this, AnsiString("Text"));
+        if (!pipeline)
+            return false;
+        const auto *text = dynamic_cast<const TextRenderPipeline *>(pipeline);
+        return text && text->GetResourceStats(font_handle, layer, out);
     }
 }

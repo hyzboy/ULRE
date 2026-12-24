@@ -9,6 +9,15 @@
 
 namespace hgl::ecs
 {
+    /// Built-in 2D instance primitive shapes sharing the same transform/data path.
+    enum class InstancePrimitiveType : uint8_t
+    {
+        Square = 0, ///< Local XZ unit quad [-1,1] x [-1,1], +Y front.
+        Circle = 1, ///< Local XZ unit disc, radius 1, +Y front (64 segments).
+        Cube = 2,   ///< Local cube [-1,1]^3, +Y front; 3D model shape validation primitive.
+        Count
+    };
+
     enum class InstanceBatchPrimitive : uint8_t { Square = 0, Circle, Cube };
     enum class InstanceBatchCoverage : uint8_t { Opaque = 0, AlphaTest, Dither, AlphaBlend };
 
