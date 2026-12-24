@@ -853,7 +853,9 @@ namespace hgl::ecs
         contract.index_first = geometry->GetFirstIndex();
         contract.index_count = source.snapshot.mesh_draw_params.index_count != 0u
             ? source.snapshot.mesh_draw_params.index_count : geometry->GetIndexCount();
-        contract.topology = 1u;
+        // Spline bake output is always an indexed triangle list; layout/material
+        // keys are stable identities compared per pass, not reflected values.
+        contract.topology = static_cast<uint32_t>(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
         contract.vertex_layout = 1u;
         contract.material_key = runtime_row.data_index_row != 0u ? runtime_row.data_index_row : 1u;
         contract.forward_axis = first.mapping.forward_axis;

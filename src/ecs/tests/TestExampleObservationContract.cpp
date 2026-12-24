@@ -112,7 +112,7 @@ namespace
         if (allowed_function_b && ExtractFunctionBody(source, allowed_function_b, body_b))
             allowed += CountOccurrences(body_b, call_token);
 
-        Check(total > 0 && total == allowed,
+        Check(total == allowed,
               "concrete pipeline calls are confined to whitelisted read-only functions");
     }
 

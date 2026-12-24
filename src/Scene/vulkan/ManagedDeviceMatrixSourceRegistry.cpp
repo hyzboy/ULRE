@@ -82,16 +82,11 @@ namespace hgl::scene
 
     void ManagedDeviceMatrixSourceRegistry::Reset()
     {
-        if (upload_queue_)
-        {
-            delete upload_queue_;
-            upload_queue_ = nullptr;
-        }
-        if (upload_signal_)
-        {
-            delete upload_signal_;
-            upload_signal_ = nullptr;
-        }
+        records_.Clear();
+        upload_queue_owner_ = nullptr;
+        upload_signal_owner_ = nullptr;
+        upload_queue_ = nullptr;
+        upload_signal_ = nullptr;
         graphics_ = nullptr;
         instance_id_ = 0u;
         records_.Clear();
@@ -555,9 +550,15 @@ namespace hgl::scene
         }
 
         if (!upload_queue_)
-            upload_queue_ = device->CreateQueue("ManagedMatrixUploadQueue", 4);
+        {
+            upload_queue_owner_ = device->CreateQueue("ManagedMatrixUploadQueue", 4);
+            upload_queue_ = upload_queue_owner_;
+        }
         if (!upload_signal_)
-            upload_signal_ = device->CreateTimelineSemaphore("ManagedMatrixUploadSignal", 0);
+        {
+            upload_signal_owner_ = device->CreateTimelineSemaphore("ManagedMatrixUploadSignal", 0);
+            upload_signal_ = upload_signal_owner_;
+        }
         if (!upload_queue_ || !upload_signal_)
         {
             if (out_reason) *out_reason = "upload-queue-unavailable";
@@ -573,15 +574,16 @@ namespace hgl::scene
             if (out_reason) *out_reason = "staging-buffer-failed";
             return false;
         }
-        hgl::render::vulkan::TextureCmdBuffer *cmd =
+        hgl::AutoDelete<hgl::render::vulkan::TextureCmdBuffer> owned_cmd(
             device->CreateTextureCommandBuffer(hgl::render::vulkan::ObjectNameBuilder(
-                "ManagedMatrixUploadCmd"));
-        if (!cmd)
+                "ManagedMatrixUploadCmd")));
+        if (!owned_cmd)
         {
             hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
             if (out_reason) *out_reason = "upload-command-buffer-failed";
             return false;
         }
+        hgl::render::vulkan::TextureCmdBuffer *cmd = owned_cmd;
 
         auto destroy_staging = [&]()
         {
@@ -597,9 +599,9 @@ namespace hgl::scene
             {
                 cmd->RequestUseDiscard(reason);
                 cmd->ConfirmUseDiscard(reason);
-                delete cmd;
                 cmd = nullptr;
             }
+            owned_cmd = nullptr;
             destroy_staging();
             if (out_reason) *out_reason = reason;
             return false;
@@ -668,8 +670,8 @@ namespace hgl::scene
         request.producer_signal = upload_signal_;
         request.producer_signal_value = signal_value;
         const bool published = Publish(request, out, out_reason);
-        delete cmd;
         cmd = nullptr;
+        owned_cmd = nullptr;
         destroy_staging();
         return published;
     }

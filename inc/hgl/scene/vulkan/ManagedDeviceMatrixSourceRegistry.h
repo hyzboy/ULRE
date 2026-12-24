@@ -4,6 +4,7 @@
 #include <hgl/render/vulkan/ResourceIdentity.h>
 #include <hgl/render/vulkan/VKSubmissionToken.h>
 #include <hgl/render/vulkan/VkFwd.h>
+#include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
 #include <cstdint>
 
@@ -170,5 +171,7 @@ namespace hgl::scene
         hgl::ValueArray<Record> records_;
         hgl::render::vulkan::Queue *upload_queue_ = nullptr;
         hgl::render::vulkan::Semaphore *upload_signal_ = nullptr;
+        hgl::AutoDelete<hgl::render::vulkan::Queue> upload_queue_owner_;
+        hgl::AutoDelete<hgl::render::vulkan::Semaphore> upload_signal_owner_;
     };
 }
