@@ -195,14 +195,14 @@ namespace gate
                         if (!ctx || !ctx->has_fragment())
                             return {};
                         const auto *stage = ctx->GetStageShader(::hgl::render::ShaderStage::Fragment);
-                        return stage ? stage->GetFinalGLSL() : std::string{};
+                        return stage ? ShaderSourceText(stage->GetFinalGLSL()) : std::string{};
                     };
                     const auto safe_ms = [](const mtl::ShaderBuildContext *ctx) -> std::string
                     {
                         if (!ctx || !ctx->has_mesh())
                             return {};
                         const auto *stage = ctx->GetStageShader(::hgl::render::ShaderStage::Mesh);
-                        return stage ? stage->GetFinalGLSL() : std::string{};
+                        return stage ? ShaderSourceText(stage->GetFinalGLSL()) : std::string{};
                     };
 
                     const std::string opaque_fs = safe_fs(opaque.get());
@@ -481,12 +481,14 @@ namespace gate
             }
             else
             {
-                const std::string &lit_fs =
-                    lit_build->GetStageShader(
-                        ::hgl::render::ShaderStage::Fragment)->GetFinalGLSL();
-                const std::string &unlit_fs =
-                    unlit_build->GetStageShader(
-                        ::hgl::render::ShaderStage::Fragment)->GetFinalGLSL();
+                const std::string lit_fs =
+                    ShaderSourceText(
+                        lit_build->GetStageShader(
+                            ::hgl::render::ShaderStage::Fragment)->GetFinalGLSL());
+                const std::string unlit_fs =
+                    ShaderSourceText(
+                        unlit_build->GetStageShader(
+                            ::hgl::render::ShaderStage::Fragment)->GetFinalGLSL());
                 if (lit_fs.find(
                         "#include \"module/provider/lighting_model/lighting_model_pbr.glsl\"")
                         == std::string::npos
@@ -666,7 +668,7 @@ namespace gate
         }
         else
         {
-            const std::string &source = fragment->GetFinalGLSL();
+            const std::string source = ShaderSourceText(fragment->GetFinalGLSL());
             const auto count_occurrences = [&source](const char *token)
             {
                 size_t count = 0;
@@ -823,8 +825,8 @@ namespace gate
             }
             else
             {
-                const std::string &source =
-                    texture_fragment->GetFinalGLSL();
+                const std::string source =
+                    ShaderSourceText(texture_fragment->GetFinalGLSL());
                 if (source.find("struct MaterialInstanceAddresses")
                         == std::string::npos
                  || source.find("MaterialInstanceAddresses values[]")
@@ -894,8 +896,8 @@ namespace gate
             }
             else
             {
-                const std::string &source =
-                    vertex_color_fragment->GetFinalGLSL();
+                const std::string source =
+                    ShaderSourceText(vertex_color_fragment->GetFinalGLSL());
                 if (source.find("#define MTL_ROW(i)") != std::string::npos)
                     result.diagnostics.emplace_back(
                         "payload row alias emitted for a payload-free material");
@@ -1152,7 +1154,7 @@ namespace gate
         }
         else
         {
-            const std::string &source = mesh->GetFinalGLSL();
+            const std::string source = ShaderSourceText(mesh->GetFinalGLSL());
             if (source.find("#include \"contract/descriptor_macros.glsl\"")
                 == std::string::npos)
                 result.diagnostics.emplace_back("descriptor_macros include is missing");
@@ -1292,7 +1294,7 @@ namespace gate
                 continue;
             }
 
-            const std::string &dom_glsl = dom_fs->GetFinalGLSL();
+            const std::string dom_glsl = ShaderSourceText(dom_fs->GetFinalGLSL());
             if (dom_glsl.find("generated/frag_options.glsl") == std::string::npos)
             {
                 result.diagnostics.emplace_back(
@@ -1527,8 +1529,8 @@ namespace gate
                 continue;
             }
 
-            const std::string cold_frag_glsl = cold_fs->GetFinalGLSL();
-            const std::string cold_mesh_glsl = cold_ms->GetFinalGLSL();
+            const std::string cold_frag_glsl = ShaderSourceText(cold_fs->GetFinalGLSL());
+            const std::string cold_mesh_glsl = ShaderSourceText(cold_ms->GetFinalGLSL());
             const hgl::uint64 cold_frag_digest =
                 mtl::ComputeGeneratedStageSourceDigest(cold_frag_glsl.data(), cold_frag_glsl.size());
 

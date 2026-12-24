@@ -470,7 +470,7 @@ namespace gate
             }
             else
             {
-                const std::string &glsl = mesh->GetFinalGLSL();
+                const std::string glsl = ShaderSourceText(mesh->GetFinalGLSL());
                 if (glsl.find("local_size_x = ")
                         == std::string::npos)
                 {
@@ -532,7 +532,7 @@ namespace gate
             const mtl::ShaderCreateInfo *mesh =
                 wide_ctx->GetStageShader(::hgl::render::ShaderStage::Mesh);
             if (!mesh
-             || mesh->GetFinalGLSL().find(
+             || ShaderSourceText(mesh->GetFinalGLSL()).find(
                     "local_size_x = "
                     + std::to_string(static_cast<unsigned>(
                         mtl::TEXT_CHARQUAD_MAX_INVOCATIONS))
@@ -561,7 +561,7 @@ namespace gate
         }
         else
         {
-            const std::string baseline = plain_mesh->GetFinalGLSL();
+            const std::string baseline = ShaderSourceText(plain_mesh->GetFinalGLSL());
 
             struct TopologyTamper
             {
@@ -626,7 +626,7 @@ namespace gate
         // 执行模式枚举按 SPIR-V 规范写死（LocalSize=17 / OutputVertices=26 /
         // OutputPrimitivesEXT=5270），与 `PM.compute-release-cache` 写死 112 同理：
         // 若两侧一起漂，本门才会失败。
-        if (plain_mesh && !plain_mesh->GetFinalGLSL().empty())
+        if (plain_mesh && !plain_mesh->GetFinalGLSL().IsEmpty())
         {
             // 网格主着色器 include `generated/common_options.glsl`（阶段间 varying
             // 开关，两 stage 共用一份）。裸 `CompileShader` 只有库根，解析不到这份
@@ -892,7 +892,7 @@ namespace gate
                 {
                     // 生产文本就是形状 master 本身（options 摘要已迁出文本），
                     // 逐字节比对，不做任何剥离。
-                    const std::string body = mesh->GetFinalGLSL();
+                    const std::string body = ShaderSourceText(mesh->GetFinalGLSL());
 
                     const std::filesystem::path dirs[1] =
                     {

@@ -620,7 +620,7 @@ namespace hgl
             return true;
         }
 
-        SPVData *CompileShader(const uint32_t type,const char *source,AnsiString *out_diagnostic)
+        static SPVData *CompileShaderBytes(const uint32_t type,const char *source,const size_t source_size,AnsiString *out_diagnostic)
         {
             if(out_diagnostic)
                 out_diagnostic->Clear();
@@ -633,10 +633,41 @@ namespace hgl
                 return(nullptr);
             }
 
-            ByteOrderMask bom=CheckBOM(source,(size_t)(source?hgl::strlen(source):0));
+            if(!source||source_size==0)
+            {
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] CompileShader failed: shader source is empty");
+                if(out_diagnostic)
+                    *out_diagnostic = "shader source is empty";
+                return(nullptr);
+            }
+
+            for(size_t i=0;i<source_size;++i)
+            {
+                if(source[i]=='\0')
+                {
+                    MLogErrorF(ShaderCompiler,"[GLSLCompiler] CompileShader failed: shader source contains embedded NUL");
+                    if(out_diagnostic)
+                        *out_diagnostic = "shader source contains embedded NUL";
+                    return(nullptr);
+                }
+            }
+
+            size_t length=source_size;
+            const ByteOrderMask bom=CheckBOM(source,length);
 
             if(bom==ByteOrderMask::UTF8)
+            {
                 source+=3;
+                length-=3;
+
+                if(length==0)
+                {
+                    MLogErrorF(ShaderCompiler,"[GLSLCompiler] CompileShader failed: shader source is empty after UTF-8 BOM");
+                    if(out_diagnostic)
+                        *out_diagnostic = "shader source is empty";
+                    return(nullptr);
+                }
+            }
             else
             if(bom!=ByteOrderMask::NONE)
             {
@@ -646,7 +677,17 @@ namespace hgl
                 return(nullptr);
             }
 
-            SPVData *spv=gsi->Compile(type,source,&compile_info);
+            AnsiString terminated_source;
+            if(length>static_cast<size_t>(0x7fffffff)
+             ||!terminated_source.Insert(0,source,static_cast<int>(length)))
+            {
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] CompileShader failed: cannot copy shader source");
+                if(out_diagnostic)
+                    *out_diagnostic = "cannot copy shader source";
+                return(nullptr);
+            }
+
+            SPVData *spv=gsi->Compile(type,terminated_source.c_str(),&compile_info);
 
             if(!spv)
             {
@@ -670,6 +711,27 @@ namespace hgl
             }
 
             return spv;
+        }
+
+        SPVData *CompileShader(const uint32_t type,const char *source,AnsiString *out_diagnostic)
+        {
+            if(!source)
+                return CompileShaderBytes(type,nullptr,0,out_diagnostic);
+
+            return CompileShaderBytes(type,source,static_cast<size_t>(hgl::strlen(source)),out_diagnostic);
+        }
+
+        SPVData *CompileShader(const uint32_t type,const shader::ShaderSourceView source,AnsiString *out_diagnostic)
+        {
+            if(source.Length()<=0)
+                return CompileShaderBytes(type,source.Data(),0,out_diagnostic);
+
+            return CompileShaderBytes(type,source.Data(),static_cast<size_t>(source.Length()),out_diagnostic);
+        }
+
+        SPVData *CompileShader(const uint32_t type,const shader::ShaderSourceView source)
+        {
+            return CompileShader(type,source,nullptr);
         }
 
         SPVData *CompileShader(const uint32_t type,const char *source)

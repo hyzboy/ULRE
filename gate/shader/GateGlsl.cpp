@@ -1438,7 +1438,7 @@ void main()
                     continue;
                 }
 
-                if (si->GetFinalGLSL().empty())
+                if (si->GetFinalGLSL().IsEmpty())
                 {
                     result.diagnostics.emplace_back(
                         label + " " + stage_names[i]
@@ -1450,7 +1450,9 @@ void main()
                 // 6.5 删掉 meshgen 之后没有生成器兜底：目录里缺这一份，该变体
                 // 就没有 mesh 阶段可编译。这条断言把「矩阵新增了一个形状但没人
                 // 捕获固定源」变成红灯，而不是等到运行时才发现某个域画不出来。
-                if (i == 0 && !FixedMeshCatalogHas(fixed_mesh_catalog, si->GetFinalGLSL()))
+                if (i == 0 && !FixedMeshCatalogHas(
+                        fixed_mesh_catalog,
+                        ShaderSourceText(si->GetFinalGLSL())))
                 {
                     result.diagnostics.emplace_back(
                         label + ": mesh stage has no source in "
@@ -1593,6 +1595,99 @@ void main()
                 "only " + std::to_string(reflected_variant_count) + " of "
                 + std::to_string(expected_variant_count)
                 + " structure-dump variants reached SPIR-V reflection");
+
+        result.passed = result.diagnostics.empty();
+        return result;
+    }
+
+    GateResult RunShaderCompileBoundaryCase()
+    {
+        GateResult result;
+        result.name = "glsl.shader-compile-boundary";
+
+        const uint32_t stage = uint32(::hgl::render::ShaderStage::Fragment);
+        mtl::ShaderCreateInfo sci(::hgl::render::ShaderStage::Fragment);
+        AnsiString diagnostic;
+
+        if (sci.CompileFinalGLSLToSPV()
+         || sci.CompileFinalGLSLToSPVWithDiagnostic(diagnostic)
+         || diagnostic.Comp("generated GLSL is empty") != 0)
+            result.diagnostics.emplace_back(
+                "empty final GLSL must fail with the existing empty-source diagnostic");
+
+        const char embedded_nul[] = "void main(){}\0tail";
+        const int embedded_nul_length = static_cast<int>(sizeof(embedded_nul) - 1);
+        sci.SetFinalGLSL(::hgl::shader::ShaderSourceView(
+            embedded_nul, embedded_nul_length));
+        if (!sci.GetFinalGLSL().ContainsNul()
+         || sci.GetFinalGLSL().Length() != embedded_nul_length)
+            result.diagnostics.emplace_back(
+                "SetFinalGLSL must preserve embedded NUL byte length");
+
+        diagnostic.Clear();
+        if (sci.CompileFinalGLSLToSPV()
+         || sci.CompileFinalGLSLToSPVWithDiagnostic(diagnostic)
+         || diagnostic.FindString(AnsiString("embedded NUL")) < 0
+         || sci.HasSPVData())
+            result.diagnostics.emplace_back(
+                "final GLSL with embedded NUL must fail at the ABI boundary");
+
+        diagnostic.Clear();
+        ::hgl::render::SPVData *spv = ::hgl::render::CompileShader(
+            stage,
+            ::hgl::shader::ShaderSourceView(embedded_nul, embedded_nul_length),
+            &diagnostic);
+        if (spv)
+        {
+            ::hgl::render::FreeSPVData(spv);
+            result.diagnostics.emplace_back(
+                "length-aware CompileShader accepted embedded NUL");
+        }
+        else if (diagnostic.FindString(AnsiString("embedded NUL")) < 0)
+            result.diagnostics.emplace_back(
+                "embedded NUL diagnostic did not name the actual cause");
+
+        diagnostic.Clear();
+        spv = ::hgl::render::CompileShader(
+            stage, ::hgl::shader::ShaderSourceView(), &diagnostic);
+        if (spv)
+        {
+            ::hgl::render::FreeSPVData(spv);
+            result.diagnostics.emplace_back(
+                "length-aware CompileShader accepted an empty view");
+        }
+        else if (diagnostic.Comp("shader source is empty") != 0)
+            result.diagnostics.emplace_back(
+                "empty view diagnostic mismatch");
+
+        const char utf16_bom[] = {'\xFF', '\xFE', '#', 'v', 'e', 'r'};
+        diagnostic.Clear();
+        spv = ::hgl::render::CompileShader(
+            stage,
+            ::hgl::shader::ShaderSourceView(utf16_bom, int(sizeof(utf16_bom))),
+            &diagnostic);
+        if (spv)
+        {
+            ::hgl::render::FreeSPVData(spv);
+            result.diagnostics.emplace_back(
+                "length-aware CompileShader accepted an unsupported BOM");
+        }
+        else if (diagnostic.Comp("unsupported BOM") != 0)
+            result.diagnostics.emplace_back(
+                "unsupported BOM diagnostic changed unexpectedly");
+
+        const char utf8_bom_shader[] =
+            "\xEF\xBB\xBF#version 460\n"
+            "layout(location=0) out vec4 color;\n"
+            "void main(){ color = vec4(1.0); }\n";
+        sci.SetFinalGLSL(::hgl::shader::ShaderSourceView(
+            utf8_bom_shader, static_cast<int>(sizeof(utf8_bom_shader) - 1)));
+        diagnostic.Clear();
+        if (!sci.CompileFinalGLSLToSPVWithDiagnostic(diagnostic)
+         || !sci.HasSPVData()
+         || !diagnostic.IsEmpty())
+            result.diagnostics.emplace_back(
+                "UTF-8 BOM final GLSL failed length-aware compilation");
 
         result.passed = result.diagnostics.empty();
         return result;

@@ -17,6 +17,7 @@
 #include <hgl/type/DataType.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 #include <hgl/mtl/ShaderCompilerSPVData.h>      ///< SPVData 的唯一真源（跨模块 ABI 布局）
 
 struct ShaderFlatView;
@@ -33,6 +34,14 @@ namespace hgl::render
     // `*out_diagnostic`（可为 nullptr）。没有它，调用方只能看到
     // `CompileShader` 返回 nullptr —— SPVData 已被释放，日志无从取回。
     SPVData *   CompileShader   (const uint32 stage_bit,const char *source,
+                                 AnsiString *out_diagnostic);
+
+    // 长度感知入口：按 ShaderSourceView 的真实字节数校验 BOM 与嵌入 NUL，
+    // 不受 NUL 截断影响；插件 ABI 仍只接收 NUL 结尾的 C 字符串。
+    SPVData *   CompileShader   (const uint32 stage_bit,
+                                 const shader::ShaderSourceView source);
+    SPVData *   CompileShader   (const uint32 stage_bit,
+                                 const shader::ShaderSourceView source,
                                  AnsiString *out_diagnostic);
 
     // Copies plugin-owned reflection output into flat_storage; out_view

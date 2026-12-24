@@ -21,6 +21,7 @@ namespace hgl::mtl {}
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/ShaderCodeResourceManifest.h>
 #include<hgl/mtl/ShaderArtifactStore.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 #include <string>
 #include <vector>
 
@@ -100,6 +101,9 @@ void DumpStageGLSL(const char *stage, const std::string &text);
 
 /// `AnsiString` 重载：程序构建层已无 `std::string`，而 dump 只关心字节。
 void DumpStageGLSL(const char *stage, const AnsiString &text);
+
+/// `ShaderSource` 重载：按真实长度落盘最终 GLSL，不做 `std::string` 中转。
+void DumpStageGLSL(const char *stage, const shader::ShaderSource &text);
 
 /**
  * 判定材质定义是否需要 payload 行（MTL_ROW）。

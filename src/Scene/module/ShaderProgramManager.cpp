@@ -613,7 +613,7 @@ const ::hgl::vulkan::ShaderModule *ShaderProgramManager::CreateComputeShaderModu
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
     ::hgl::mtl::ShaderCreateInfo sci(::hgl::render::ShaderStage::Compute);
 
-    sci.SetFinalGLSL(glsl_source.c_str());
+    sci.SetFinalGLSL(glsl_source);
 
     if(!sci.CompileFinalGLSLToSPV())
         return(nullptr);

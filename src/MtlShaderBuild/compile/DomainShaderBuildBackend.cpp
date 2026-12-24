@@ -545,8 +545,8 @@ namespace hgl::mtl
 
                     const uint64 expected_digest =
                         ComputeGeneratedStageSourceDigest(
-                            shader->GetFinalGLSL().data(),
-                            shader->GetFinalGLSL().size());
+                            shader->GetFinalGLSL().Data(),
+                            static_cast<size_t>(shader->GetFinalGLSL().Length()));
 
                     ValueArray<uint8> cached_spv;
                     uint64 stored_digest = 0;

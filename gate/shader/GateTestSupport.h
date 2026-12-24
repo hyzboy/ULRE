@@ -2223,6 +2223,14 @@ namespace gate
         return true;
     }
 
+    static std::string ShaderSourceText(
+        const ::hgl::shader::ShaderSource &source)
+    {
+        return source.IsEmpty()
+            ? std::string()
+            : std::string(source.Data(), static_cast<size_t>(source.Length()));
+    }
+
     static bool FixedMeshCatalogHas(
         const std::vector<std::string> &catalog, const std::string &glsl)
     {
@@ -2593,7 +2601,7 @@ namespace gate
             return false;
         }
 
-        const std::string &glsl = mesh->GetFinalGLSL();
+        const std::string glsl = ShaderSourceText(mesh->GetFinalGLSL());
         if (glsl.empty())
         {
             std::fprintf(stdout, "[emit-fixed-mesh] %s: empty mesh GLSL\n", label);
@@ -2688,6 +2696,7 @@ namespace gate
     GateResult RunSamplerReferenceContractCase();
     GateResult RunShaderLibraryPathCase();
     GateResult RunShaderSemanticRegistryCase();
+    GateResult RunShaderCompileBoundaryCase();
     GateResult RunTransformGraphCompositionCase();
     GateResult RunTransformGraphModelCase();
     GateResult RunUnifiedForwardSkeletonCase();

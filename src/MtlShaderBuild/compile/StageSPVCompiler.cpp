@@ -55,9 +55,10 @@ bool LoadCachedStage(
     if (!store || !shader)
         return false;
 
-    const std::string &glsl = shader->GetFinalGLSL();
+    const shader::ShaderSource &glsl = shader->GetFinalGLSL();
     const uint64 expected_digest =
-        ComputeGeneratedStageSourceDigest(glsl.data(), glsl.size());
+        ComputeGeneratedStageSourceDigest(
+            glsl.Data(), static_cast<size_t>(glsl.Length()));
     uint64 stored_digest = 0;
     if (expected_digest != 0
      && store->LoadStageSPV(key, cached_spv, &stored_digest)
@@ -239,15 +240,17 @@ bool FinalizeShaderBuildContext(
         const auto &link = build_spec->GetProgramLink();
         const uint64 mesh_source_digest =
             ComputeGeneratedStageSourceDigest(
-                mesh->GetFinalGLSL().data(), mesh->GetFinalGLSL().size());
+                mesh->GetFinalGLSL().Data(),
+                static_cast<size_t>(mesh->GetFinalGLSL().Length()));
         const uint64 fragment_source_digest =
             ComputeGeneratedStageSourceDigest(
-                fragment->GetFinalGLSL().data(),
-                fragment->GetFinalGLSL().size());
+                fragment->GetFinalGLSL().Data(),
+                static_cast<size_t>(fragment->GetFinalGLSL().Length()));
         if ((task && !task_cache_hit && !artifact_store->SaveStageSPV(
                 link.task_stage, task->GetSPVData(), task->GetSPVSize(),
                 ComputeGeneratedStageSourceDigest(
-                    task->GetFinalGLSL().data(), task->GetFinalGLSL().size())))
+                    task->GetFinalGLSL().Data(),
+                    static_cast<size_t>(task->GetFinalGLSL().Length()))))
          || (!mesh_cache_hit && !artifact_store->SaveStageSPV(
                 link.mesh_stage,
                 mesh->GetSPVData(),
@@ -269,23 +272,23 @@ bool FinalizeShaderBuildContext(
         // 生成的最终 GLSL 源随 SPV 一起落盘：与 stage SPV 缓存文件
         // 同样的主文件名（同目录，扩展名按 stage 定——.mesh/.frag），
         // 便于日后对照分析。Best-effort：失败只记日志，不阻断 shader 缓存。
-        const std::string &mesh_glsl = mesh->GetFinalGLSL();
+        const shader::ShaderSource &mesh_glsl = mesh->GetFinalGLSL();
         if (task && artifact_store->GetCacheMode() != ShaderCacheMode::ReadOnly
          && !artifact_store->SaveStageGLSL(link.task_stage,
-                                          task->GetFinalGLSL().data(),
-                                          task->GetFinalGLSL().size()))
+                                          task->GetFinalGLSL().Data(),
+                                          static_cast<size_t>(task->GetFinalGLSL().Length())))
             MLogWarningF(MtlShaderBuild,"[ShaderArtifactStore] failed to save Task GLSL source: {}",
                         ToU8String(link.task_stage.ToString()).c_str());
-        if (!mesh_glsl.empty())
+        if (!mesh_glsl.IsEmpty())
             artifact_store->SaveStageGLSL(link.mesh_stage,
-                                          mesh_glsl.data(),
-                                          mesh_glsl.size());
-        const std::string &fragment_glsl = fragment->GetFinalGLSL();
-        if (!fragment_glsl.empty())
+                                          mesh_glsl.Data(),
+                                          static_cast<size_t>(mesh_glsl.Length()));
+        const shader::ShaderSource &fragment_glsl = fragment->GetFinalGLSL();
+        if (!fragment_glsl.IsEmpty())
             artifact_store->SaveStageGLSL(
                 link.fragment_stage,
-                fragment_glsl.data(),
-                fragment_glsl.size());
+                fragment_glsl.Data(),
+                static_cast<size_t>(fragment_glsl.Length()));
     }
 
     return true;
@@ -499,9 +502,9 @@ ShaderBuildContext *CompileMaterialStages(
         task->SetFinalGLSL(config.fixed_task_source);
     }
     if (mesh)
-        mesh->SetFinalGLSL(std::string(config.fixed_mesh_source));
+        mesh->SetFinalGLSL(config.fixed_mesh_source);
     if (frag)
-        frag->SetFinalGLSL(std::string(config.fixed_fragment_source));
+        frag->SetFinalGLSL(config.fixed_fragment_source);
 
 
     // ── Step 6: 运行时数据行需求（编译期直判，唯一活信号）──
@@ -619,6 +622,44 @@ void DumpStageGLSL(const char *stage, const AnsiString &text)
     DumpStageGLSL(
         stage,
         std::string(text.c_str(), static_cast<size_t>(text.Length())));
+}
+
+void DumpStageGLSL(const char *stage, const shader::ShaderSource &text)
+{
+    if (!stage || text.IsEmpty())
+        return;
+
+    if (!ULRE_DEBUG_ON(ShaderGen))
+        return;
+
+    const OSString root = GetShaderCacheRootPath();
+    if (root.IsEmpty())
+        return;
+
+    filesystem::Path directory(root);
+    directory /= ToOSString("glsldump");
+    const OSString directory_path = directory.ToOSString();
+
+    if (!filesystem::IsDirectory(directory_path)
+     && !filesystem::MakePath(directory_path))
+        return;
+
+    static std::atomic<uint32_t> dump_seq{0};
+    const uint32_t seq = dump_seq.fetch_add(1);
+
+    std::string file_name = "ulre_dump_";
+    file_name += std::to_string(seq);
+    file_name += "_";
+    file_name += stage;
+    file_name += ".glsl";
+
+    filesystem::Path file_path(directory_path);
+    file_path /= ToOSString(file_name);
+
+    filesystem::SaveMemoryToFile(
+        file_path.ToOSString(),
+        text.Data(),
+        static_cast<int64>(text.Length()));
 }
 
 std::string BuildSamplerMacros(const std::vector<std::string> &sampler_names)

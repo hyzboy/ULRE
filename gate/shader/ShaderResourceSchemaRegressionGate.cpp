@@ -169,6 +169,7 @@ int main(const int argc, char **argv)
     if (run_interface) results.push_back(RunAddressOwnershipCase(false));
     if (run_interface) results.push_back(RunAddressOwnershipCase(true));
     if (run_glsl) results.push_back(RunVkEnumTextCase());
+    if (run_glsl) results.push_back(RunShaderCompileBoundaryCase());
     if (run_cache) results.push_back(RunComposedStageInterfaceCase());
     if (run_cache) results.push_back(RunResolvedStageCacheIdentityCase());
     if (run_cache) results.push_back(RunTaskStageCompilationCacheCase());

@@ -166,22 +166,21 @@ namespace
         }
 
         const auto &actual = actual_stage->GetFinalGLSL();
+        const AnsiString actual_text = actual.ToAnsiString();
         const uint64 actual_hash = mtl::HashFinalShaderSource(
-            actual.data(), actual.size());
-        const int version_count = CountText(
-            AnsiString(actual.c_str(), int64(actual.size())), "#version");
-        const int main_count = CountText(
-            AnsiString(actual.c_str(), int64(actual.size())), "void main(");
+            actual_text.c_str(), static_cast<size_t>(actual_text.Length()));
+        const int version_count = CountText(actual_text, "#version");
+        const int main_count = CountText(actual_text, "void main(");
 
         bool valid = true;
         if (actual_hash == 0 || version_count != 1 || main_count != 1
-         || actual.size() < 8
-         || actual.compare(0, 8, "#version") != 0)
+         || actual_text.Length() < 8
+         || !actual_text.StartsWith("#version"))
         {
             GLogError(
                 "[ShaderDocumentProductionRegression] fixture=%s stage=fragment "
                 "final text invariant failed: bytes=%d versions=%d mains=%d",
-                fixture, int(actual.size()), version_count, main_count);
+                fixture, actual_text.Length(), version_count, main_count);
             valid = false;
         }
 
@@ -215,7 +214,7 @@ namespace
 
         const auto &actual = actual_stage->GetFinalGLSL();
         const uint64 actual_hash = mtl::HashFinalShaderSource(
-            actual.data(), actual.size());
+            actual.Data(), static_cast<size_t>(actual.Length()));
         if (actual_hash == 0
          || stage_key.definition_hash != actual_hash)
         {
@@ -409,7 +408,7 @@ namespace
 
         const mtl::ShaderCreateInfo *generated_mesh =
             generated->GetStageShader(::hgl::render::ShaderStage::Mesh);
-        if (!generated_mesh || generated_mesh->GetFinalGLSL().empty())
+        if (!generated_mesh || generated_mesh->GetFinalGLSL().IsEmpty())
         {
             GLogError(
                 "[ShaderDocumentProductionRegression] fixture=%s has no baseline "
@@ -443,12 +442,10 @@ namespace
         }
 
         const bool source_matches =
-            std::strcmp(
-                generated_mesh->GetFinalGLSL().c_str(),
-                fixed_mesh->GetFinalGLSL().c_str()) == 0;
+            generated_mesh->GetFinalGLSL() == fixed_mesh->GetFinalGLSL();
         const uint64 fixed_source_hash = mtl::HashFinalShaderSource(
-            fixed_mesh->GetFinalGLSL().data(),
-            fixed_mesh->GetFinalGLSL().size());
+            fixed_mesh->GetFinalGLSL().Data(),
+            static_cast<size_t>(fixed_mesh->GetFinalGLSL().Length()));
         const bool key_matches_final_source =
             fixed->GetProgramLink().mesh_stage.definition_hash
                 == fixed_source_hash;
@@ -461,9 +458,9 @@ namespace
                 fixture.name,
                 source_matches ? 1 : 0,
                 static_cast<unsigned long long>(
-                    generated_mesh->GetFinalGLSL().size()),
+                    generated_mesh->GetFinalGLSL().Length()),
                 static_cast<unsigned long long>(
-                    fixed_mesh->GetFinalGLSL().size()),
+                    fixed_mesh->GetFinalGLSL().Length()),
                 key_matches_final_source ? 1 : 0);
             return false;
         }
@@ -598,8 +595,8 @@ namespace
             {
                 return WriteDumpSourceFile(
                     fixture.name, extension,
-                    stage.GetFinalGLSL().data(),
-                    int64(stage.GetFinalGLSL().size()));
+                    stage.GetFinalGLSL().Data(),
+                    int64(stage.GetFinalGLSL().Length()));
             };
             if (!dump_stage(*mesh, "mesh") || !dump_stage(*fragment, "frag"))
                 valid = false;
@@ -612,9 +609,11 @@ namespace
         }
         hgl::hash::FNV1aHasher64 source_hasher;
         source_hasher << mtl::HashFinalShaderSource(
-            mesh->GetFinalGLSL().data(), mesh->GetFinalGLSL().size())
+            mesh->GetFinalGLSL().Data(),
+            static_cast<size_t>(mesh->GetFinalGLSL().Length()))
                       << mtl::HashFinalShaderSource(
-            fragment->GetFinalGLSL().data(), fragment->GetFinalGLSL().size());
+            fragment->GetFinalGLSL().Data(),
+            static_cast<size_t>(fragment->GetFinalGLSL().Length()));
         if (metadata.program_key_digest != link.BuildKey().GetDigest()
          || metadata.generated_source_digest != uint64(source_hasher))
         {
@@ -733,7 +732,8 @@ namespace
         const mtl::ShaderCreateInfo *mesh =
             second->GetStageShader(::hgl::render::ShaderStage::Mesh);
         const uint64 mesh_source_digest = mtl::ComputeGeneratedStageSourceDigest(
-            mesh->GetFinalGLSL().data(), mesh->GetFinalGLSL().size());
+            mesh->GetFinalGLSL().Data(),
+            static_cast<size_t>(mesh->GetFinalGLSL().Length()));
         if (!store.SaveStageSPV(
                 second->GetProgramLink().mesh_stage,
                 mesh->GetSPVData(),

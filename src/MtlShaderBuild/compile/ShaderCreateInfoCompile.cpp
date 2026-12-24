@@ -17,7 +17,7 @@ namespace
 
 bool ShaderCreateInfo::CompileFinalGLSLToSPV()
 {
-    if(final_shader.empty())
+    if(final_shader.IsEmpty()||final_shader.ContainsNul())
         return(false);
 
     if(!CompileToSPV())
@@ -30,9 +30,15 @@ bool ShaderCreateInfo::CompileFinalGLSLToSPVWithDiagnostic(AnsiString &out_diagn
 {
     out_diagnostic.Clear();
 
-    if(final_shader.empty())
+    if(final_shader.IsEmpty())
     {
         out_diagnostic = "generated GLSL is empty";
+        return(false);
+    }
+
+    if(final_shader.ContainsNul())
+    {
+        out_diagnostic = "generated GLSL contains embedded NUL";
         return(false);
     }
 
@@ -53,7 +59,7 @@ bool ShaderCreateInfo::CompileToSPV()
         spv_data=nullptr;
     }
 
-    spv_data=::hgl::render::CompileShader(uint32_t(shader_stage),final_shader.c_str());
+    spv_data=::hgl::render::CompileShader(uint32_t(shader_stage),final_shader.View());
 
     if(!spv_data)
         return(false);
@@ -70,7 +76,7 @@ bool ShaderCreateInfo::CompileToSPVWithDiagnostic(AnsiString &out_diagnostic)
         spv_data=nullptr;
     }
 
-    spv_data=::hgl::render::CompileShader(uint32_t(shader_stage),final_shader.c_str(),&out_diagnostic);
+    spv_data=::hgl::render::CompileShader(uint32_t(shader_stage),final_shader.View(),&out_diagnostic);
 
     if(!spv_data)
         return(false);

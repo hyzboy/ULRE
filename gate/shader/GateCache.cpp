@@ -669,15 +669,15 @@ namespace gate
                     cached_vertex_spv,
                     sizeof(cached_vertex_spv),
                     mtl::ComputeGeneratedStageSourceDigest(
-                        lit_mesh->GetFinalGLSL().data(),
-                        lit_mesh->GetFinalGLSL().size()))
+                        lit_mesh->GetFinalGLSL().Data(),
+                        static_cast<size_t>(lit_mesh->GetFinalGLSL().Length())))
              || !hot_store.SaveStageSPV(
                     a.fragment_stage,
                     cached_fragment_spv,
                     sizeof(cached_fragment_spv),
                     mtl::ComputeGeneratedStageSourceDigest(
-                        lit_fragment->GetFinalGLSL().data(),
-                        lit_fragment->GetFinalGLSL().size()))
+                        lit_fragment->GetFinalGLSL().Data(),
+                        static_cast<size_t>(lit_fragment->GetFinalGLSL().Length())))
              || !hot_store.SaveProgramMetadata(
                     a,
                     lit_a->GetProgramArtifactMetadata()))

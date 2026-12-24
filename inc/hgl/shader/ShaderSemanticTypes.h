@@ -99,6 +99,16 @@ namespace hgl::shader
 
         bool Assign(const ShaderSourceView view) { return Assign(view.Data(), view.Length()); }
 
+        bool Assign(const char *text)
+        {
+            if (!text)
+            {
+                bytes_.Clear();
+                return false;
+            }
+            return Assign(text, detail::TextLength(text));
+        }
+
         void Clear() { bytes_.Clear(); }
         const char *Data() const { return bytes_.c_str(); }
         const char *c_str() const { return bytes_.c_str(); }

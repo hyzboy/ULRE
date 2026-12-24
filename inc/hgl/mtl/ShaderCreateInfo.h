@@ -7,8 +7,8 @@ namespace hgl::mtl {}
 #include <hgl/render/contracts/ShaderStageDef.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 #include<hgl/log/Log.h>
-#include<string>
 
 namespace hgl::render { struct SPVData; }
 
@@ -35,7 +35,7 @@ protected:
 
     ::hgl::render::ShaderStage shader_stage;                      ///<着色器阶段
 
-    std::string final_shader;
+    shader::ShaderSource final_shader;
 
     ::hgl::render::SPVData *spv_data;
     ValueArray<uint32> cached_spv_data;
@@ -57,9 +57,10 @@ public:
     /** 由生成器在安装接缝时装上；传 nullptr 即卸载。 */
     static void SetSPVReleaser(SPVReleaser releaser){spv_releaser=releaser;}
 
-    const std::string &GetFinalGLSL()const{return final_shader;}
-    void SetFinalGLSL(const std::string &glsl){final_shader=glsl;}
-    void SetFinalGLSL(const char *glsl){final_shader=glsl?glsl:"";}
+    const shader::ShaderSource &GetFinalGLSL()const{return final_shader;}
+    void SetFinalGLSL(const shader::ShaderSource &glsl){final_shader=glsl;}
+    void SetFinalGLSL(const shader::ShaderSourceView glsl){final_shader.Assign(glsl);}
+    void SetFinalGLSL(const char *glsl){final_shader.Assign(glsl);}
 
     bool CompileFinalGLSLToSPV();                ///< 直接编译 final_shader 到 SPV
 

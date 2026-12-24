@@ -76,8 +76,8 @@ namespace hgl::mtl
         const ShaderCreateInfo *task =
             build_spec.GetStageShader(::hgl::render::ShaderStage::Task);
         if (!vertex || !fragment
-         || vertex->GetFinalGLSL().empty()
-         || fragment->GetFinalGLSL().empty())
+         || vertex->GetFinalGLSL().IsEmpty()
+         || fragment->GetFinalGLSL().IsEmpty())
             return false;
 
         const ShaderLinkSpec &link =
@@ -88,17 +88,17 @@ namespace hgl::mtl
             != contract::GetShaderCompilerProfileHash(profile))
             return false;
         if (link.has_task_stage != (task != nullptr)
-         || (task && (task->GetFinalGLSL().empty()
+         || (task && (task->GetFinalGLSL().IsEmpty()
                    || link.task_stage.compiler_hash != contract::GetShaderCompilerProfileHash(profile))))
             return false;
 
         const uint64 source_digest = ComputeGeneratedSourceDigest(
-            vertex->GetFinalGLSL().data(),
-            vertex->GetFinalGLSL().size(),
-            fragment->GetFinalGLSL().data(),
-            fragment->GetFinalGLSL().size(),
-            task ? task->GetFinalGLSL().data() : nullptr,
-            task ? task->GetFinalGLSL().size() : 0);
+            vertex->GetFinalGLSL().Data(),
+            static_cast<size_t>(vertex->GetFinalGLSL().Length()),
+            fragment->GetFinalGLSL().Data(),
+            static_cast<size_t>(fragment->GetFinalGLSL().Length()),
+            task ? task->GetFinalGLSL().Data() : nullptr,
+            task ? static_cast<size_t>(task->GetFinalGLSL().Length()) : 0);
         if (source_digest == 0)
             return false;
 
