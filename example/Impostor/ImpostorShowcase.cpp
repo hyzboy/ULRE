@@ -272,7 +272,7 @@ private:
 
     AutoDelete<ImpostorBillboardBatch> batch_;
     AutoDelete<ImpostorLodController> lod_;
-    SharedPtr<ImpostorSnapshot> snapshot_;
+    uint64_t last_observed_snapshot_id_ = 0u;
     uint32_t batch_instance_ = UINT32_MAX;
     EntityID display_entity_id_{};
     ImpostorComponent *impostor_component_ = nullptr;
@@ -399,7 +399,7 @@ private:
             job_manager_->Shutdown();
             job_manager_ = nullptr;
         }
-        snapshot_ = SharedPtr<ImpostorSnapshot>();
+        last_observed_snapshot_id_ = 0u;
     }
 
     void EnsureEnvironment()
@@ -1121,14 +1121,15 @@ private:
         }
         if (component->load_state == ImpostorAssetLoadState::Ready)
         {
-            const SharedPtr<ImpostorSnapshot> published = system->GetSnapshot(display_entity_id_);
-            if (published && published->IsValid() && published != snapshot_)
+            const ImpostorObservation observation =
+                system->QueryObservation(display_entity_id_);
+            if (observation.snapshot_valid && observation.snapshot_id != 0u
+             && observation.snapshot_id != last_observed_snapshot_id_)
             {
-                snapshot_ = published;
-                GLogInfo(u8"[ImpostorShowcase] Impostor 显示就绪 layers=%d bounds=(%.3f,%.3f,%.3f)-(%.3f,%.3f,%.3f)",
-                         snapshot_->layout.views.GetCount(),
-                         snapshot_->bounds.min.x, snapshot_->bounds.min.y, snapshot_->bounds.min.z,
-                         snapshot_->bounds.max.x, snapshot_->bounds.max.y, snapshot_->bounds.max.z);
+                last_observed_snapshot_id_ = observation.snapshot_id;
+                GLogInfo(u8"[ImpostorShowcase] Impostor 显示就绪 layers=%u ready_views=%u snapshot=%llu",
+                         observation.layer_count, observation.ready_view_count,
+                         static_cast<unsigned long long>(observation.snapshot_id));
             }
         }
     }
@@ -1142,18 +1143,18 @@ private:
 
         if (mode_ != ShowMode::Live)
         {
-            const ImpostorBillboardBatch::InstanceState *state =
-                system->GetComponentInstanceState(display_entity_id_);
-            if (!state)
+            const ImpostorObservation observation =
+                system->QueryObservation(display_entity_id_);
+            if (!observation.bound)
                 return;
-            if (state->quad.draw_billboard)
+            if (observation.draw_billboard)
             {
-                if (!state->quad.selection.in_domain && !outside_logged_)
+                if (!observation.view_in_domain && !outside_logged_)
                 {
                     outside_logged_ = true;
                     GLogWarning(u8"[ImpostorShowcase] 观察方向超出采样范围：使用最近边缘视角近似（IMP_OUTSIDE=nearest）");
                 }
-                else if (state->quad.selection.in_domain)
+                else if (observation.view_in_domain)
                     outside_logged_ = false;
             }
             else if (!outside_logged_)
@@ -1283,16 +1284,15 @@ private:
             }
         }
 
-        const SharedPtr<ImpostorSnapshot> published = system->GetSnapshot(display_entity_id_);
-        if (published && published->IsValid())
-            snapshot_ = published;
-        if (!snapshot_ || !snapshot_->IsValid())
+        const ImpostorObservation observation =
+            system->QueryObservation(display_entity_id_);
+        if (!observation.mounted || !observation.bound || !observation.snapshot_valid)
         {
             reason = "快照尚不可用或无效";
             return SelfCheckReadiness::Waiting;
         }
 
-        const uint32_t snapshot_layers = static_cast<uint32_t>(snapshot_->layout.views.GetCount());
+        const uint32_t snapshot_layers = observation.layer_count;
         if (layer_count_ == 0u || snapshot_layers != layer_count_)
         {
             reason = AnsiString("快照层数与目标布局不一致 layers=")
@@ -1301,7 +1301,7 @@ private:
             return SelfCheckReadiness::Failed;
         }
 
-        const uint32_t ready_views = snapshot_->GetReadyViewCount();
+        const uint32_t ready_views = observation.ready_view_count;
         if (spec_.strategy != ImpostorGenerationStrategy::OnDemand && ready_views != layer_count_)
         {
             reason = AnsiString("快照视图仅部分就绪 ready=")
@@ -1315,42 +1315,35 @@ private:
             return SelfCheckReadiness::Waiting;
         }
 
-        ImpostorBillboardBatch *batch = system->GetBatch(display_entity_id_);
-        const ImpostorBillboardBatch::InstanceState *state =
-            system->GetComponentInstanceState(display_entity_id_);
-        if (!batch || !batch->IsValid() || !state)
+        if (!observation.batch_valid || !observation.active)
         {
             reason = "Impostor 显示批次/实例行尚未建立";
             return SelfCheckReadiness::Waiting;
         }
-        if (static_cast<const ImpostorSnapshot *>(batch->GetSnapshot())
-            != static_cast<const ImpostorSnapshot *>(snapshot_))
+        if (observation.batch_snapshot_id != observation.snapshot_id)
         {
             reason = "显示批次快照与最新快照不一致";
             return SelfCheckReadiness::Waiting;
         }
-        if (!state->quad.draw_billboard)
+        if (!observation.draw_billboard)
         {
             reason = AnsiString("当前方向未绘制 Billboard fallback=")
-                + (state->fallback_to_model ? "1" : "0")
-                + " reason=" + ReasonName(state->reason);
+                + (observation.fallback_to_model ? "1" : "0")
+                + " reason=" + ReasonName(observation.reason);
             return SelfCheckReadiness::Waiting;
         }
-        if (state->quad.layer >= snapshot_layers || !snapshot_->IsViewReady(state->quad.layer))
+        if (observation.selected_layer >= snapshot_layers
+         || !observation.selected_view_ready)
         {
-            reason = AnsiString("选中视图尚未就绪 layer=") + AnsiString::numberOf(state->quad.layer)
+            reason = AnsiString("选中视图尚未就绪 layer=")
+                + AnsiString::numberOf(observation.selected_layer)
                 + "/" + AnsiString::numberOf(snapshot_layers);
             return SelfCheckReadiness::Waiting;
         }
-        for (uint32_t i = 0u; i < state->quad.blend_count && i < 3u; ++i)
+        if (!observation.blend_views_ready)
         {
-            const uint32_t layer = state->quad.blend_layers[i];
-            if (layer >= snapshot_layers || !snapshot_->IsViewReady(layer))
-            {
-                reason = AnsiString("混合视图尚未就绪 layer=") + AnsiString::numberOf(layer)
-                    + "/" + AnsiString::numberOf(snapshot_layers);
-                return SelfCheckReadiness::Waiting;
-            }
+            reason = "混合视图尚未就绪";
+            return SelfCheckReadiness::Waiting;
         }
 
         if (mode_ == ShowMode::Live)
@@ -1368,7 +1361,7 @@ private:
         }
 
         selfcheck_ready_views_ = ready_views;
-        selfcheck_selected_layer_ = state->quad.layer;
+        selfcheck_selected_layer_ = observation.selected_layer;
         return SelfCheckReadiness::Ready;
     }
 
@@ -1404,10 +1397,11 @@ private:
         {
             selfcheck_ready_frame_ = frame;
             ImpostorComponentSystem *system = GetImpostorComponentSystem();
-            ImpostorBillboardBatch *batch = system ? system->GetBatch(display_entity_id_) : nullptr;
-            GLogInfo(u8"[IMPSELF] 目标就绪 frame=%u layers=%u ready_views=%u batch=%u instance=0 layer=%u draw_billboard=1",
+            const ImpostorObservation observation = system
+                ? system->QueryObservation(display_entity_id_) : ImpostorObservation{};
+            GLogInfo(u8"[IMPSELF] 目标就绪 frame=%u layers=%u ready_views=%u group=%llu layer=%u draw_billboard=1",
                      frame, layer_count_, selfcheck_ready_views_,
-                     batch ? batch->GetBatchIndex() : UINT32_MAX,
+                     static_cast<unsigned long long>(observation.batch_group_id),
                      selfcheck_selected_layer_);
         }
 
@@ -1430,7 +1424,7 @@ private:
 
     void PerformExport()
     {
-        if (!export_requested_ || export_done_ || !snapshot_ || !snapshot_->IsValid())
+        if (!export_requested_ || export_done_)
             return;
         export_done_ = true;
 
@@ -1455,7 +1449,7 @@ private:
         options.write_tga = true;
         options.overwrite_existing = false;
         ImpostorExportResult result;
-        if (!ExportImpostorCapture(*snapshot_, capture, options, result))
+        if (!ExportImpostorCapture(capture, options, result))
         {
             GLogError(u8"[ImpostorShowcase] 导出失败 reason=%s message=%s",
                       GetImpostorExportReasonName(result.reason), result.message.c_str());
@@ -1615,8 +1609,14 @@ public:
             PollImpostorComponent();
             UpdateImpostorDiagnostics();
         }
-        if (export_requested_ && !export_done_ && snapshot_ && !forest_mode_)
-            PerformExport();
+        if (export_requested_ && !export_done_ && !forest_mode_)
+        {
+            ImpostorComponentSystem *system = GetImpostorComponentSystem();
+            const ImpostorObservation observation = system
+                ? system->QueryObservation(display_entity_id_) : ImpostorObservation{};
+            if (observation.snapshot_valid)
+                PerformExport();
+        }
     }
 
     void OnTick(double) override

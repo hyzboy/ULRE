@@ -978,10 +978,18 @@ namespace
 
         ImpostorComponentBuildSystem *build = world->GetSystem<ImpostorComponentBuildSystem>().get();
         ImpostorComponentSystem *shared = build ? build->GetComponentSystem() : nullptr;
+        const ImpostorObservation shared_ob1 = shared ? shared->QueryObservation(e1id) : ImpostorObservation{};
+        const ImpostorObservation shared_ob2 = shared ? shared->QueryObservation(e2id) : ImpostorObservation{};
         ok = Check(shared && shared->GetBindingCount() == 2u
                 && shared->GetSharedAssetGroupCount() == 1u
-                && shared->GetBatch(e1id) && shared->GetBatch(e1id) == shared->GetBatch(e2id)
-                && shared->GetBatch(e1id)->GetInstanceCount() >= 2u,
+                && shared_ob1.bound && shared_ob2.bound
+                && shared_ob1.asset_group_id != 0u
+                && shared_ob1.asset_group_id == shared_ob2.asset_group_id
+                && shared_ob1.batch_group_id != 0u
+                && shared_ob1.batch_group_id == shared_ob2.batch_group_id
+                && shared_ob1.batch_instance_count >= 2u
+                && shared_ob1.snapshot_id != 0u
+                && shared_ob1.batch_snapshot_id == shared_ob1.snapshot_id,
                    "entities sharing URI share one loader/snapshot/batch group") && ok;
         if (!ok)
             return false;
@@ -1011,16 +1019,23 @@ namespace
         c1->missing_policy = ImpostorMissingViewPolicy::NearestReadyWithinAngle;
         c1->missing_max_angle_deg = 20.0f;
         ok = Check(tick_until(c1, c2), "policy split components remain displayed") && ok;
+        const ImpostorObservation split_ob1 = shared->QueryObservation(e1id);
+        const ImpostorObservation split_ob2 = shared->QueryObservation(e2id);
         ok = Check(shared->GetBindingCount() == 2u
                 && shared->GetSharedAssetGroupCount() == 1u
-                && shared->GetBatch(e1id) && shared->GetBatch(e2id)
-                && shared->GetBatch(e1id) != shared->GetBatch(e2id),
+                && split_ob1.bound && split_ob2.bound
+                && split_ob1.asset_group_id == split_ob2.asset_group_id
+                && split_ob1.batch_group_id != 0u && split_ob2.batch_group_id != 0u
+                && split_ob1.batch_group_id != split_ob2.batch_group_id,
                    "same URI with different missing policy uses separate batches, one asset group") && ok;
         c1->missing_policy = ImpostorMissingViewPolicy::FallbackToModel;
         c1->missing_max_angle_deg = 35.0f;
         ok = Check(tick_until(c1, c2), "policy restore components remain displayed") && ok;
+        const ImpostorObservation restored_ob1 = shared->QueryObservation(e1id);
+        const ImpostorObservation restored_ob2 = shared->QueryObservation(e2id);
         ok = Check(shared->GetSharedAssetGroupCount() == 1u
-                && shared->GetBatch(e1id) && shared->GetBatch(e1id) == shared->GetBatch(e2id),
+                && restored_ob1.batch_group_id != 0u
+                && restored_ob1.batch_group_id == restored_ob2.batch_group_id,
                    "restoring missing policy returns entities to the shared batch") && ok;
 
         // Hidden ancestor filters presentation without releasing binding or load state.
@@ -1049,14 +1064,15 @@ namespace
         c2->SetAsset("imp:pack(impgpu):imp/anchor");
         c2->visible = false;
         ok = Check(tick_until(c2, nullptr), "rebound anchor component converges") && ok;
-        ImpostorBillboardBatch *anchor_batch = shared->GetBatch(e2id);
-        const auto *anchor_state = anchor_batch ? anchor_batch->GetViewInstanceState(0u, 0u) : nullptr;
+        const ImpostorObservation anchor_obs = shared->QueryObservation(e2id);
+        const ImpostorObservation peer_obs = shared->QueryObservation(e1id);
         ok = Check(shared->GetSharedAssetGroupCount() == 2u
-                && anchor_batch && anchor_batch != shared->GetBatch(e1id)
-                && anchor_state && anchor_state->quad.draw_billboard
-                && std::fabs(anchor_state->quad.world_center.x) <= 1.0e-3f
-                && std::fabs(anchor_state->quad.world_center.y + 1.2f) <= 1.0e-3f
-                && std::fabs(anchor_state->quad.world_center.z) <= 1.0e-3f,
+                && anchor_obs.bound && anchor_obs.batch_group_id != 0u
+                && anchor_obs.batch_group_id != peer_obs.batch_group_id
+                && anchor_obs.draw_billboard
+                && std::fabs(anchor_obs.world_center.x) <= 1.0e-3f
+                && std::fabs(anchor_obs.world_center.y + 1.2f) <= 1.0e-3f
+                && std::fabs(anchor_obs.world_center.z) <= 1.0e-3f,
                    "URI rebind selects anchor asset and applies non-centre anchor") && ok;
         if (ok)
         {
@@ -1086,16 +1102,21 @@ namespace
         // Removing the rebound entity retires its slot/group; its peer stays visible.
         world->DestroyEntity(e2id);
         ok = Check(step(), "render after removing component entity") && ok;
+        const ImpostorObservation removed_obs = shared->QueryObservation(e2id);
+        const ImpostorObservation peer_after_obs = shared->QueryObservation(e1id);
         ok = Check(shared->GetBindingCount() == 1u
                 && shared->GetSharedAssetGroupCount() == 1u
-                && shared->GetBatch(e2id) == nullptr
-                && shared->GetBatch(e1id) != nullptr
+                && !removed_obs.mounted && !removed_obs.bound
+                && removed_obs.batch_group_id == 0u
+                && peer_after_obs.bound && peer_after_obs.ready
                 && c1->visible && c1->load_state == ImpostorAssetLoadState::Ready,
                    "entity removal retires unshared asset group and keeps peer display") && ok;
         world->DestroyEntity(e1id);
         (void)step();
+        const ImpostorObservation gone_obs = shared->QueryObservation(e1id);
         ok = Check(shared->GetBindingCount() == 0u
-                && shared->GetSharedAssetGroupCount() == 0u,
+                && shared->GetSharedAssetGroupCount() == 0u
+                && !gone_obs.bound && gone_obs.batch_group_id == 0u,
                    "removing last entity releases shared batch/loader") && ok;
 
         // Generated source: invalid spec fails closed with reason; valid shared
@@ -1168,8 +1189,15 @@ namespace
                 c3->generate_views_per_step = 1u;
                 c4->generate_views_per_step = 1u;
                 ok = Check(tick_until(c3, c4), "shared generated components converge and display") && ok;
+                const ImpostorObservation gen_ob3 = shared->QueryObservation(e3id);
+                const ImpostorObservation gen_ob4 = shared->QueryObservation(e4id);
                 ok = Check(shared->GetSharedAssetGroupCount() == 1u
-                        && shared->GetBatch(e3id) && shared->GetBatch(e3id) == shared->GetBatch(e4id)
+                        && gen_ob3.bound && gen_ob4.bound
+                        && gen_ob3.asset_group_id != 0u
+                        && gen_ob3.asset_group_id == gen_ob4.asset_group_id
+                        && gen_ob3.batch_group_id != 0u
+                        && gen_ob3.batch_group_id == gen_ob4.batch_group_id
+                        && gen_ob3.layer_count == 2u && gen_ob3.ready_view_count > 0u
                         && c3->total_view_count == 2u && c3->ready_view_count > 0u
                         && c3->load_state == ImpostorAssetLoadState::Ready,
                            "generated source dedups per shared request and tracks view counts") && ok;
@@ -1177,9 +1205,10 @@ namespace
             world->DestroyEntity(e4id);
             world->DestroyEntity(e3id);
             (void)step();
+            const ImpostorObservation gen_gone_obs = shared->QueryObservation(e3id);
             ok = Check(shared->GetBindingCount() == 0u
                     && shared->GetSharedAssetGroupCount() == 0u
-                    && shared->GetBatch(e3id) == nullptr
+                    && !gen_gone_obs.bound && gen_gone_obs.batch_group_id == 0u
                     && (!coordinator || coordinator->GetSubscriptionCount() == subscriptions_before),
                        "generated source unload releases binding, batch and subscription") && ok;
         }

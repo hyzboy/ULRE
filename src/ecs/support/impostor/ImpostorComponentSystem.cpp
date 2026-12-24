@@ -151,7 +151,10 @@ namespace hgl::ecs
             return existing;
         AssetGroup *group = groups_.Create();
         if (group)
+        {
+            group->group_id = next_group_id_++;
             group->key = source;
+        }
         return group;
     }
 
@@ -264,6 +267,7 @@ namespace hgl::ecs
         BatchGroup *group = batch_groups_.Create();
         if (!group)
             return nullptr;
+        group->group_id = next_group_id_++;
         group->asset = asset;
         group->snapshot = snapshot;
         group->missing_policy = policy;
@@ -936,41 +940,148 @@ namespace hgl::ecs
         return static_cast<uint32_t>(bindings_.GetCount());
     }
 
-    ImpostorBillboardBatch *ImpostorComponentSystem::GetBatch(const EntityID entity) const
-    {
-        for (int i = 0; i < bindings_.GetCount(); ++i)
-            if (bindings_[i]->identity.entity == entity && ResolveComponent(bindings_[i]->identity))
-                return bindings_[i]->batch_group ? bindings_[i]->batch_group->batch : nullptr;
-        return nullptr;
-    }
-
-    SharedPtr<scene::impostor::ImpostorSnapshot> ImpostorComponentSystem::GetSnapshot(
+    ImpostorObservation ImpostorComponentSystem::QueryObservation(
         const EntityID entity) const
     {
-        for (int i = 0; i < bindings_.GetCount(); ++i)
-            if (bindings_[i]->identity.entity == entity && ResolveComponent(bindings_[i]->identity))
-                return bindings_[i]->asset ? bindings_[i]->asset->snapshot
-                                           : SharedPtr<scene::impostor::ImpostorSnapshot>();
-        return SharedPtr<scene::impostor::ImpostorSnapshot>();
-    }
+        ImpostorObservation out{};
+        out.entity = entity;
+        out.shared_asset_group_count = static_cast<uint32_t>(groups_.GetCount());
+        if (!world_)
+            return out;
 
-    const ImpostorBillboardBatch::InstanceState *
-    ImpostorComponentSystem::GetComponentInstanceState(const EntityID entity) const
-    {
+        Entity *world_entity = world_->GetEntity(entity);
+        if (!world_entity)
+            return out;
+        ImpostorComponent *component = world_->GetComponentByRow<ImpostorComponent>(
+            world_entity->GetComponentRow(ComponentType::Impostor));
+        if (!component)
+            return out;
+
+        const ComponentRow::Identity identity = component->GetIdentity(ComponentType::Impostor);
+        if (!identity.IsValid() || !ResolveComponent(identity))
+            return out;
+
+        out.mounted = true;
+        out.enabled = component->enabled;
+        out.visible = component->visible;
+        out.source_kind = component->source_kind;
+        out.outside_policy = component->outside_policy;
+        out.missing_policy = component->missing_policy;
+        out.missing_max_angle_deg = component->missing_max_angle_deg;
+        out.load_state = component->load_state;
+        out.reason = component->reason;
+        out.ready_channel_count = component->ready_channel_count;
+        out.required_channel_count = component->required_channel_count;
+        out.layer_count = component->total_view_count;
+        out.ready_view_count = component->ready_view_count;
+        out.lod_enabled = component->lod_enabled;
+        out.lod_impostor_selected = component->lod_impostor_selected;
+        out.lod_model_color_visible = component->lod_model_color_visible;
+        out.lod_model_shadow_visible = component->lod_model_shadow_visible;
+        out.lod_screen_ratio = component->lod_screen_ratio;
+        out.lod_crossfade_alpha = component->lod_crossfade_alpha;
+        out.lod_in_hysteresis_band = component->lod_in_hysteresis_band;
+        out.lod_outside_domain = component->lod_outside_domain;
+
+        const Binding *binding = nullptr;
         for (int i = 0; i < bindings_.GetCount(); ++i)
         {
-            const Binding *binding = bindings_[i];
-            if (!binding || binding->identity.entity != entity
-             || !ResolveComponent(binding->identity))
-                continue;
-            BatchGroup *group = binding->batch_group;
-            if (!group || !group->batch || !group->batch->IsValid()
-             || !binding->active || binding->instance == UINT32_MAX
-             || binding->instance >= group->capacity)
-                return nullptr;
-            return group->batch->GetViewInstanceState(0u, binding->instance);
+            if (bindings_[i] && bindings_[i]->identity == identity)
+            {
+                binding = bindings_[i];
+                break;
+            }
         }
-        return nullptr;
+        if (!binding)
+            return out;
+
+        out.bound = true;
+        out.active = binding->active;
+        const AssetGroup *asset = binding->asset;
+        const BatchGroup *group = binding->batch_group;
+
+        if (asset)
+        {
+            out.asset_group_id = asset->group_id;
+            const bool valid_snapshot = asset->snapshot && asset->snapshot->IsValid();
+            out.snapshot_valid = valid_snapshot;
+            if (valid_snapshot)
+            {
+                out.snapshot_id = asset->snapshot->snapshot_id;
+                out.layer_count = static_cast<uint32_t>(asset->snapshot->layout.views.GetCount());
+                out.ready_view_count = asset->snapshot->GetReadyViewCount();
+            }
+            for (int i = 0; i < bindings_.GetCount(); ++i)
+            {
+                if (bindings_[i] && bindings_[i]->asset == asset)
+                    ++out.asset_group_member_count;
+            }
+        }
+
+        const scene::impostor::ImpostorSnapshot *observed_snapshot = nullptr;
+        if (group)
+        {
+            out.batch_group_id = group->group_id;
+            observed_snapshot = group->snapshot.get();
+            if (observed_snapshot && observed_snapshot->IsValid())
+                out.batch_snapshot_id = observed_snapshot->snapshot_id;
+            for (int i = 0; i < bindings_.GetCount(); ++i)
+            {
+                if (bindings_[i] && bindings_[i]->batch_group == group)
+                    ++out.batch_group_member_count;
+            }
+            if (group->batch && group->batch->IsValid())
+            {
+                out.batch_valid = true;
+                out.batch_instance_count = group->batch->GetInstanceCount();
+                if (binding->instance != UINT32_MAX && binding->instance < group->capacity)
+                {
+                    const uint32_t bound_view = group->batch->GetBoundView();
+                    const uint32_t view_index = bound_view < group->batch->GetViewCount()
+                        ? bound_view : 0u;
+                    const ImpostorBillboardBatch::InstanceState *state =
+                        group->batch->GetViewInstanceState(view_index, binding->instance);
+                    if (state)
+                    {
+                        out.draw_billboard = state->quad.draw_billboard;
+                        out.fallback_to_model = state->fallback_to_model;
+                        out.view_in_domain = state->quad.selection.in_domain;
+                        out.selected_layer = state->quad.layer;
+                        out.blend_count = state->quad.blend_count;
+                        for (uint32_t i = 0u; i < 3u; ++i)
+                        {
+                            out.blend_layers[i] = state->quad.blend_layers[i];
+                            out.blend_weights[i] = state->quad.blend_weights[i];
+                        }
+                        out.world_center = state->quad.world_center;
+                        if (state->reason != scene::impostor::ImpostorStatusReason::None)
+                            out.reason = state->reason;
+                    }
+                }
+            }
+        }
+
+        if (observed_snapshot && observed_snapshot->IsValid())
+        {
+            const uint32_t layer_count =
+                static_cast<uint32_t>(observed_snapshot->layout.views.GetCount());
+            out.layer_count = layer_count;
+            out.selected_view_ready = out.selected_layer < layer_count
+                && observed_snapshot->IsViewReady(out.selected_layer);
+            out.blend_views_ready = out.blend_count <= 3u;
+            for (uint32_t i = 0u; i < out.blend_count && i < 3u; ++i)
+            {
+                const uint32_t layer = out.blend_layers[i];
+                if (layer >= layer_count || !observed_snapshot->IsViewReady(layer))
+                    out.blend_views_ready = false;
+            }
+        }
+
+        out.ready = out.enabled && out.active && out.load_state ==
+                scene::impostor::ImpostorAssetLoadState::Ready
+            && out.snapshot_valid && out.batch_valid
+            && out.snapshot_id != 0u && out.batch_snapshot_id == out.snapshot_id;
+        return out;
     }
 
     ImpostorComponentBuildSystem::ImpostorComponentBuildSystem(const AnsiString &name)

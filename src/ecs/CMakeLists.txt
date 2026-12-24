@@ -773,6 +773,7 @@ add_ecs_test(TestSplineLocalCache tests/TestSplineLocalCache.cpp)
 add_ecs_test(TestSplineInstanceBinding tests/TestSplineInstanceBinding.cpp)
 add_ecs_test(TestSplineCollisionHull tests/TestSplineCollisionHull.cpp)
 add_ecs_test(TestInstanceWorldPolicy tests/TestInstanceWorldPolicy.cpp)
+add_ecs_test(TestImpostorObservationContract tests/TestImpostorObservationContract.cpp)
 add_ecs_test(TestDynamicMeshComponent tests/TestDynamicMeshComponent.cpp)
 add_ecs_test(TestDynamicMeshMountPublication tests/TestDynamicMeshMountPublication.cpp)
 add_ecs_test(TestWorldDomainQuery tests/TestWorldDomainQuery.cpp)
@@ -1934,6 +1935,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestInstanceWorldPolicy
         PROPERTIES LABELS "ecs;render;instance;policy;fast" TIMEOUT 60)
+
+    add_test(
+        NAME TestImpostorObservationContract
+        COMMAND TestImpostorObservationContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorObservationContract
+        PROPERTIES LABELS "ecs;render;impostor;contract;fast" TIMEOUT 60)
 
     add_test(
         NAME TestSplineMeshGPU

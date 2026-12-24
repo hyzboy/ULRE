@@ -16,6 +16,66 @@ namespace hgl::ecs
     class InstanceRenderPipeline;
     struct ImpostorComponent;
 
+    /// Read-only, value-based observation of one Impostor entity/view.
+    /// Carries opaque group identities, readiness, selected/blended layers and LOD
+    /// presentation values; exposes no batch pointer, internal pointer or snapshot handle.
+    struct ImpostorObservation
+    {
+        EntityID entity{};
+        bool mounted = false;
+        bool bound = false;
+        bool active = false;
+        bool enabled = false;
+        bool visible = false;
+        bool ready = false;
+        bool snapshot_valid = false;
+        bool batch_valid = false;
+        bool draw_billboard = false;
+        bool fallback_to_model = true;
+        bool view_in_domain = false;
+        bool selected_view_ready = false;
+        bool blend_views_ready = false;
+
+        uint64_t snapshot_id = 0u;
+        uint64_t batch_snapshot_id = 0u;
+        uint64_t asset_group_id = 0u;
+        uint64_t batch_group_id = 0u;
+        uint32_t shared_asset_group_count = 0u;
+        uint32_t asset_group_member_count = 0u;
+        uint32_t batch_group_member_count = 0u;
+        uint32_t batch_instance_count = 0u;
+
+        uint32_t layer_count = 0u;
+        uint32_t ready_view_count = 0u;
+        uint32_t ready_channel_count = 0u;
+        uint32_t required_channel_count = 0u;
+        ImpostorSourceKind source_kind = ImpostorSourceKind::Baked;
+        scene::impostor::ImpostorAssetLoadState load_state =
+            scene::impostor::ImpostorAssetLoadState::Idle;
+        scene::impostor::ImpostorStatusReason reason =
+            scene::impostor::ImpostorStatusReason::ResourceNotReady;
+        scene::impostor::ImpostorOutsidePolicy outside_policy =
+            scene::impostor::ImpostorOutsidePolicy::FallbackToModel;
+        scene::impostor::ImpostorMissingViewPolicy missing_policy =
+            scene::impostor::ImpostorMissingViewPolicy::FallbackToModel;
+        float missing_max_angle_deg = 0.0f;
+
+        uint32_t selected_layer = 0u;
+        uint32_t blend_count = 0u;
+        uint32_t blend_layers[3] = { 0u, 0u, 0u };
+        float blend_weights[3] = { 1.0f, 0.0f, 0.0f };
+        glm::vec3 world_center{ 0.0f };
+
+        bool lod_enabled = false;
+        bool lod_impostor_selected = false;
+        bool lod_model_color_visible = true;
+        bool lod_model_shadow_visible = true;
+        float lod_screen_ratio = 0.0f;
+        float lod_crossfade_alpha = 0.0f;
+        bool lod_in_hysteresis_band = false;
+        bool lod_outside_domain = false;
+    };
+
     /// 自动管理 ImpostorComponent 的加载、资产绑定、实体变换及安全释放。
     /// 主线程更新；GraphicsContext、InstanceRenderPipeline 必须比系统活得久。
     class ImpostorComponentSystem final
@@ -46,11 +106,8 @@ namespace hgl::ecs
         /// 释放全部绑定；组件保留为 Idle，可之后再次 Refresh。
         void Clear();
         uint32_t GetBindingCount() const;
-        ImpostorBillboardBatch *GetBatch(const EntityID entity) const;
-        /// 只读诊断/导出用的已发布快照引用；不创建批次，不暴露写入口。
-        SharedPtr<scene::impostor::ImpostorSnapshot> GetSnapshot(const EntityID entity) const;
-        /// 只读诊断：当前绑定实例的视图状态（未显示/未绑定时为空）。
-        const ImpostorBillboardBatch::InstanceState *GetComponentInstanceState(const EntityID entity) const;
+        /// Value-only observation by entity; never exposes batch/snapshot/internal pointers.
+        ImpostorObservation QueryObservation(EntityID entity) const;
         /// 同一资产的实体共享一个 loader/snapshot/batch 组。
         uint32_t GetSharedAssetGroupCount() const { return static_cast<uint32_t>(groups_.GetCount()); }
 
@@ -79,6 +136,7 @@ namespace hgl::ecs
         /// 受管源键：同源共享 loader 或协调器订阅、预算与已发布快照。
         struct AssetGroup
         {
+            uint64_t group_id = 0u;
             SourceKey key;
             SharedPtr<scene::impostor::ImpostorAssetLoader> loader;
             SharedPtr<scene::impostor::ImpostorSnapshot> snapshot;
@@ -91,6 +149,7 @@ namespace hgl::ecs
         /// 批级键：资产快照版本 + 材质 + missing 策略与已校验角度；outside_policy 保持逐实例。
         struct BatchGroup
         {
+            uint64_t group_id = 0u;
             AssetGroup *asset = nullptr;
             SharedPtr<scene::impostor::ImpostorSnapshot> snapshot;
             scene::impostor::ImpostorMissingViewPolicy missing_policy =
@@ -148,6 +207,7 @@ namespace hgl::ecs
         scene::GraphicsContext *graphics_ = nullptr;
         InstanceRenderPipeline *pipeline_ = nullptr;
         uint64_t producer_domain_ = 0u;
+        uint64_t next_group_id_ = 1u;
         ManagedArray<AssetGroup> groups_;
         ManagedArray<BatchGroup> batch_groups_;
         ManagedArray<Binding> bindings_;
