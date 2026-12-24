@@ -56,6 +56,7 @@ namespace
     constexpr const char *kGeoBytes = "HELLO-GEO-FB";
     constexpr const char *kRawFile  = "data/raw.bin";
     constexpr const char *kRawBytes = "RAWBYTES";
+    constexpr const char *kUnicodeGeoBytes = "UNICODE-GEO-FB";
 
     bool WriteFile(const OSString &path, const char *text)
     {
@@ -92,8 +93,13 @@ namespace
             return false;
         }
 
+        OSString unicode_file_path = ToOSString(kTempRoot);
+        unicode_file_path += OS_TEXT("/");
+        unicode_file_path += ToOSString(u8"models/中文英雄.geo.fb");
+
         return WriteFile(PackPath(kGeoFile), kGeoBytes)
-            && WriteFile(PackPath(kRawFile), kRawBytes);
+            && WriteFile(PackPath(kRawFile), kRawBytes)
+            && WriteFile(unicode_file_path, kUnicodeGeoBytes);
     }
 
     OSString MakeURI(const OSString &target)
@@ -261,6 +267,28 @@ int main()
                                                escaped_path)
                   && escaped_path.IsEmpty(),
               "挂载内 .. 越界目标必须拒绝");
+
+        const OSString unicode_target = ToOSString(u8"models/中文英雄");
+        const OSString unicode_suffix = ToOSString(u8"models/中文英雄.geo.fb");
+        OSString unicode_path;
+
+        Check(scene::ResolveAssetPhysicalPath(MakeURI(unicode_target),
+                                              asset::AssetType::Geometry,
+                                              unicode_path)
+                  && ToU8String(unicode_path).EndsWith(ToU8String(unicode_suffix))
+                  && filesystem::FileExist(unicode_path),
+              "Unicode 挂载逻辑路径经索引解析到真实文件");
+
+        OSString cwd;
+        OSString absolute_raw_path;
+
+        Check(filesystem::GetCurrentPath(cwd)
+                  && scene::ResolveAssetPhysicalPath(
+                         filesystem::JoinPathWithFilename(
+                             cwd, OS_TEXT("build/test_packbytes/data/raw.bin")),
+                         absolute_raw_path)
+                  && filesystem::FileExist(absolute_raw_path),
+              "裸绝对盘符路径经 URI 分派后仍可定位原始文件");
     }
 
     // ── 2. id 身份寻址反查 + 挂载根查询 ───────────────────────────────────
@@ -341,6 +369,23 @@ int main()
                   "原始素材字节必须逐字节相等");
 
             delete raw;
+        }
+
+        Recorder *unicode = RunOneRead(manager, MakeURI(ToOSString(u8"models/中文英雄")),
+                                      asset::AssetType::Geometry);
+
+        Check(unicode != nullptr, "Unicode 挂载资产取流必须能取回回调");
+
+        if (unicode)
+        {
+            Check(unicode->loaded && !unicode->failed,
+                  "Unicode 挂载资产必须成功取流");
+            Check(unicode->bytes.GetCount() == static_cast<int>(strlen(kUnicodeGeoBytes))
+                      && memcmp(unicode->bytes.GetData(), kUnicodeGeoBytes,
+                                unicode->bytes.GetCount()) == 0,
+                  "Unicode 挂载资产字节必须逐字节相等");
+
+            delete unicode;
         }
 
         Recorder *bad = RunOneRead(manager, MakeURI(OS_TEXT("models/not_exist_at_all")),
