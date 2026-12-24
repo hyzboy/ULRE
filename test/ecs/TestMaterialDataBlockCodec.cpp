@@ -741,7 +741,7 @@ namespace
 
             // 配对 TOML 同步检查（同一份数据两条旧路径）。
             OSString toml_path(files[i].fullname);
-            toml_path = toml_path.SubString(0, toml_path.Length() - 3) + OS_TEXT(".toml");
+            toml_path = toml_path.GetSubString(0, toml_path.Length() - 3) + OS_TEXT(".toml");
             hgl::io::OpenFileInputStream toml_in(toml_path);
             if (!toml_in || toml_in->GetSize() <= 0)
             {

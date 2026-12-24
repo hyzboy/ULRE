@@ -530,7 +530,7 @@ namespace
         {
             if (infos[i].is_file)
                 ++files;
-            if (infos[i].is_directory && OSString(infos[i].name).FindString(OS_TEXT(".staging")) >= 0)
+            if (infos[i].is_directory && OSString(infos[i].name).FindSubStringPosition(OS_TEXT(".staging")) >= 0)
                 ++staging_dirs;
         }
         ok = Check(files == static_cast<int>(expected_images) + 1 && staging_dirs == 0,

@@ -269,7 +269,7 @@ namespace hgl::mtl
             // 字符串**，不是 AnsiString）：写成 `== "..."` 是指针比较，恒为假。
             if (input.profile == DomainOptionsProfile::ForwardUnlit
              && definition.material_source_module_name
-             && AnsiString(definition.material_source_module_name).Comp(
+             && AnsiString(definition.material_source_module_name).Compare(
                     "material_source_texture") == 0)
             {
                 input.material_source_projection =
@@ -296,8 +296,8 @@ namespace hgl::mtl
                 // 这两个宏只能由统一法线策略按当前用途/覆盖发射；过滤掉
                 // 调用方可能传入的已归一化定义中的旧标记，避免重复或 stale。
                 if (define_name.IsEmpty()
-                 || define_name.Comp("HGL_MATERIAL_FACE_NORMAL_FALLBACK") == 0
-                 || define_name.Comp("HGL_MATERIAL_HAS_VERTEX_NORMAL") == 0)
+                 || define_name.Compare("HGL_MATERIAL_FACE_NORMAL_FALLBACK") == 0
+                 || define_name.Compare("HGL_MATERIAL_HAS_VERTEX_NORMAL") == 0)
                     continue;
                 definition_defines.Add(name.c_str());
             }

@@ -697,7 +697,7 @@ int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OS_TEXT("TestTemplateBindingIdentity"));
 
-    if (argc == 2 && hgl::AnsiString(argv[1]).FindString(hgl::AnsiString("--blocked-")) == 0)
+    if (argc == 2 && hgl::AnsiString(argv[1]).FindSubStringPosition(hgl::AnsiString("--blocked-")) == 0)
     {
 #if defined(_WIN32)
         SetErrorMode(SEM_NOGPFAULTERRORBOX);

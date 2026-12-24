@@ -464,7 +464,7 @@ namespace hgl::mtl
         // `mtldata:@<name>`（省略来源）⇒ 按名字查表；其余按路径。
         if (!parsed.IsFile() && !parsed.target.IsEmpty() && parsed.target[0] == OS_TEXT('@'))
         {
-            const OSString name = parsed.target.SubString(1);
+            const OSString name = parsed.target.GetSubString(1);
 
             MaterialDataBlockAsset *asset = FindByNameOS(name);
 

@@ -320,7 +320,7 @@ namespace
     /// 在 `begin` 之后的窗口内，`first` 必须先于 `second` 出现。
     bool OrderAfter(const AnsiString &src, const char *begin, const char *first, const char *second)
     {
-        const int head = src.FindString(AnsiString(begin));
+        const int head = src.FindSubStringPosition(AnsiString(begin));
 
         if (head < 0)
             return false;
@@ -329,9 +329,9 @@ namespace
         // 窗口按「关闭序列长度」给足余量：新增关闭期门禁（如视图借用裁决）会让
         // 同一函数的标记整体后移，沿用窄窗口会把正确实现误判成顺序颠倒。
         const int remain = src.Length() - head;
-        const AnsiString seg = src.SubString(head, remain < 8000 ? remain : 8000);
-        const int p1 = seg.FindString(AnsiString(first));
-        const int p2 = seg.FindString(AnsiString(second));
+        const AnsiString seg = src.GetSubString(head, remain < 8000 ? remain : 8000);
+        const int p1 = seg.FindSubStringPosition(AnsiString(first));
+        const int p2 = seg.FindSubStringPosition(AnsiString(second));
 
         return p1 >= 0 && p2 >= 0 && p1 < p2;
     }
@@ -355,7 +355,7 @@ namespace
               "T1 关机顺序：必须先关闭上传队列，再释放纹理句柄表");
 
         // 关闭结论必须被检查：未证明静默时不得继续销毁纹理。
-        Check(src.FindString(AnsiString(
+        Check(src.FindSubStringPosition(AnsiString(
                   "CloseUploadQueueForShutdown() == GpuUploadQueue::CloseResult::BlockedNotProven")) >= 0,
               "R1-a 关闭准入：Release 必须检查上传队列关闭结论，未证明时中止纹理销毁");
     }
@@ -989,15 +989,15 @@ namespace
         if (Check(ReadSource(OS_TEXT("src/Scene/module/GpuUploadQueue.cpp"), queue_cpp),
                   "C01 Quiesce 源码契约：必须能读到 GpuUploadQueue.cpp"))
         {
-            const int quiesce_pos = queue_cpp.FindString(AnsiString("GpuUploadQueue::QuiesceOwner"));
+            const int quiesce_pos = queue_cpp.FindSubStringPosition(AnsiString("GpuUploadQueue::QuiesceOwner"));
             Check(quiesce_pos >= 0, "C01 Quiesce 源码契约：必须存在 QuiesceOwner");
             if (quiesce_pos >= 0)
             {
-                const AnsiString quiesce_body = queue_cpp.SubString(quiesce_pos, 4000);
-                Check(quiesce_body.FindString(AnsiString("task_scheduler.PushCompleted")) >= 0,
+                const AnsiString quiesce_body = queue_cpp.GetSubString(quiesce_pos, 4000);
+                Check(quiesce_body.FindSubStringPosition(AnsiString("task_scheduler.PushCompleted")) >= 0,
                       "C01 Quiesce 源码契约：QuiesceOwner 结算在飞任务必须将其送入完成表 PushCompleted");
-                Check(quiesce_body.FindString(AnsiString("task_scheduler.RemoveInFlight")) >= 0 ||
-                      quiesce_body.FindString(AnsiString("task_scheduler.RemoveFromInFlight")) >= 0,
+                Check(quiesce_body.FindSubStringPosition(AnsiString("task_scheduler.RemoveInFlight")) >= 0 ||
+                      quiesce_body.FindSubStringPosition(AnsiString("task_scheduler.RemoveFromInFlight")) >= 0,
                       "C01 Quiesce 源码契约：QuiesceOwner 结算在飞任务必须将其从在飞表摘除");
             }
         }
@@ -1081,22 +1081,22 @@ namespace
                    "C01 WaitTask 源码契约：必须能读到 GpuUploadQueue.cpp"))
             return;
 
-        const int wait_pos = queue_cpp.FindString(AnsiString("void GpuUploadQueue::WaitTask(uint64_t task_id)"));
+        const int wait_pos = queue_cpp.FindSubStringPosition(AnsiString("void GpuUploadQueue::WaitTask(uint64_t task_id)"));
         if (!Check(wait_pos >= 0, "C01 WaitTask 源码契约：必须存在 WaitTask 函数实现"))
             return;
 
-        const int next_func = queue_cpp.FindString(AnsiString("GpuUploadQueue::DispatchOutcome GpuUploadQueue::DispatchTask"));
+        const int next_func = queue_cpp.FindSubStringPosition(AnsiString("GpuUploadQueue::DispatchOutcome GpuUploadQueue::DispatchTask"));
         const int wait_len = (next_func > wait_pos) ? (next_func - wait_pos) : 4000;
-        const AnsiString wait_body = queue_cpp.SubString(wait_pos, wait_len);
+        const AnsiString wait_body = queue_cpp.GetSubString(wait_pos, wait_len);
 
-        const int inflight_pos = wait_body.FindString(AnsiString("if (task->state == UploadTaskState::InFlight)"));
+        const int inflight_pos = wait_body.FindSubStringPosition(AnsiString("if (task->state == UploadTaskState::InFlight)"));
         if (!Check(inflight_pos >= 0, "C01 WaitTask 源码契约：必须处理 InFlight 状态分支"))
             return;
 
-        const AnsiString inflight_body = wait_body.SubString(inflight_pos, wait_body.Length() - inflight_pos);
+        const AnsiString inflight_body = wait_body.GetSubString(inflight_pos, wait_body.Length() - inflight_pos);
 
         // 必须在操作非线程安全的 task_scheduler / SettleTask 时加锁保护
-        Check(inflight_body.FindString(AnsiString("MutexLock")) >= 0,
+        Check(inflight_body.FindSubStringPosition(AnsiString("MutexLock")) >= 0,
               "C01 WaitTask 锁边界契约：InFlight 结算与出在飞表分支必须持有内部互斥锁 MutexLock（防止与 Update/调度器并发读写容器崩溃）");
 
         // 验证出在飞表时必须已经有锁保护
@@ -1122,7 +1122,7 @@ namespace
               "T4 非完成终态必须先销毁本趟上传的目标纹理，再置资产失败");
 
         // 读盘索引写入失败不得把资产标成在途：提交点必须检查返回值。
-        Check(src.FindString(AnsiString("if (!tex_manager->MarkTextureAssetAsyncRequested")) >= 0,
+        Check(src.FindSubStringPosition(AnsiString("if (!tex_manager->MarkTextureAssetAsyncRequested")) >= 0,
               "T4 读盘提交点必须处理 MarkAsyncRequested 失败（否则资产永久停在 Loading）");
     }
 
@@ -1179,9 +1179,9 @@ namespace
                          "if (asset)",
                          "SetTextureResource(\"base_color\", sprite->texture_handle"),
               "T5 必须先解析成功再下发句柄（失效时不写材质）");
-        Check(src.FindString(AnsiString("纹理句柄已失效，跳过下发")) >= 0,
+        Check(src.FindSubStringPosition(AnsiString("纹理句柄已失效，跳过下发")) >= 0,
               "T5 失效句柄必须 fail-closed 并留诊断");
-        Check(src.FindString(AnsiString("sprite->texture_handle = tex_manager->CreateTextureAsset")) >= 0,
+        Check(src.FindSubStringPosition(AnsiString("sprite->texture_handle = tex_manager->CreateTextureAsset")) >= 0,
               "T5 URI 路径只申请句柄，不直接解析裸纹理");
     }
 
@@ -1274,22 +1274,22 @@ namespace
                    "T5 源码契约：必须能读到 TextureManager 头文件"))
             return;
 
-        Check(table_h.FindString(AnsiString("DeferredRetirementQueue texture_retirement_;")) >= 0,
+        Check(table_h.FindSubStringPosition(AnsiString("DeferredRetirementQueue texture_retirement_;")) >= 0,
               "T5 表必须持有纹理退役队列");
-        Check(table_h.FindString(AnsiString("ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_;")) >= 0,
+        Check(table_h.FindSubStringPosition(AnsiString("ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_;")) >= 0,
               "T5 表必须持有纹理退役环");
-        Check(table_h.FindString(AnsiString("bool RetireTextureAsset(TextureHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token,")) >= 0,
+        Check(table_h.FindSubStringPosition(AnsiString("bool RetireTextureAsset(TextureHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token,")) >= 0,
               "T5 必须暴露逐资产 GPU 在飞退役入口");
-        Check(table_h.FindString(AnsiString("int PumpTextureRetirement(const ::hgl::vulkan::SubmissionCompletionOracle *oracle);")) >= 0,
+        Check(table_h.FindSubStringPosition(AnsiString("int PumpTextureRetirement(const ::hgl::vulkan::SubmissionCompletionOracle *oracle);")) >= 0,
               "T5 必须暴露退役泵入口");
-        Check(table_h.FindString(AnsiString("texture_retire_ring_(slot_map, texture_retirement_, false)")) >= 0,
+        Check(table_h.FindSubStringPosition(AnsiString("texture_retire_ring_(slot_map, texture_retirement_, false)")) >= 0,
               "T5 环必须绑定本表槽表与队列，且按保守口径装配");
 
-        Check(table_cpp.FindString(AnsiString("texture_retire_ring_.RetireDetailed(")) >= 0,
+        Check(table_cpp.FindSubStringPosition(AnsiString("texture_retire_ring_.RetireDetailed(")) >= 0,
               "T5 退役必须经环受理");
-        Check(table_cpp.FindString(AnsiString("texture_retire_ring_.PumpEnqueued(")) >= 0,
+        Check(table_cpp.FindSubStringPosition(AnsiString("texture_retire_ring_.PumpEnqueued(")) >= 0,
               "T5 泵必须用 PumpEnqueued 与 ReleaseAll 隔离");
-        Check(table_cpp.FindString(AnsiString("texture_retire_ring_.Pump(")) < 0,
+        Check(table_cpp.FindSubStringPosition(AnsiString("texture_retire_ring_.Pump(")) < 0,
               "T5 泵不得走会吞 CPU 推迟载荷的 Pump");
 
         // 在途拒绝必须先于环受理：否则身份已失效而上传回调仍会回表。
@@ -1304,9 +1304,9 @@ namespace
                          "EraseRequestOf(handle)", "asset->Release()"),
               "T5 回调索引摘除必须先于归还引用");
 
-        Check(manager_h.FindString(AnsiString("bool RetireTextureAsset(TextureHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token, const char *reason = nullptr);")) >= 0,
+        Check(manager_h.FindSubStringPosition(AnsiString("bool RetireTextureAsset(TextureHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token, const char *reason = nullptr);")) >= 0,
               "T5 管理器必须转发逐资产退役入口");
-        Check(manager_h.FindString(AnsiString("int PumpTextureRetirement(const ::hgl::vulkan::SubmissionCompletionOracle *oracle);")) >= 0,
+        Check(manager_h.FindSubStringPosition(AnsiString("int PumpTextureRetirement(const ::hgl::vulkan::SubmissionCompletionOracle *oracle);")) >= 0,
               "T5 管理器必须转发退役泵入口");
     }
 

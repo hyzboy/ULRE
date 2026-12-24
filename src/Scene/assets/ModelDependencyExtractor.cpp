@@ -33,7 +33,7 @@ namespace hgl::scene
         if(len <= 0)
             return name;
 
-        return base_dir.SubString(0, len) + AnsiString("/") + name;
+        return base_dir.GetSubString(0, len) + AnsiString("/") + name;
     }
 
     namespace

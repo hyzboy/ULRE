@@ -3003,7 +3003,7 @@ static int ScenarioContributorCloseContract()
         if(!Check(a.order=="p>t>", "同一棵树：先停生产者再退休"))
             return 462;
         if(!Check(hooks.order.Contains("P>")&&
-                  hooks.order.FindString(AnsiString("T>"))>hooks.order.FindString(AnsiString("P>")),
+                  hooks.order.FindSubStringPosition(AnsiString("T>"))>hooks.order.FindSubStringPosition(AnsiString("P>")),
                   "阶段次序：StopProducers 必须早于 RetireResources"))
             return 463;
         if(!Check(hooks.destroy_dependents==1u,"退休成功后才允许销毁依赖"))

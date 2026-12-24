@@ -180,7 +180,7 @@ namespace hgl::scene
         const OSString ext(kTextureArraySpecExtension);
 
         if(!filename.IsEmpty() && filename.EndsWithIgnoreCase(ext))
-            filename=filename.SubString(0,filename.Length()-ext.Length());
+            filename=filename.GetSubString(0,filename.Length()-ext.Length());
         else
             filename=hgl::filesystem::GetStem(filename);
 
@@ -263,12 +263,12 @@ namespace hgl::scene
         }
 
         const OSString pack_target=uri.GetArrayAssetTarget();
-        const int id_mark=pack_target.FindString(OS_TEXT("):id:"));
+        const int id_mark=pack_target.FindSubStringPosition(OS_TEXT("):id:"));
         OSString pack_segment;
         if(id_mark>=0)
         {
-            pack_segment=pack_target.SubString(0,id_mark+1);
-            const OSString id_text=pack_target.SubString(id_mark+5);
+            pack_segment=pack_target.GetSubString(0,id_mark+1);
+            const OSString id_text=pack_target.GetSubString(id_mark+5);
             hgl::asset::AssetID requested_id;
             if(!hgl::asset::AssetID::Parse(ToAnsiString(id_text),requested_id)
                || requested_id!=decoded_id)
@@ -379,12 +379,12 @@ namespace hgl::scene
         }
 
         const OSString pack_target=uri.GetArrayAssetTarget();
-        const int id_mark=pack_target.FindString(OS_TEXT("):id:"));
+        const int id_mark=pack_target.FindSubStringPosition(OS_TEXT("):id:"));
         OSString pack_segment;
         if(id_mark>=0)
         {
-            pack_segment=pack_target.SubString(0,id_mark+1);
-            const OSString id_text=pack_target.SubString(id_mark+5);
+            pack_segment=pack_target.GetSubString(0,id_mark+1);
+            const OSString id_text=pack_target.GetSubString(id_mark+5);
             hgl::asset::AssetID requested_id;
             if(!hgl::asset::AssetID::Parse(ToAnsiString(id_text),requested_id)
                || requested_id!=decoded_id)

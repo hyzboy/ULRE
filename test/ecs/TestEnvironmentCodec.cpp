@@ -727,9 +727,9 @@ namespace
             {
                 const OSString *ext = nullptr;
                 OSString rest = tex_uri;
-                if (rest.StartsWith(OS_TEXT("texcube:"))) { ext = &kShippedTexCubeExt; rest = rest.SubString(8); }
-                else if (rest.StartsWith(OS_TEXT("texoct:"))) { ext = &kShippedTexOctExt; rest = rest.SubString(7); }
-                else if (rest.StartsWith(OS_TEXT("tex2d:"))) { ext = &kShippedTex2DExt; rest = rest.SubString(6); }
+                if (rest.StartsWith(OS_TEXT("texcube:"))) { ext = &kShippedTexCubeExt; rest = rest.GetSubString(8); }
+                else if (rest.StartsWith(OS_TEXT("texoct:"))) { ext = &kShippedTexOctExt; rest = rest.GetSubString(7); }
+                else if (rest.StartsWith(OS_TEXT("tex2d:"))) { ext = &kShippedTex2DExt; rest = rest.GetSubString(6); }
                 if (ext == nullptr)
                 {
                     GLogError(u8"预设纹理 URI 缺少类型前缀: %ls", tex_uri.c_str());
@@ -737,7 +737,7 @@ namespace
                 }
                 if (rest.StartsWith(OS_TEXT("pack(res):")))
                 {
-                    rest = OS_TEXT("res/") + rest.SubString(10);
+                    rest = OS_TEXT("res/") + rest.GetSubString(10);
                 }
                 rest += *ext;
                 if (!hgl::filesystem::FileExist(rest))

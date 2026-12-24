@@ -43,7 +43,7 @@ const bool CheckInstanceLayerSupport(const AnsiString &layer_name)
         return(false);
 
     for(const VkLayerProperties &lp:layer_properties)
-        if(layer_name.Comp(lp.layerName)==0)
+        if(layer_name.Compare(lp.layerName)==0)
             return(true);
 
     return(false);
@@ -98,7 +98,7 @@ const bool CheckInstanceExtensionSupport(const AnsiString &name)
 {
     for(const VkExtensionProperties &ep:extension_properties)
     {
-        if(name.Comp(ep.extensionName)==0)
+        if(name.Compare(ep.extensionName)==0)
             return true;
     }
 

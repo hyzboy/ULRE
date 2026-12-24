@@ -81,17 +81,17 @@ namespace
 
     bool SameText(const AnsiString &value, const char *expected)
     {
-        return !value.IsEmpty() && value.Comp(expected) == 0;
+        return !value.IsEmpty() && value.Compare(expected) == 0;
     }
 
     bool SameText(const shader::ShaderIdentifier &value, const char *expected)
     {
-        return !value.IsEmpty() && value.ToAnsiString().Comp(expected) == 0;
+        return !value.IsEmpty() && value.ToAnsiString().Compare(expected) == 0;
     }
 
     bool SameText(const shader::ShaderIncludePath &value, const char *expected)
     {
-        return !value.IsEmpty() && value.ToAnsiString().Comp(expected) == 0;
+        return !value.IsEmpty() && value.ToAnsiString().Compare(expected) == 0;
     }
 
     bool SamePath(const OSString &value, const char *expected)
@@ -182,7 +182,7 @@ namespace
         const char view_name[] = {'p', 'r', '\0', 'v'};
         const shader::ShaderIdentifierView full(view_name, int(sizeof(view_name)));
         const shader::ShaderIdentifierView prefix(view_name, 2);
-        Check(full != prefix && full.Comp(prefix) != 0,
+        Check(full != prefix && full.Compare(prefix) != 0,
               "ShaderIdentifierView 保留嵌入 NUL 的长度语义");
 
         const char nul_hash_late[] = {'x', 'y', 'z', '\0', 'q'};
@@ -314,7 +314,7 @@ int main()
     {
         Check(consumer->dependency_count == 1
                   && consumer->dependencies
-                  && AnsiString(consumer->dependencies[0].module_name).Comp("provider") == 0,
+                  && AnsiString(consumer->dependencies[0].module_name).Compare("provider") == 0,
               "依赖按 uses 名称绑定到后到模块");
     }
 
@@ -331,7 +331,7 @@ int main()
               "consumer 的物理来源字段保持传入值");
         Check(SameText(consumer_file->name, "consumer"),
               "consumer 身份来自元数据 name");
-        Check(consumer_file->glsl_code.ToAnsiString().FindString(
+        Check(consumer_file->glsl_code.ToAnsiString().FindSubStringPosition(
                   AnsiString("shaders/provider.glsl")) >= 0,
               "模块正文未被改写");
     }
@@ -360,7 +360,7 @@ int main()
     const GlslModuleDefinition *late = registry.FindByName("late_consumer");
     Check(registry.GetCount() == 3 && late && late->dependency_count == 1
               && late->dependencies
-              && AnsiString(late->dependencies[0].module_name).Comp("provider") == 0,
+              && AnsiString(late->dependencies[0].module_name).Compare("provider") == 0,
           "后续批次保留既有条目并绑定到 provider");
 
     // A failed batch never replaces the first module with the same identity.

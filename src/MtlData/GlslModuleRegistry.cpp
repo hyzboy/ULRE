@@ -125,7 +125,7 @@ namespace hgl::mtl
             }
 
             const OSString normalized = filesystem::NormalizeFilename(full_name);
-            const U8String relative_utf8 = ToU8String(normalized.SubString(relative_start));
+            const U8String relative_utf8 = ToU8String(normalized.GetSubString(relative_start));
             AnsiString raw_include_path(
                 reinterpret_cast<const char *>(relative_utf8.c_str()),
                 relative_utf8.Length());
@@ -330,7 +330,7 @@ namespace hgl::mtl
                             continue;
                         if (!FindByName(candidate->name.c_str()))
                             continue;
-                        if (candidate->include_path.Comp(
+                        if (candidate->include_path.Compare(
                                 include_paths[k]) != 0)
                             continue;
 
@@ -486,7 +486,7 @@ namespace hgl::mtl
         for (const auto *definition : modules)
         {
             if (definition && definition->name
-             && AnsiString(definition->name).Comp(name) == 0)
+             && AnsiString(definition->name).Compare(name) == 0)
                 return definition;
         }
 
@@ -517,7 +517,7 @@ namespace hgl::mtl
         {
             const auto *definition = modules[i];
             if (definition && definition->name
-             && AnsiString(definition->name).Comp(name) == 0)
+             && AnsiString(definition->name).Compare(name) == 0)
             {
                 modules.Delete(i, 1);
                 return true;

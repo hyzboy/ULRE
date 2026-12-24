@@ -216,7 +216,7 @@ namespace hgl::scene
                 if(len - sl <= sep + 1)
                     continue;
 
-                work = work.SubString(0, len - sl);
+                work = work.GetSubString(0, len - sl);
                 stripped = true;
                 break;
             }
@@ -237,7 +237,7 @@ namespace hgl::scene
                 if(len - sl <= sep + 1)
                     continue;
 
-                work = work.SubString(0, len - sl);
+                work = work.GetSubString(0, len - sl);
                 derived = rule.type;
                 break;
             }
@@ -245,7 +245,7 @@ namespace hgl::scene
 
         // 去掉末尾多余的分隔符（`a/b/` → `a/b`）
         while(work.Length() > 0 && work[work.Length() - 1] == '/')
-            work = work.SubString(0, work.Length() - 1);
+            work = work.GetSubString(0, work.Length() - 1);
 
         if(work.IsEmpty())
             return false;

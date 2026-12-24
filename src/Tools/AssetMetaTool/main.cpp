@@ -228,7 +228,7 @@ namespace
         AnsiString a = ToAnsi(ToU8String(path));
         const int len = static_cast<int>(strlen(old_suffix));
         if (!EndsWithNoCase(a, old_suffix)) return false;
-        const AnsiString replaced = a.SubString(0, a.Length() - len) + AnsiString(new_suffix);
+        const AnsiString replaced = a.GetSubString(0, a.Length() - len) + AnsiString(new_suffix);
         out = ToOSString(replaced.c_str());
         return true;
     }
@@ -546,7 +546,7 @@ namespace
         GetStr(entry, "type", type);
         GetStr(entry, "logical_path", logical_path);
         if (!options.type_filter.IsEmpty() && type != options.type_filter) return false;
-        if (!options.path_filter.IsEmpty() && logical_path.FindString(options.path_filter, 0) < 0) return false;
+        if (!options.path_filter.IsEmpty() && logical_path.FindSubStringPositionFromPosition(options.path_filter, 0) < 0) return false;
         if (options.meshlet_only)
         {
             bool meshlet = false;

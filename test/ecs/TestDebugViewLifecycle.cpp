@@ -127,16 +127,16 @@ int main()
     hgl::vulkan::DebugViewState::SetWireRasterCapability(false,"fill_mode_non_solid_unavailable");
     {
         const hgl::AnsiString json=hgl::vulkan::DebugViewState::GetStatusJSON();
-        if(json.FindString(hgl::AnsiString("\"wire_raster_available\":false"))<0
-           || json.FindString(hgl::AnsiString(
+        if(json.FindSubStringPosition(hgl::AnsiString("\"wire_raster_available\":false"))<0
+           || json.FindSubStringPosition(hgl::AnsiString(
                   "\"wire_raster_reason\":\"fill_mode_non_solid_unavailable\""))<0)
             return 50;
     }
     hgl::vulkan::DebugViewState::SetWireRasterCapability(true,nullptr);
     {
         const hgl::AnsiString json=hgl::vulkan::DebugViewState::GetStatusJSON();
-        if(json.FindString(hgl::AnsiString("\"wire_raster_available\":true"))<0
-           || json.FindString(hgl::AnsiString("\"wire_raster_reason\":\"\""))<0)
+        if(json.FindSubStringPosition(hgl::AnsiString("\"wire_raster_available\":true"))<0
+           || json.FindSubStringPosition(hgl::AnsiString("\"wire_raster_reason\":\"\""))<0)
             return 51;
     }
 
@@ -182,13 +182,13 @@ int main()
         return 13;
     {
         const hgl::AnsiString json=hgl::vulkan::DebugViewState::GetStatusJSON();
-        if(json.FindString(hgl::AnsiString("\"policy\":\"partial\""))<0
-           || json.FindString(hgl::AnsiString("\"complete\":false"))<0
-           || json.FindString(hgl::AnsiString("\"error\":\"test_error\""))<0
-           || json.FindString(hgl::AnsiString("\"error_detail\":\"test_detail\""))<0
-           || json.FindString(hgl::AnsiString("\"skipped_batches\":1"))<0
-           || json.FindString(hgl::AnsiString("\"skipped_items\":2"))<0
-           || json.FindString(hgl::AnsiString("domain_not_standard_opaque"))<0)
+        if(json.FindSubStringPosition(hgl::AnsiString("\"policy\":\"partial\""))<0
+           || json.FindSubStringPosition(hgl::AnsiString("\"complete\":false"))<0
+           || json.FindSubStringPosition(hgl::AnsiString("\"error\":\"test_error\""))<0
+           || json.FindSubStringPosition(hgl::AnsiString("\"error_detail\":\"test_detail\""))<0
+           || json.FindSubStringPosition(hgl::AnsiString("\"skipped_batches\":1"))<0
+           || json.FindSubStringPosition(hgl::AnsiString("\"skipped_items\":2"))<0
+           || json.FindSubStringPosition(hgl::AnsiString("domain_not_standard_opaque"))<0)
             return 45;
     }
     hgl::vulkan::DebugViewState::ClearStatus(&owner,true);
@@ -224,8 +224,8 @@ int main()
         return 29;
     {
         const hgl::AnsiString json=hgl::vulkan::DebugViewState::GetStatusJSON();
-        if(json.FindString(hgl::AnsiString("\"last_error\":\"identity_format_unavailable\""))<0
-           || json.FindString(hgl::AnsiString("\"last_error_detail\":\"identity_format_unavailable_detail\""))<0)
+        if(json.FindSubStringPosition(hgl::AnsiString("\"last_error\":\"identity_format_unavailable\""))<0
+           || json.FindSubStringPosition(hgl::AnsiString("\"last_error_detail\":\"identity_format_unavailable_detail\""))<0)
             return 30;
     }
     hgl::vulkan::DebugViewState::SetStatus(&owner,DebugViewMode::CullIdentity,9,1,nullptr,3);

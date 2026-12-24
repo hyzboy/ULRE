@@ -33,7 +33,7 @@ namespace hgl::mtl
             if (!parsed.IsFile()
                 && !parsed.target.IsEmpty() && parsed.target[0] == OS_TEXT('@'))
             {
-                const OSString name = parsed.target.SubString(1);
+                const OSString name = parsed.target.GetSubString(1);
                 int matches = 0;
                 for (int j = 0; j < registry.GetCount(); ++j)
                 {

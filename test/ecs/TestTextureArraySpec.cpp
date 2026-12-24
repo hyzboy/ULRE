@@ -210,8 +210,8 @@ namespace
         const OSString resolved = scene::ResolveTextureArraySpecPath(named);
         Check(!resolved.IsEmpty() && hgl::filesystem::FileExist(resolved),
               "@name 经 res 索引解析到真实规约文件");
-        Check(resolved.FindString(OS_TEXT("image")) >= 0
-              && resolved.FindString(OS_TEXT("texarray")) >= 0,
+        Check(resolved.FindSubStringPosition(OS_TEXT("image")) >= 0
+              && resolved.FindSubStringPosition(OS_TEXT("texarray")) >= 0,
               "@name 默认解析落在 res/image/texarray");
         const scene::TextureURI by_id = scene::TextureURI::Parse(
             OS_TEXT("texarray:pack(res):id:01a28d06a231764fb554207999b2bb4c"));
@@ -250,7 +250,7 @@ namespace
         {
             AnsiString text;
             Check(ReadText(ToOSString(recipe_path), text), "迁走的配方文件可读");
-            Check(text.FindString("ShaderLibrary") < 0, "配方源码不再引用 ShaderLibrary");
+            Check(text.FindSubStringPosition("ShaderLibrary") < 0, "配方源码不再引用 ShaderLibrary");
             hgl::mtl::MaterialRecipeFileData data;
             hgl::mtl::MaterialRecipeSpec spec_in;
             const bool parsed = hgl::mtl::ParseMaterialRecipeFile(
@@ -282,8 +282,8 @@ namespace
                 {
                     const auto &layer = *spec.layers[i];
                     layers_ok = !layer.guid.IsEmpty() && !layer.uri.IsEmpty()
-                        && (layer.uri.FindString(OS_TEXT("pack(res):id:")) >= 0
-                            || layer.uri.FindString(OS_TEXT("pack(res):")) >= 0);
+                        && (layer.uri.FindSubStringPosition(OS_TEXT("pack(res):id:")) >= 0
+                            || layer.uri.FindSubStringPosition(OS_TEXT("pack(res):")) >= 0);
                 }
                 Check(layers_ok, "配方数组层身份/来源有序且属于 res");
             }

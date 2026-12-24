@@ -42,7 +42,7 @@ namespace hgl::scene
             if(sep <= 0)
                 return AnsiString();
 
-            return path.SubString(0, sep);
+            return path.GetSubString(0, sep);
         }
 
         AssetDepKind KindFromType(asset::AssetType type)

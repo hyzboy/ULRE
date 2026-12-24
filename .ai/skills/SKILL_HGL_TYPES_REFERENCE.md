@@ -92,12 +92,12 @@ bool eq = (a == b);
 bool eq2 = a.EqualIgnoreCase(b);  // 大小写不敏感
 
 // 查找
-int pos = a.FindChar('l');         // 找字符，找不到返回 -1
-int pos2 = a.Find("ell");          // 找子串
+int pos = a.FindCharOffset('l');         // 找字符，找不到返回 -1
+int pos2 = a.FindSubStringPosition("ell"); // 找子串
 bool has = a.Contains("ell");
 
 // 截取
-AnsiString sub = a.SubString(1, 3); // 从索引1取3个字符
+AnsiString sub = a.GetSubString(1, 3); // 从索引1取3个字符
 AnsiString left = a.Left(3);        // 前3个字符
 AnsiString right = a.Right(3);      // 后3个字符
 

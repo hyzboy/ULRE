@@ -578,7 +578,7 @@ namespace hgl::mtl
             {
                 if (!needle || !needle[0])
                     return -1;
-                return source_text.FindString(AnsiString(needle));
+                return source_text.FindSubStringPosition(AnsiString(needle));
             };
 
             if (find_text("meshlet_64.mesh") >= 0

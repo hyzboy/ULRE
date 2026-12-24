@@ -50,7 +50,7 @@ namespace hgl
                     if (!element_type)
                         continue;
 
-                    if (!first || element_type->Comp(*first) < 0)
+                    if (!first || element_type->Compare(*first) < 0)
                         first = element_type;
                 }
 

@@ -54,13 +54,13 @@ namespace hgl::shader
         bool IsEmpty() const { return length_ == 0; }
         explicit operator bool() const { return length_ > 0; }
 
-        int Comp(const ShaderSourceView &rhs) const
+        int Compare(const ShaderSourceView &rhs) const
         {
             return detail::CompareBytes(data_, length_, rhs.data_, rhs.length_);
         }
 
-        bool operator==(const ShaderSourceView &rhs) const { return Comp(rhs) == 0; }
-        bool operator!=(const ShaderSourceView &rhs) const { return Comp(rhs) != 0; }
+        bool operator==(const ShaderSourceView &rhs) const { return Compare(rhs) == 0; }
+        bool operator!=(const ShaderSourceView &rhs) const { return Compare(rhs) != 0; }
     };
 
     /** Owning shader source bytes. Embedded NUL bytes are preserved. */
@@ -130,11 +130,11 @@ namespace hgl::shader
 
         AnsiString ToAnsiString() const { return bytes_; }
 
-        int Comp(const ShaderSourceView &rhs) const { return View().Comp(rhs); }
-        bool operator==(const ShaderSourceView &rhs) const { return Comp(rhs) == 0; }
-        bool operator!=(const ShaderSourceView &rhs) const { return Comp(rhs) != 0; }
-        bool operator==(const ShaderSource &rhs) const { return Comp(rhs.View()) == 0; }
-        bool operator!=(const ShaderSource &rhs) const { return Comp(rhs.View()) != 0; }
+        int Compare(const ShaderSourceView &rhs) const { return View().Compare(rhs); }
+        bool operator==(const ShaderSourceView &rhs) const { return Compare(rhs) == 0; }
+        bool operator!=(const ShaderSourceView &rhs) const { return Compare(rhs) != 0; }
+        bool operator==(const ShaderSource &rhs) const { return Compare(rhs.View()) == 0; }
+        bool operator!=(const ShaderSource &rhs) const { return Compare(rhs.View()) != 0; }
     };
 
     /**
@@ -219,18 +219,18 @@ namespace hgl::shader
 
         AnsiString ToAnsiString() const { return path_; }
 
-        int Comp(const ShaderIncludePath &rhs) const
+        int Compare(const ShaderIncludePath &rhs) const
         {
             return detail::CompareBytes(path_.c_str(), path_.Length(), rhs.path_.c_str(), rhs.path_.Length());
         }
 
-        int Comp(const AnsiString &rhs) const
+        int Compare(const AnsiString &rhs) const
         {
             return detail::CompareBytes(path_.c_str(), path_.Length(), rhs.c_str(), rhs.Length());
         }
 
-        bool operator==(const ShaderIncludePath &rhs) const { return Comp(rhs) == 0; }
-        bool operator!=(const ShaderIncludePath &rhs) const { return Comp(rhs) != 0; }
+        bool operator==(const ShaderIncludePath &rhs) const { return Compare(rhs) == 0; }
+        bool operator!=(const ShaderIncludePath &rhs) const { return Compare(rhs) != 0; }
     };
 
     /** Non-owning shader identifier view. Comparison is length-delimited. */
@@ -253,13 +253,13 @@ namespace hgl::shader
         bool IsEmpty() const { return length_ == 0; }
         explicit operator bool() const { return length_ > 0; }
 
-        int Comp(const ShaderIdentifierView &rhs) const
+        int Compare(const ShaderIdentifierView &rhs) const
         {
             return detail::CompareBytes(data_, length_, rhs.data_, rhs.length_);
         }
 
-        bool operator==(const ShaderIdentifierView &rhs) const { return Comp(rhs) == 0; }
-        bool operator!=(const ShaderIdentifierView &rhs) const { return Comp(rhs) != 0; }
+        bool operator==(const ShaderIdentifierView &rhs) const { return Compare(rhs) == 0; }
+        bool operator!=(const ShaderIdentifierView &rhs) const { return Compare(rhs) != 0; }
     };
 
     /**
@@ -329,10 +329,10 @@ namespace hgl::shader
 
         AnsiString ToAnsiString() const { return name_; }
 
-        int Comp(const ShaderIdentifierView &rhs) const { return View().Comp(rhs); }
-        bool operator==(const ShaderIdentifierView &rhs) const { return Comp(rhs) == 0; }
-        bool operator!=(const ShaderIdentifierView &rhs) const { return Comp(rhs) != 0; }
-        bool operator==(const ShaderIdentifier &rhs) const { return Comp(rhs.View()) == 0; }
-        bool operator!=(const ShaderIdentifier &rhs) const { return Comp(rhs.View()) != 0; }
+        int Compare(const ShaderIdentifierView &rhs) const { return View().Compare(rhs); }
+        bool operator==(const ShaderIdentifierView &rhs) const { return Compare(rhs) == 0; }
+        bool operator!=(const ShaderIdentifierView &rhs) const { return Compare(rhs) != 0; }
+        bool operator==(const ShaderIdentifier &rhs) const { return Compare(rhs.View()) == 0; }
+        bool operator!=(const ShaderIdentifier &rhs) const { return Compare(rhs.View()) != 0; }
     };
 }

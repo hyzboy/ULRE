@@ -92,8 +92,8 @@ namespace hgl::mtl
             if (expected.IsEmpty() || actual.IsEmpty())
                 return fail(PassProfileValidationError::IncludePathNotFound);
 #if HGL_OS == HGL_OS_Windows
-            const bool same_file = actual.CaseComp(source->source_path) == 0
-                && expected.CaseComp(source->source_path) == 0;
+            const bool same_file = actual.CompareCaseInsensitive(source->source_path) == 0
+                && expected.CompareCaseInsensitive(source->source_path) == 0;
 #else
             const bool same_file = actual == source->source_path
                 && expected == source->source_path;

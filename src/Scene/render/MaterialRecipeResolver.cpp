@@ -76,21 +76,21 @@ namespace hgl::scene
                         continue;
 
                     int kind = 0;
-                    if (len == req_len && logical.Comp(0, u8_request) == 0)
+                    if (len == req_len && logical.CompareFromPosition(0, u8_request) == 0)
                         kind = 4;
                     else if (len > req_len &&
-                             logical.Comp(len - req_len, u8_request) == 0 &&
+                             logical.CompareFromPosition(len - req_len, u8_request) == 0 &&
                              logical.c_str()[len - req_len - 1] == u8char('/'))
                         kind = 3;
                     else
                     {
                         const int slash = logical.FindRightChar(u8char('/'));
                         const int base = (slash < 0) ? 0 : slash + 1;
-                        if (len - base == req_len && logical.Comp(base, u8_request) == 0)
+                        if (len - base == req_len && logical.CompareFromPosition(base, u8_request) == 0)
                             kind = 2;
                         else if (stripped_len > 0 &&
                                  len - base == stripped_len &&
-                                 logical.Comp(base, u8_stripped) == 0)
+                                 logical.CompareFromPosition(base, u8_stripped) == 0)
                             kind = 1;
                     }
 

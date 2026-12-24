@@ -269,7 +269,7 @@ namespace hgl
                     {
                         glsl_compiler_fullname =
                             filesystem::JoinPathWithFilename(
-                                exe_path.SubString(0, slash),
+                                exe_path.GetSubString(0, slash),
                                 OS_TEXT("GLSLCompiler") HGL_PLUGIN_EXTNAME);
                         gsi_module = LoadExternalModule(glsl_compiler_fullname);
                     }

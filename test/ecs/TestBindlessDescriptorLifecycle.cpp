@@ -105,7 +105,7 @@ namespace
         if (from < 0 || from >= src.Length())
             return -1;
 
-        const int index = src.SubString(from, src.Length() - from).FindString(AnsiString(needle));
+        const int index = src.GetSubString(from, src.Length() - from).FindSubStringPosition(AnsiString(needle));
 
         return index < 0 ? -1 : index + from;
     }

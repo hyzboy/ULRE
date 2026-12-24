@@ -725,7 +725,7 @@ bool AssimpLoader::LoadFile(const OSString &filename)
     if(!scene)
         return(false);
 
-    filename.SubString(main_filename,0,filename.FindRightChar(OS_TEXT('.')));
+    filename.TryGetSubString(main_filename,0,filename.FindRightChar(OS_TEXT('.')));
 
     get_bounding_box(scene->mRootNode,&scene_min,&scene_max);
 

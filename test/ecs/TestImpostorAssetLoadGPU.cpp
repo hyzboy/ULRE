@@ -297,7 +297,7 @@ namespace
         if (!WriteBytes(RootPath(relative), bytes.GetData(), bytes.GetCount()))
             return false;
         AnsiString logical = relative;
-        logical = logical.SubString(0, logical.Length() - 12); // strip .texarray.fb
+        logical = logical.GetSubString(0, logical.Length() - 12); // strip .texarray.fb
         manifest.Add("texarray", logical, relative, array_id);
         return true;
     }

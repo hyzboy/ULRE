@@ -686,10 +686,10 @@ static int ScenarioReportLine()
     AnsiString line;
     fs.AppendReportLine(line);
     expect(line.Length()>32,"汇总行非空");
-    expect(line.FindString("FrameSubmission")>=0,"汇总行带事务前缀");
-    expect(line.FindString("unproven=")>=0,"暴露不可证明数");
-    expect(line.FindString("discards=")>=0,"暴露丢弃数");
-    expect(line.FindString("9090")>=0,"暴露帧序号");
+    expect(line.FindSubStringPosition("FrameSubmission")>=0,"汇总行带事务前缀");
+    expect(line.FindSubStringPosition("unproven=")>=0,"暴露不可证明数");
+    expect(line.FindSubStringPosition("discards=")>=0,"暴露丢弃数");
+    expect(line.FindSubStringPosition("9090")>=0,"暴露帧序号");
 
     const FrameSubmissionReport rep=ReportOf(fs);
     expect(rep.frame_serial==9090ull && rep.world_id==9090ull,"报告携带帧/世界身份");

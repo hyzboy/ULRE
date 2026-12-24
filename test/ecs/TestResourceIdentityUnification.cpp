@@ -335,7 +335,7 @@ namespace
                       "前置：契约头必须可读（工作目录应为仓库根）"))
                 return false;
 
-            if(!Check(text.FindString(probe.forbidden)<0,probe.what))
+            if(!Check(text.FindSubStringPosition(probe.forbidden)<0,probe.what))
                 return false;
         }
 

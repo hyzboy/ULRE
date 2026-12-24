@@ -1611,7 +1611,7 @@ void main()
 
         if (sci.CompileFinalGLSLToSPV()
          || sci.CompileFinalGLSLToSPVWithDiagnostic(diagnostic)
-         || diagnostic.Comp("generated GLSL is empty") != 0)
+         || diagnostic.Compare("generated GLSL is empty") != 0)
             result.diagnostics.emplace_back(
                 "empty final GLSL must fail with the existing empty-source diagnostic");
 
@@ -1627,7 +1627,7 @@ void main()
         diagnostic.Clear();
         if (sci.CompileFinalGLSLToSPV()
          || sci.CompileFinalGLSLToSPVWithDiagnostic(diagnostic)
-         || diagnostic.FindString(AnsiString("embedded NUL")) < 0
+         || diagnostic.FindSubStringPosition(AnsiString("embedded NUL")) < 0
          || sci.HasSPVData())
             result.diagnostics.emplace_back(
                 "final GLSL with embedded NUL must fail at the ABI boundary");
@@ -1643,7 +1643,7 @@ void main()
             result.diagnostics.emplace_back(
                 "length-aware CompileShader accepted embedded NUL");
         }
-        else if (diagnostic.FindString(AnsiString("embedded NUL")) < 0)
+        else if (diagnostic.FindSubStringPosition(AnsiString("embedded NUL")) < 0)
             result.diagnostics.emplace_back(
                 "embedded NUL diagnostic did not name the actual cause");
 
@@ -1656,7 +1656,7 @@ void main()
             result.diagnostics.emplace_back(
                 "length-aware CompileShader accepted an empty view");
         }
-        else if (diagnostic.Comp("shader source is empty") != 0)
+        else if (diagnostic.Compare("shader source is empty") != 0)
             result.diagnostics.emplace_back(
                 "empty view diagnostic mismatch");
 
@@ -1672,7 +1672,7 @@ void main()
             result.diagnostics.emplace_back(
                 "length-aware CompileShader accepted an unsupported BOM");
         }
-        else if (diagnostic.Comp("unsupported BOM") != 0)
+        else if (diagnostic.Compare("unsupported BOM") != 0)
             result.diagnostics.emplace_back(
                 "unsupported BOM diagnostic changed unexpectedly");
 

@@ -60,12 +60,12 @@ namespace
 
     bool Contains(const AnsiString &text, const char *expected)
     {
-        return text.FindString(AnsiString(expected)) >= 0;
+        return text.FindSubStringPosition(AnsiString(expected)) >= 0;
     }
 
     bool Contains(const shader::ShaderSource &text, const char *expected)
     {
-        return text.ToAnsiString().FindString(AnsiString(expected)) >= 0;
+        return text.ToAnsiString().FindSubStringPosition(AnsiString(expected)) >= 0;
     }
 }
 
@@ -176,7 +176,7 @@ int main()
         const auto *consumer = registry.FindByName("source_layer_consumer");
         Check(consumer && consumer->dependency_count == 1
                   && consumer->dependencies
-                  && AnsiString(consumer->dependencies[0].module_name).Comp(
+                  && AnsiString(consumer->dependencies[0].module_name).Compare(
                          "source_layer_provider") == 0,
               "global module registry loads package texts in one dependency-aware batch");
 

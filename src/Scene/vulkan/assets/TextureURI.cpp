@@ -116,7 +116,7 @@ namespace hgl::scene
             if(colon<=5 || colon+1>=len)
                 return(false);
 
-            const AnsiString segment=asset::AssetURISegmentToAnsi(text.SubString(0,colon));
+            const AnsiString segment=asset::AssetURISegmentToAnsi(text.GetSubString(0,colon));
             AnsiString pack_name;
 
             if(!asset::ParsePackSegment(segment,pack_name))
@@ -140,7 +140,7 @@ namespace hgl::scene
         if(HasPrefixNoCase(uri,OS_TEXT("file:")))
         {
             info.kind=TextureURIKind::File;
-            info.path=uri.SubString(5);      // 跳过 "file:"
+            info.path=uri.GetSubString(5);      // 跳过 "file:"
             return(info);
         }
 
@@ -149,7 +149,7 @@ namespace hgl::scene
         if(HasPrefixNoCase(uri,OS_TEXT("cubefile:")))
         {
             info.kind=TextureURIKind::CubeFile;
-            info.path=uri.SubString(9);      // 跳过 "cubefile:"
+            info.path=uri.GetSubString(9);      // 跳过 "cubefile:"
             return(info);
         }
 
@@ -157,21 +157,21 @@ namespace hgl::scene
         if(HasPrefixNoCase(uri,OS_TEXT("tex2d:")))
         {
             info.kind=TextureURIKind::File;
-            info.path=uri.SubString(6);      // 跳过 "tex2d:"
+            info.path=uri.GetSubString(6);      // 跳过 "tex2d:"
             return(info);
         }
 
         if(HasPrefixNoCase(uri,OS_TEXT("texcube:")))
         {
             info.kind=TextureURIKind::CubeFile;
-            info.path=uri.SubString(8);      // 跳过 "texcube:"
+            info.path=uri.GetSubString(8);      // 跳过 "texcube:"
             return(info);
         }
 
         if(HasPrefixNoCase(uri,OS_TEXT("texoct:")))
         {
             info.kind=TextureURIKind::OctaFile;
-            info.path=uri.SubString(7);      // 跳过 "texoct:"
+            info.path=uri.GetSubString(7);      // 跳过 "texoct:"
             return(info);
         }
 
@@ -179,7 +179,7 @@ namespace hgl::scene
         {
             info.kind=TextureURIKind::RenderTarget;
 
-            const OSString rest=uri.SubString(3);
+            const OSString rest=uri.GetSubString(3);
 
             const os_char *data=rest.c_str();
             const int len=rest.Length();
@@ -193,7 +193,7 @@ namespace hgl::scene
             for(int i=len-1;i>=0;--i)
                 if(data[i]==OS_TEXT(':'))
                 {
-                    const OSString tail=rest.SubString(i+1);
+                    const OSString tail=rest.GetSubString(i+1);
 
                     if(IsAttachmentName(tail))
                     {
@@ -205,7 +205,7 @@ namespace hgl::scene
                 }
 
             if(colon>=0)
-                info.path=rest.SubString(0,colon);
+                info.path=rest.GetSubString(0,colon);
             else
                 info.path=rest;
 
@@ -219,7 +219,7 @@ namespace hgl::scene
         {
             info.kind=TextureURIKind::TextureArray;
 
-            const OSString rest=uri.SubString(9);      // 跳过 "texarray:"
+            const OSString rest=uri.GetSubString(9);      // 跳过 "texarray:"
 
             // 只接受 `@<name>` 或 `file:<path>`；其余形态留空 → !IsValid()
             if(!rest.IsEmpty()
@@ -291,7 +291,7 @@ namespace hgl::scene
         if(!IsArrayByName())
             return OSString();
 
-        return path.SubString(1);
+        return path.GetSubString(1);
     }
 
     OSString TextureURI::GetArraySpecPath()const
@@ -300,7 +300,7 @@ namespace hgl::scene
             return OSString();
 
         if(HasPrefixNoCase(path,kTextureURIArrayFilePrefix))
-            return path.SubString(5);
+            return path.GetSubString(5);
 
         return OSString();
     }
@@ -323,7 +323,7 @@ namespace hgl::scene
         if(!TryParsePack(path,name_end,target_begin))
             return OSString();
 
-        return path.SubString(5,name_end-5);
+        return path.GetSubString(5,name_end-5);
     }
 
     OSString TextureURI::GetPackTarget()const
@@ -335,7 +335,7 @@ namespace hgl::scene
         if(!TryParsePack(path,name_end,target_begin))
             return OSString();
 
-        return path.SubString(target_begin);
+        return path.GetSubString(target_begin);
     }
 
     OSString TextureURI::ToString()const

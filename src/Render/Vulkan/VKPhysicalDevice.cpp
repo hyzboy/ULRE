@@ -346,7 +346,7 @@ const bool PhysicalDevice::CheckExtensionSupport(const AnsiString &name)const
 {
     for(const VkExtensionProperties &ep:extension_properties)
     {
-        if(name.Comp(ep.extensionName)==0)
+        if(name.Compare(ep.extensionName)==0)
             return(true);
     }
 

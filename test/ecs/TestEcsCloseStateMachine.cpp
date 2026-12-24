@@ -165,7 +165,7 @@ int main()
             return 1;
         if(!Check(g_reentry_status == ::hgl::vulkan::DeviceCloseStatus::Blocked,"C3b 重入返回 Blocked"))
             return 1;
-        if(!Check(g_reentry_reason.FindString(AnsiString("re-entered")) >= 0,"C3c 重入原因可诊断"))
+        if(!Check(g_reentry_reason.FindSubStringPosition(AnsiString("re-entered")) >= 0,"C3c 重入原因可诊断"))
             return 1;
         if(!Check(outer.status == ::hgl::vulkan::DeviceCloseStatus::Closed,"C3d 外层终态未被内层污染"))
             return 1;

@@ -490,7 +490,7 @@ namespace
         const int sep = path.FindRightChar(u8char('/'));
         if (sep < 0)
             return U8String();
-        return path.SubString(0, sep);
+        return path.GetSubString(0, sep);
     }
 
     bool PathContainsParentTraversal(const U8String &path)
@@ -788,13 +788,13 @@ namespace
                 AnsiString parent_name = parent;
                 bool path_ref = false;
                 if (StartsWithNoCase(parent_name, "rcp:file:"))
-                    parent_name = parent_name.SubString(9);
+                    parent_name = parent_name.GetSubString(9);
                 else if (StartsWithNoCase(parent_name, "rcp:@"))
-                    parent_name = parent_name.SubString(5);
+                    parent_name = parent_name.GetSubString(5);
                 else if (StartsWithNoCase(parent_name, "rcp:"))
-                    parent_name = parent_name.SubString(4);
+                    parent_name = parent_name.GetSubString(4);
                 else if (StartsWithNoCase(parent_name, "file:"))
-                    parent_name = parent_name.SubString(5);
+                    parent_name = parent_name.GetSubString(5);
 
                 path_ref = HasPathSeparator(parent_name)
                         || parent_name.EndsWith(".toml");
@@ -813,7 +813,7 @@ namespace
                 {
                     const AnsiString lookup_name =
                         (!parent_name.IsEmpty() && parent_name[0] == '@')
-                            ? parent_name.SubString(1)
+                            ? parent_name.GetSubString(1)
                             : parent_name;
                     AnsiString *found = recipe_names.GetValuePointerByKey(lookup_name);
                     if (!found)
@@ -838,7 +838,7 @@ namespace
             AnsiString raw_ref = texture->resource_id.value;
             if (StartsWithNoCase(raw_ref, "texarray:"))
             {
-                AnsiString inner = raw_ref.SubString(9);
+                AnsiString inner = raw_ref.GetSubString(9);
                 if (!(StartsWithNoCase(inner, "pack(") && ContainsNoCase(inner, "):id:")))
                 {
                     AssetID array_id;
@@ -858,7 +858,7 @@ namespace
                 if (StartsWithNoCase(raw_ref, scheme))
                 {
                     texture_scheme = AnsiString(scheme);
-                    raw_ref = raw_ref.SubString(texture_scheme.Length());
+                    raw_ref = raw_ref.GetSubString(texture_scheme.Length());
                     break;
                 }
             }
@@ -1605,7 +1605,7 @@ namespace
         const OSString suffix = ToOSString(expected_suffix);
         if (!path.EndsWith(suffix))
             return false;
-        out = path.SubString(0, path.Length() - suffix.Length()) + replacement;
+        out = path.GetSubString(0, path.Length() - suffix.Length()) + replacement;
         return true;
     }
 
@@ -2129,7 +2129,7 @@ namespace
                 }
                 AnsiString ref = ch->array_uri;
                 if (StartsWithNoCase(ref, "tex2d:"))
-                    ref = ref.SubString(6);
+                    ref = ref.GetSubString(6);
                 AssetID atlas_id;
                 AnsiString atlas_owner_name;
                 if (!ResolveAssetID(ref, AssetType::Texture, source_rel, mount, mounts,
@@ -2217,7 +2217,7 @@ namespace
             {
                 AnsiString ref = ch->array_uri;
                 if (StartsWithNoCase(ref, "texarray:"))
-                    ref = ref.SubString(9);
+                    ref = ref.GetSubString(9);
                 AssetID array_id;
                 AnsiString array_owner_name;
                 if (!ResolveAssetID(ref, AssetType::TextureArray, source_rel, mount, mounts,

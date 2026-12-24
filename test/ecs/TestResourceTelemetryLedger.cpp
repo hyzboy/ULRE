@@ -1318,7 +1318,7 @@ namespace
 
         const AnsiString stext = BuildResourceSourceCanonicalText(agg2);
         Check(!stext.IsEmpty(), "BM-3 来源规范文本不得为空");
-        Check(stext.FindString(AnsiString("asset:/tex/")) < 0,
+        Check(stext.FindSubStringPosition(AnsiString("asset:/tex/")) < 0,
               "BM-3 基线文本刻意不含来源名（名字可含空格或换行）");
 
         // BM-4 三段基线：顺序冻结，快照段逐字节等于规范快照文本。
