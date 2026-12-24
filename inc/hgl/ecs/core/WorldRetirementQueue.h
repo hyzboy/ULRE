@@ -69,7 +69,7 @@ namespace hgl::ecs
                         continue;
 
                     const hgl::SharedPtr<WorldRetirementPayload> owned = task->owned;
-                    tasks_.DeleteAt(i);
+                    tasks_.DeleteOwnedElementAtPosition(i);
                     owned->Execute();
                     retired = true;
                     break;
@@ -79,7 +79,7 @@ namespace hgl::ecs
                     continue;
                 const ExecuteFn execute = task->execute;
                 void *payload = task->payload;
-                tasks_.DeleteAt(i);
+                tasks_.DeleteOwnedElementAtPosition(i);
                 execute(payload);
                 retired = true;
                 break;
@@ -101,20 +101,20 @@ namespace hgl::ecs
                 Task *task = tasks_[0];
                 if (!task)
                 {
-                    tasks_.DeleteAt(0);
+                    tasks_.DeleteOwnedElementAtPosition(0);
                     continue;
                 }
                 if (task->owned)
                 {
                     const hgl::SharedPtr<WorldRetirementPayload> owned = task->owned;
-                    tasks_.DeleteAt(0);
+                    tasks_.DeleteOwnedElementAtPosition(0);
                     owned->Execute();
                 }
                 else
                 {
                     const ExecuteFn execute = task->execute;
                     void *payload = task->payload;
-                    tasks_.DeleteAt(0);
+                    tasks_.DeleteOwnedElementAtPosition(0);
                     if (execute)
                         execute(payload);
                 }
@@ -132,7 +132,7 @@ namespace hgl::ecs
             {
                 const Task *task = tasks_[i];
                 if (task && !task->owned && task->owner == owner)
-                    tasks_.DeleteAt(i);
+                    tasks_.DeleteOwnedElementAtPosition(i);
             }
         }
 

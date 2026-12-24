@@ -179,7 +179,7 @@ namespace hgl::scene
                 entry->key.type = AssetType::MaterialRecipe;
                 if (!entry->key.SetPath(entry->recipe_ref))
                 {
-                    out_materials->DeleteAt(out_materials->GetCount() - 1);
+                    out_materials->DeleteOwnedElementAtPosition(out_materials->GetCount() - 1);
                     return false;
                 }
             }

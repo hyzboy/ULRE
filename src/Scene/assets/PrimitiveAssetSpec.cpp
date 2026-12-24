@@ -122,7 +122,7 @@ namespace hgl::scene
 
         for (int i = 0; i < out_spec.extra_variants.GetCount(); i++)
         {
-            const PrimitiveVariantSpec *variant = out_spec.extra_variants.At(i);
+            const PrimitiveVariantSpec *variant = out_spec.extra_variants.GetElementPointerAtPosition(i);
 
             if (!variant)
                 continue;

@@ -176,7 +176,7 @@ namespace hgl::mtl
 
         if (result == GlslModuleParseResult::Skipped)
         {
-            file_data.DeleteAt(file_data.GetCount() - 1);
+            file_data.DeleteOwnedElementAtPosition(file_data.GetCount() - 1);
             return 0;
         }
 
@@ -184,7 +184,7 @@ namespace hgl::mtl
         {
             MLogErrorF(MtlData,"[GlslModuleRegistry] Code-module metadata parse failed: file={} error={}",
                       source_path.c_str(), GetGlslModuleParseResultName(result));
-            file_data.DeleteAt(file_data.GetCount() - 1);
+            file_data.DeleteOwnedElementAtPosition(file_data.GetCount() - 1);
             return -1;
         }
 
@@ -194,7 +194,7 @@ namespace hgl::mtl
             // 不接受"文件名即名字"的隐式特例
             MLogErrorF(MtlData,"[GlslModuleRegistry] Code-module metadata missing @ulre name: file={}",
                       source_path.c_str());
-            file_data.DeleteAt(file_data.GetCount() - 1);
+            file_data.DeleteOwnedElementAtPosition(file_data.GetCount() - 1);
             return -1;
         }
 
@@ -202,7 +202,7 @@ namespace hgl::mtl
         {
             MLogErrorF(MtlData,"[GlslModuleRegistry] Duplicate code-module name: {} (file={})",
                       data->name.c_str(), source_path.c_str());
-            file_data.DeleteAt(file_data.GetCount() - 1);
+            file_data.DeleteOwnedElementAtPosition(file_data.GetCount() - 1);
             return -1;
         }
 
@@ -256,7 +256,7 @@ namespace hgl::mtl
         {
             MLogErrorF(MtlData,"[GlslModuleRegistry] Failed to register code module: {}",
                       data->name.c_str());
-            file_data.DeleteAt(file_data.GetCount() - 1);
+            file_data.DeleteOwnedElementAtPosition(file_data.GetCount() - 1);
             return -1;
         }
 

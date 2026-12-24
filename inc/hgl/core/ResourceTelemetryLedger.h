@@ -464,7 +464,7 @@ namespace hgl
             // 产生新数值，其值已在最后一个发布者注销时并入 retired_*，可以安全丢弃。
             for (int i = safety_sources.GetCount() - 1; i >= 0; --i)
                 if (safety_sources[i]->publishers == 0 && !safety_sources[i]->IsTableAlive())
-                    safety_sources.DeleteAt(i);
+                    safety_sources.DeleteOwnedElementAtPosition(i);
         }
 
         void DetachPublisher(Publisher &publisher)

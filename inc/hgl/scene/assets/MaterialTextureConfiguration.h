@@ -34,8 +34,8 @@ namespace hgl::scene
 
         for (int i = 0; i < left.textures.GetCount(); ++i)
         {
-            const MaterialTextureAssetReference *a = left.textures.At(i);
-            const MaterialTextureAssetReference *b = right.textures.At(i);
+            const MaterialTextureAssetReference *a = left.textures.GetElementPointerAtPosition(i);
+            const MaterialTextureAssetReference *b = right.textures.GetElementPointerAtPosition(i);
             if (!a || !b || a->uri != b->uri || a->array_layer != b->array_layer
                 || a->auto_mipmaps != b->auto_mipmaps)
                 return false;

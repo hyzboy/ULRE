@@ -528,7 +528,7 @@ namespace hgl
                         // 极端情况：索引未能登记 ⇒ 控制块必须撤掉，避免半登记。
                         const int last = blocks.GetCount() - 1;
                         if (last >= 0)
-                            blocks.DeleteAt(last);
+                            blocks.DeleteOwnedElementAtPosition(last);
 
                         if (derived_free_count > 0)
                             --derived_free_count;
@@ -803,7 +803,7 @@ namespace hgl
                     {
                         const int last = blocks.GetCount() - 1;
                         if (last >= 0)
-                            blocks.DeleteAt(last);
+                            blocks.DeleteOwnedElementAtPosition(last);
 
                         if (derived_free_count > 0)
                             --derived_free_count;

@@ -31,7 +31,7 @@ namespace hgl::scene
 
         for (int i = 0; i < set.instances.GetCount(); ++i)
         {
-            const MaterialDataReference *ref = set.instances.At(i);
+            const MaterialDataReference *ref = set.instances.GetElementPointerAtPosition(i);
             if (!ref || ref->uri.IsEmpty())
             {
                 error = AnsiString("missing material data reference at instance ")

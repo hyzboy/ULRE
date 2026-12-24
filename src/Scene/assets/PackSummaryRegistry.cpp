@@ -116,7 +116,7 @@ namespace hgl::scene
         WriteLockGuard lock(g_summary_lock);
         const int old_index = FindSummaryIndex(mount_name);
         if (old_index >= 0)
-            g_summaries.DeleteAt(old_index);
+            g_summaries.DeleteOwnedElementAtPosition(old_index);
 
         MountSummary *summary = g_summaries.Create();
         if (!summary)
@@ -130,7 +130,7 @@ namespace hgl::scene
                               static_cast<size_t>(summary->bytes.GetCount()),
                               summary->view))
         {
-            g_summaries.DeleteAt(g_summaries.GetCount() - 1);
+            g_summaries.DeleteOwnedElementAtPosition(g_summaries.GetCount() - 1);
             return false;
         }
 
@@ -145,7 +145,7 @@ namespace hgl::scene
         WriteLockGuard lock(g_summary_lock);
         const int index = FindSummaryIndex(mount_name);
         if (index >= 0)
-            g_summaries.DeleteAt(index);
+            g_summaries.DeleteOwnedElementAtPosition(index);
     }
 
     void ClearPackSummaries()

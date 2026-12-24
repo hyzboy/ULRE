@@ -160,7 +160,7 @@ namespace hgl::profile
             {
                 if (pending[i]->key == key)
                 {
-                    pending.DeleteAt(i);
+                    pending.DeleteOwnedElementAtPosition(i);
                     ++aborted;
                     return true;
                 }
@@ -182,10 +182,10 @@ namespace hgl::profile
                 {
                     if (history[0]->serial > evicted_through_serial)
                         evicted_through_serial = history[0]->serial;
-                    history.DeleteAt(0);
+                    history.DeleteOwnedElementAtPosition(0);
                     ++evicted;
                 }
-                StoredProfileFrame *moved = pending.DetachAt(i);
+                StoredProfileFrame *moved = pending.DetachElementAtPosition(i);
                 history.Add(moved);
                 return true;
             }

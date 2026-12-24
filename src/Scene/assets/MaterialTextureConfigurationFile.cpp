@@ -26,7 +26,7 @@ namespace hgl::scene
             }
             for (int i = 0; i < configuration.textures.GetCount(); ++i)
             {
-                const MaterialTextureAssetReference *texture = configuration.textures.At(i);
+                const MaterialTextureAssetReference *texture = configuration.textures.GetElementPointerAtPosition(i);
                 if (!texture || (!texture->uri.IsEmpty() && !TextureURI::Parse(texture->uri).IsValid()))
                 {
                     error = AnsiString("invalid texture reference at slot ") + AnsiString::numberOf(i);
