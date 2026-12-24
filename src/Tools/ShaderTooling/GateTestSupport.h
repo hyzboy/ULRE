@@ -781,6 +781,7 @@ namespace gate
         }
 
         uint32_t char_quad_files = 0;
+        uint32_t particle_quad_files = 0;
         for (const auto &file : masters)
         {
             const std::string name = TreeEntryName(file);
@@ -899,6 +900,11 @@ namespace gate
             const bool char_quad =
                 text.find("#include \"module/vertex/stream_text_char_quad.glsl\"")
                 != std::string::npos;
+            const bool particle_quad =
+                text.find("#include \"module/vertex/stream_particle_quad.glsl\"")
+                    != std::string::npos
+                && text.find("#include \"module/stage/particle_quad_body.glsl\"")
+                    != std::string::npos;
             const size_t options_include =
                 text.find("#include \"generated/mesh_options.glsl\"");
             if (options_include != std::string::npos)
@@ -927,6 +933,17 @@ namespace gate
                     AddCappedDiagnostic(
                         result, name
                             + ": CharQuad 自带位置拼装，不应再引入 Stage2 模块");
+                }
+            }
+            else if (particle_quad)
+            {
+                ++particle_quad_files;
+                if (text.find("#include \"vertex/s2_") != std::string::npos
+                    || text.find("#include \"vertex/s3_") != std::string::npos)
+                {
+                    AddCappedDiagnostic(
+                        result, name
+                            + ": ParticleQuad 自带裁剪空间变换，不应再引入 Stage2/Stage3 模块");
                 }
             }
             else
@@ -958,6 +975,28 @@ namespace gate
         if (char_quad_files == 0)
             result.diagnostics.emplace_back(
                 "fixed mesh master corpus lost its CharQuad master");
+        if (particle_quad_files == 0)
+            result.diagnostics.emplace_back(
+                "fixed mesh master corpus lost its ParticleQuad master");
+
+        if (particle_quad_files != 0u)
+        {
+            const std::string particle_body = StripGlslComments(ReadFileText(
+                RepoRootPath("ShaderLibrary/module/stage/particle_quad_body.glsl")));
+            const std::string particle_state = StripGlslComments(ReadFileText(
+                RepoRootPath("ShaderLibrary/module/vertex/stream_particle_quad.glsl")));
+            if (particle_body.find("ParticleStateData") == std::string::npos
+                || particle_body.find("InstanceFixedPixelClipPos") == std::string::npos
+                || particle_body.find("gl_MeshVerticesEXT[li].gl_Position") == std::string::npos
+                || particle_body.find("WriteParticleVertexOutputs") == std::string::npos
+                || particle_state.find("ParticleStateRef") == std::string::npos
+                || particle_state.find("addr_l2w") == std::string::npos)
+            {
+                result.diagnostics.emplace_back(
+                    "ParticleQuad dedicated contract requires ParticleState input, "
+                    "clip-space transform and VertexColor output");
+            }
+        }
     }
 
     static bool CheckVertexEntries(const std::vector<mtl::SerializedVertexEntry> &actual,
