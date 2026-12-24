@@ -240,6 +240,14 @@ int main()
     stats = pool.GetStats();
     Check(stats.block_count == 0u, "关闭后 Block 数为 0");
 
+    pool.Release();
+    Check(!pool.IsReady(), "Release 后池不再就绪");
+    Check(pool.Init(device, cfg, "TestRangePoolReinit") && pool.IsReady(),
+          "Release 后同一包装对象可重新 Init");
+    Check(pool.Shutdown(true), "重新 Init 的池可关闭");
+    pool.Release();
+    Check(!pool.IsReady(), "第二次 Release 后池不再就绪");
+
     delete cmd;
     delete queue;
     const DeviceCloseReport report = app.Close();

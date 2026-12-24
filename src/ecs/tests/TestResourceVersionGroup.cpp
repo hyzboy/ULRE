@@ -1240,6 +1240,35 @@ int main()
                   && source.Contains("version.command_buffer")
                   && source.Contains("version.task_buffer"),
                   "R6-S1 ImmutableGeometry 成员必须由版本对象共同持有");
+            Check(source.Contains("DynamicMeshRenderPipeline::DeclareSharedBufferCoverage")
+                  && source.Contains("DynamicMeshRenderPipeline::CloseSharedBufferUseAdmission")
+                  && source.Contains("DynamicMeshRenderPipeline::SharedBuffersUseIsRetired")
+                  && source.Contains("DynamicMeshRenderPipeline::ForgetSharedBufferIdentities")
+                  && source.Contains("DeclareFullCoverage(identity_l2w_->GetResourceIdentity())")
+                  && source.Contains("DeclareFullCoverage(identity_l2w_index_->GetResourceIdentity())")
+                  && source.Contains("DeclareFullCoverage(draw_count_buffer_->GetResourceIdentity())"),
+                  "R6-S1 动态网格共享缓冲必须独立成组声明/闭入/确认/遗忘用途");
+            Check(source.Contains("CloseIdentity(identity_l2w_->GetResourceIdentity())")
+                  && source.Contains("CloseIdentity(identity_l2w_index_->GetResourceIdentity())")
+                  && source.Contains("CloseIdentity(draw_count_buffer_->GetResourceIdentity())")
+                  && source.Contains("is_empty(identity_l2w_)")
+                  && source.Contains("is_empty(identity_l2w_index_)")
+                  && source.Contains("is_empty(draw_count_buffer_)")
+                  && source.Contains("transform_index_pool_.Shutdown(terminal_close_proof)")
+                  && source.Contains("transform_index_pool_.Release()"),
+                  "R6-S1 动态网格共享缓冲与变换索引范围必须按用途证据关闭并释放");
+            Check(source.Contains("record_shared_use(draw_count_buffer_->GetResourceIdentity()")
+                  && source.Contains("record_shared_use(identity_l2w_->GetResourceIdentity()")
+                  && source.Contains("record_shared_use(identity_l2w_index_->GetResourceIdentity()")
+                  && source.Contains("record->transform_binding.BindForRecord(*context_, cmd, matrix_addr, index_addr)")
+                  && source.Contains("PushRootAddressesWithRawTransform"),
+                  "R6-S1 动态网格每记录录制必须登记共享用途并绑定挂载矩阵范围");
+            Check(source.Contains("VersionUseMode::Composite")
+                  && source.Contains("version.composite = true")
+                  && source.Contains("version.composite = false")
+                  && source.Contains("version->composite")
+                  && source.Contains("if(version_use_mode_ == VersionUseMode::Composite)"),
+                  "R6-S1 逐项与复合版本用途分支必须在发布前隔离");
         }
 
         source.Clear();
@@ -1264,6 +1293,10 @@ int main()
             Check(source.Contains("CloseIdentityIfPossible(device, entry.identity)")
                   && source.Contains("CloseIdentityIfPossible(device, block->physical_identity)"),
                   "R6-S1 BufferRangePool 必须分别闭入子范围与底层 Block");
+            Check(source.Contains("void BufferRangePool::Release()")
+                  && source.Contains("if (Shutdown(false))")
+                  && source.Contains("core_ = nullptr;"),
+                  "R6-S1 BufferRangePool 关闭收敛后必须释放核心以支持重新初始化");
         }
 
         source.Clear();

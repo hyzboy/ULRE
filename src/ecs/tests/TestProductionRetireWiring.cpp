@@ -613,6 +613,72 @@ int main(int, char **)
           && !ContainsToken(dynamic_src, "MakeRetireEpoch"),
           "动态网格不得再用跨 wrapper 提交计数或水位作为退休证明");
 
+    Check(SegmentContains(dynamic_src,
+                          "bool DynamicMeshRenderPipeline::DeclareSharedBufferCoverage()",
+                          "bool DynamicMeshRenderPipeline::CloseSharedBufferUseAdmission()",
+                          "DeclareFullCoverage(identity_l2w_->GetResourceIdentity())")
+          && SegmentContains(dynamic_src,
+                             "bool DynamicMeshRenderPipeline::DeclareSharedBufferCoverage()",
+                             "bool DynamicMeshRenderPipeline::CloseSharedBufferUseAdmission()",
+                             "DeclareFullCoverage(identity_l2w_index_->GetResourceIdentity())")
+          && SegmentContains(dynamic_src,
+                             "bool DynamicMeshRenderPipeline::DeclareSharedBufferCoverage()",
+                             "bool DynamicMeshRenderPipeline::CloseSharedBufferUseAdmission()",
+                             "DeclareFullCoverage(draw_count_buffer_->GetResourceIdentity())"),
+          "动态网格共享缓冲必须逐个声明完整用途覆盖");
+    Check(SegmentContains(dynamic_src,
+                          "bool DynamicMeshRenderPipeline::CloseSharedBufferUseAdmission()",
+                          "bool DynamicMeshRenderPipeline::SharedBuffersUseIsRetired()",
+                          "CloseIdentity(identity_l2w_->GetResourceIdentity())")
+          && SegmentContains(dynamic_src,
+                             "bool DynamicMeshRenderPipeline::CloseSharedBufferUseAdmission()",
+                             "bool DynamicMeshRenderPipeline::SharedBuffersUseIsRetired()",
+                             "CloseIdentity(identity_l2w_index_->GetResourceIdentity())")
+          && SegmentContains(dynamic_src,
+                             "bool DynamicMeshRenderPipeline::CloseSharedBufferUseAdmission()",
+                             "bool DynamicMeshRenderPipeline::SharedBuffersUseIsRetired()",
+                             "CloseIdentity(draw_count_buffer_->GetResourceIdentity())"),
+          "动态网格共享缓冲必须关闭各自身份准入");
+    Check(SegmentContains(dynamic_src,
+                          "bool DynamicMeshRenderPipeline::SharedBuffersUseIsRetired()",
+                          "bool DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()",
+                          "is_empty(identity_l2w_)")
+          && SegmentContains(dynamic_src,
+                             "bool DynamicMeshRenderPipeline::SharedBuffersUseIsRetired()",
+                             "bool DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()",
+                             "is_empty(identity_l2w_index_)")
+          && SegmentContains(dynamic_src,
+                             "bool DynamicMeshRenderPipeline::SharedBuffersUseIsRetired()",
+                             "bool DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()",
+                             "is_empty(draw_count_buffer_)"),
+          "动态网格共享缓冲必须按用途证据确认收敛后退休");
+    Check(SegmentContains(dynamic_src,
+                          "bool DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()",
+                          "bool DynamicMeshRenderPipeline::PrepareFrame()",
+                          "forget(identity_l2w_)")
+          && SegmentContains(dynamic_src,
+                             "bool DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()",
+                             "bool DynamicMeshRenderPipeline::PrepareFrame()",
+                             "forget(identity_l2w_index_)")
+          && SegmentContains(dynamic_src,
+                             "bool DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()",
+                             "bool DynamicMeshRenderPipeline::PrepareFrame()",
+                             "forget(draw_count_buffer_)"),
+          "动态网格共享缓冲销毁前必须注销全部身份");
+    Check(ContainsToken(dynamic_src, "transform_index_pool_.Shutdown(terminal_close_proof)")
+          && ContainsToken(dynamic_src, "transform_index_pool_.Release()"),
+          "变换索引范围池必须按证据关闭并在释放后支持重新初始化");
+    Check(ContainsToken(dynamic_src, "record_shared_use(draw_count_buffer_->GetResourceIdentity()")
+          && ContainsToken(dynamic_src, "record_shared_use(identity_l2w_->GetResourceIdentity()")
+          && ContainsToken(dynamic_src, "record_shared_use(identity_l2w_index_->GetResourceIdentity()")
+          && OrderedAfter(dynamic_src, "const auto record_shared_use",
+                          "record_shared_use(draw_count_buffer_->GetResourceIdentity()",
+                          "DrawMeshTasksIndirectCount("),
+          "动态网格绘制前必须登记共享缓冲读取用途");
+    Check(ContainsToken(dynamic_src, "record->transform_binding.BindForRecord(*context_, cmd, matrix_addr, index_addr)")
+          && ContainsToken(dynamic_src, "PushRootAddressesWithRawTransform"),
+          "挂载动态网格必须绑定真实矩阵索引范围并下发原始矩阵地址");
+
     if (g_failed == 0)
     {
         GLogInfo(u8"=== TestProductionRetireWiring: %d 项全部通过 ===", g_checks);

@@ -21,6 +21,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/ecs/components/CameraControlMode.h>
+#include <hgl/ecs/components/DynamicMeshComponent.h>
 #include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/render/vulkan/VKRenderTarget.h>
@@ -297,7 +298,9 @@ namespace
         CameraComponent *camera = nullptr;
         GraphicsContext *graphics = nullptr;
         TargetPassRequest req{};
-        uint32_t meshes[kMeshCount]{};
+        Entity *mesh_entities[kMeshCount]{};
+        DynamicMeshComponent *mesh_components[kMeshCount]{};
+        ComponentRow::Identity mesh_ids[kMeshCount]{};
 
         ValueArray<DynamicMeshVertex> stable_vertices;
         ValueArray<uint32_t> stable_indices;
@@ -367,6 +370,45 @@ namespace
             return load == "stable" || load == "rebuild" || load == "reuse" || load == "flight";
         }
 
+        bool CreateMeshSlot(const uint32_t index, const DynamicMeshPart &part)
+        {
+            if (!world || !pipeline || index >= kMeshCount || mesh_entities[index])
+                return false;
+            mesh_entities[index] = world->CreateEntity<Entity>("F7Mesh");
+            mesh_components[index] = mesh_entities[index]
+                ? mesh_entities[index]->AddComponent<DynamicMeshComponent>() : nullptr;
+            if (!mesh_components[index]
+                || mesh_components[index]->Merge(&part, 1u) != DynamicMeshStatus::Ok)
+                return false;
+            mesh_ids[index] = mesh_components[index]->GetIdentity(ComponentType::DynamicMesh);
+            return pipeline->ObserveMountedComponent(mesh_ids[index]);
+        }
+
+        bool RepublishMesh(const uint32_t index, const DynamicMeshPart &part)
+        {
+            if (!pipeline || index >= kMeshCount || !mesh_components[index])
+                return false;
+            return mesh_components[index]->Merge(&part, 1u) == DynamicMeshStatus::Ok
+                && pipeline->ObserveMountedComponent(mesh_ids[index]);
+        }
+
+        void DestroyMeshSlot(const uint32_t index)
+        {
+            if (!world || index >= kMeshCount)
+                return;
+            if (mesh_entities[index])
+                world->DestroyEntity(mesh_entities[index]);
+            mesh_entities[index] = nullptr;
+            mesh_components[index] = nullptr;
+            mesh_ids[index] = ComponentRow::Identity{};
+        }
+
+        void DestroyAllMeshSlots()
+        {
+            for (uint32_t m = 0u; m < kMeshCount; ++m)
+                DestroyMeshSlot(m);
+        }
+
         bool ExecuteFlightFrame(const uint32_t frame_index, const uint32_t total_frames)
         {
             const uint32_t phase = frame_index % 3u;
@@ -374,13 +416,12 @@ namespace
 
             if (phase == 1u)
             {
-                if (!pipeline->PublishMerged(meshes[0], &rebuilt_part, 1u))
+                if (!RepublishMesh(0u, rebuilt_part))
                     return false;
             }
             else if (phase == 2u)
             {
-                if (!pipeline->RemoveMesh(meshes[1]))
-                    return false;
+                DestroyMeshSlot(1u);
             }
 
             if (!world->RenderTo(req))
@@ -390,11 +431,9 @@ namespace
             {
                 // Approved F7-v2 protocol: no manual GPU wait in the sampled frame.
                 // The removed mesh version is retired by resource-use evidence; the
-                // replacement is a fresh stable ID and publishes on the next build.
-                const uint32_t replacement = pipeline->CreateMesh("F7FlightMesh");
-                if (replacement == 0u || !pipeline->PublishMerged(replacement, &stable_part, 1u))
+                // replacement is a fresh mount identity and publishes on the next build.
+                if (!CreateMeshSlot(1u, stable_part))
                     return false;
-                meshes[1] = replacement;
             }
             return true;
         }
@@ -405,7 +444,7 @@ namespace
             if (load == "rebuild")
             {
                 const uint32_t index = frame_index % kMeshCount;
-                if (!pipeline->PublishMerged(meshes[index], &rebuilt_part, 1u))
+                if (!RepublishMesh(index, rebuilt_part))
                     return false;
             }
             else if (load == "reuse")
@@ -413,7 +452,7 @@ namespace
                 // Warmup fills the retired-buffer pool by cycling through all fixed slots;
                 // sample frames then repeatedly reuse the fixed-capacity slot 0.
                 const uint32_t index = frame_index < kMeshCount ? frame_index % kMeshCount : 0u;
-                if (!pipeline->PublishMerged(meshes[index], &rebuilt_part, 1u))
+                if (!RepublishMesh(index, rebuilt_part))
                     return false;
             }
             else if (load == "flight")
@@ -589,8 +628,7 @@ namespace
 
             for (uint32_t m = 0u; m < kMeshCount; ++m)
             {
-                meshes[m] = pipeline->CreateMesh("F7Mesh");
-                if (meshes[m] == 0u || !pipeline->PublishMerged(meshes[m], &stable_part, 1u))
+                if (!CreateMeshSlot(m, stable_part))
                     return false;
             }
 
@@ -736,7 +774,11 @@ namespace
                     value.telemetry_flags |= kBenchmarkTelemetryFlagTransactionPresent;
                 }
                 value.shared_use_requests = dm.shared_use_requests;
-                if (dm.shared_use_requests == 0u || dm.draw_records == 0u)
+                if (dm.shared_resources != 3u || dm.shared_use_requests == 0u
+                    || dm.draw_records == 0u
+                    || dm.shared_draw_count_uses != dm.draw_records
+                    || dm.shared_identity_l2w_uses != 0u
+                    || dm.shared_identity_l2w_index_uses != 0u)
                     telemetry_error = true;
                 if (equivalence_enabled)
                 {
@@ -903,8 +945,7 @@ namespace
 
             if (pipeline)
                 ShutdownPipelineAndPump();
-            for (uint32_t m = 0u; m < kMeshCount; ++m)
-                meshes[m] = 0u;
+            DestroyAllMeshSlots();
             if (validation_errors && *validation_errors > segment_validation_base)
             {
                 segment_failed = true;
@@ -924,6 +965,7 @@ namespace
             }
             if (pipeline)
                 ShutdownPipelineAndPump();
+            DestroyAllMeshSlots();
         }
     };
 

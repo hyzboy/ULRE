@@ -172,6 +172,10 @@ namespace hgl::render::vulkan
         /// 否则仍按用途证据保留未收敛资源（返回 false）。
         bool Shutdown(bool proof_all);
 
+        /// 关闭成功后释放内部核心，使同一包装对象可在新设备/新世界中重新 Init。
+        /// 仍有未收敛用途时保留核心，不把证据未知当作完成。
+        void Release();
+
         BufferRangePoolStats GetStats() const;
     };
 }//namespace hgl::render::vulkan

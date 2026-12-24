@@ -2505,12 +2505,15 @@ namespace hgl::ecs
                 mount_records_[i]->transform_bound = false;
             }
         }
-        if(transform_index_pool_.IsReady()
-         && !transform_index_pool_.Shutdown(terminal_close_proof))
+        if(transform_index_pool_.IsReady())
         {
-            shutdown_deferred_ = true;
-            MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：变换索引范围证据未收敛，资源保留");
-            return;
+            if(!transform_index_pool_.Shutdown(terminal_close_proof))
+            {
+                shutdown_deferred_ = true;
+                MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：变换索引范围证据未收敛，资源保留");
+                return;
+            }
+            transform_index_pool_.Release();
         }
 
         prepared_frame_ = UINT32_MAX;

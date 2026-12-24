@@ -1070,6 +1070,14 @@ namespace hgl::render::vulkan
         }
     }
 
+    void BufferRangePool::Release()
+    {
+        if (!core_)
+            return;
+        if (Shutdown(false))
+            core_ = nullptr;
+    }
+
     bool BufferRangePool::Init(Device *device,
                                const BufferRangePoolConfig &config,
                                const AnsiString &name)
