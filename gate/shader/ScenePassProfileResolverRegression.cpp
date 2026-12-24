@@ -125,7 +125,7 @@ namespace
             const auto *source = registry.FindFileByName(
                 request.module_roots[i].module_name.c_str());
             if (!Check(source && canonical.request.module_roots[i].include_path
-                    == source->include_path, "canonical include from registry"))
+                    == source->include_path.ToAnsiString(), "canonical include from registry"))
                 return false;
         }
         FixtureDirectory relocated;
@@ -135,7 +135,7 @@ namespace
         {
             const auto *source = registry.FindFileByName(
                 request.module_roots[i].module_name.c_str());
-            if (!Check(relocated.Write(source->include_path, source->glsl_code),
+            if (!Check(relocated.Write(source->include_path.ToAnsiString(), source->glsl_code.ToAnsiString()),
                     "copy relocated provider"))
                 return false;
         }
@@ -394,7 +394,7 @@ namespace
                 resolved.request.FindModuleRoot(mtl::ShaderModuleSlotRole::SurfaceProvider);
             const auto *source = registry.FindFileByName(c.expected_name);
             if (!Check(root && source && root->module_name == c.expected_name
-                    && root->include_path == source->include_path,
+                    && root->include_path == source->include_path.ToAnsiString(),
                     "SkyCube override and SkyMinimal default use canonical sources"))
                 return false;
         }

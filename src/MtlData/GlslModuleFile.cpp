@@ -2,8 +2,6 @@
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/render/contracts/ShaderStageDef.h>
 
-#include <cstring>
-
 #include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl
@@ -16,6 +14,67 @@ namespace hgl::mtl
         // 单个 @ulre 指令 token 的容量。requires_capability 等长名单
         // （全部能力名 + '|'）可达 ~160 字符，留出余量避免截断。
         constexpr int TOKEN_CAPACITY = 256;
+
+        size_t TextLength(const char *text) noexcept
+        {
+            if (!text)
+                return 0;
+            size_t length = 0;
+            while (text[length] != 0)
+                ++length;
+            return length;
+        }
+
+        bool EqualsText(const char *text, const char *literal) noexcept
+        {
+            if (!text || !literal)
+                return false;
+            const size_t literal_length = TextLength(literal);
+            for (size_t i = 0; i < literal_length; ++i)
+                if (text[i] != literal[i])
+                    return false;
+            return text[literal_length] == 0;
+        }
+
+        bool SegmentEquals(const char *data,
+                           const size_t length,
+                           const char *literal) noexcept
+        {
+            if (!data || !literal || length != TextLength(literal))
+                return false;
+            for (size_t i = 0; i < length; ++i)
+                if (data[i] != literal[i])
+                    return false;
+            return true;
+        }
+
+        bool StartsWith(const char *data,
+                        const size_t data_length,
+                        const char *literal,
+                        const size_t literal_length) noexcept
+        {
+            if (!data || !literal || data_length < literal_length)
+                return false;
+            for (size_t i = 0; i < literal_length; ++i)
+                if (data[i] != literal[i])
+                    return false;
+            return true;
+        }
+
+        const char *FindLineBreak(const char *cursor, const char *end) noexcept
+        {
+            while (cursor < end && *cursor != '\n')
+                ++cursor;
+            return cursor < end ? cursor : nullptr;
+        }
+
+        bool ContainsNulByte(const char *data, const int length) noexcept
+        {
+            for (int i = 0; i < length; ++i)
+                if (data[i] == 0)
+                    return true;
+            return false;
+        }
 
         const char *SkipSpaces(const char *cursor, const char *line_end)
         {
@@ -130,7 +189,7 @@ namespace hgl::mtl
                  ++value)
             {
                 const ShaderModuleSlotRole role = ShaderModuleSlotRole(value);
-                if (std::strcmp(token, GetShaderModuleSlotRoleName(role)) == 0)
+                if (EqualsText(token, GetShaderModuleSlotRoleName(role)))
                 {
                     out_role = role;
                     return true;
@@ -170,13 +229,14 @@ namespace hgl::mtl
             const char *begin = token;
             while (begin && *begin)
             {
-                const char *end = std::strchr(begin, '|');
-                const size_t length = end ? size_t(end - begin) : std::strlen(begin);
+                const char *end = begin;
+                while (*end && *end != '|')
+                    ++end;
+                const size_t length = size_t(end - begin);
                 bool found = false;
                 for (const auto &entry : capabilities)
                 {
-                    if (std::strlen(entry.name) == length
-                     && std::strncmp(begin, entry.name, length) == 0)
+                    if (SegmentEquals(begin, length, entry.name))
                     {
                         out_mask |= uint32(entry.capability);
                         found = true;
@@ -185,7 +245,7 @@ namespace hgl::mtl
                 }
                 if (!found)
                     return false;
-                begin = end ? end + 1 : nullptr;
+                begin = *end == '|' ? end + 1 : nullptr;
             }
             return out_mask != 0;
         }
@@ -200,9 +260,9 @@ namespace hgl::mtl
 
         bool ParseSource(const char *token, GlslModuleCapabilitySource &out_source) noexcept
         {
-            if (std::strcmp(token, "GeometryAttribute") == 0) out_source = GlslModuleCapabilitySource::GeometryAttribute;
-            else if (std::strcmp(token, "Resource") == 0) out_source = GlslModuleCapabilitySource::Resource;
-            else if (std::strcmp(token, "ProducedSemantic") == 0) out_source = GlslModuleCapabilitySource::ProducedSemantic;
+            if (EqualsText(token, "GeometryAttribute")) out_source = GlslModuleCapabilitySource::GeometryAttribute;
+            else if (EqualsText(token, "Resource")) out_source = GlslModuleCapabilitySource::Resource;
+            else if (EqualsText(token, "ProducedSemantic")) out_source = GlslModuleCapabilitySource::ProducedSemantic;
             else return false;
             return true;
         }
@@ -215,35 +275,29 @@ namespace hgl::mtl
 
             while (*cursor)
             {
-                const char *separator = std::strchr(cursor, '|');
-                const size_t length = separator
-                    ? size_t(separator - cursor)
-                    : std::strlen(cursor);
+                const char *segment_end = cursor;
+                while (*segment_end && *segment_end != '|')
+                    ++segment_end;
+                const size_t length = size_t(segment_end - cursor);
 
-                char part[64];
-                if (length >= sizeof(part))
-                    return false;
-                std::memcpy(part, cursor, length);
-                part[length] = 0;
-
-                if (std::strcmp(part, "Float") == 0)
+                if (SegmentEquals(cursor, length, "Float"))
                     mask |= uint32(GlslModuleNumericClass::Float);
-                else if (std::strcmp(part, "SignedInteger") == 0)
+                else if (SegmentEquals(cursor, length, "SignedInteger"))
                     mask |= uint32(GlslModuleNumericClass::SignedInteger);
-                else if (std::strcmp(part, "UnsignedInteger") == 0)
+                else if (SegmentEquals(cursor, length, "UnsignedInteger"))
                     mask |= uint32(GlslModuleNumericClass::UnsignedInteger);
-                else if (std::strcmp(part, "Normalized") == 0)
+                else if (SegmentEquals(cursor, length, "Normalized"))
                     mask |= uint32(GlslModuleNumericClass::Normalized);
-                else if (std::strcmp(part, "Packed") == 0)
+                else if (SegmentEquals(cursor, length, "Packed"))
                     mask |= uint32(GlslModuleNumericClass::Packed);
-                else if (std::strcmp(part, "Any") == 0)
+                else if (SegmentEquals(cursor, length, "Any"))
                     any_parsed = true;
                 else
                     return false;
 
-                if (!separator)
+                if (*segment_end != '|')
                     break;
-                cursor = separator + 1;
+                cursor = segment_end + 1;
             }
 
             if (mask == 0 && !any_parsed)
@@ -267,36 +321,34 @@ namespace hgl::mtl
             const char *cursor = token;
             while (*cursor)
             {
-                const char *separator = std::strchr(cursor, '|');
-                const size_t length = separator
-                    ? size_t(separator - cursor) : std::strlen(cursor);
-                char part[32];
-                if (length == 0 || length >= sizeof(part))
+                const char *segment_end = cursor;
+                while (*segment_end && *segment_end != '|')
+                    ++segment_end;
+                const size_t length = size_t(segment_end - cursor);
+                if (length == 0)
                     return false;
-                std::memcpy(part, cursor, length);
-                part[length] = 0;
 
                 // 与历史 VkShaderStageFlagBits 数值逐位一致；数值奇偶由 Render.Vulkan 断言。
                 constexpr uint32 kAllGraphicsStageBits = 0x0000001Fu;
 
                 uint32 bit = 0;
-                if (std::strcmp(part, "Mesh") == 0)
+                if (SegmentEquals(cursor, length, "Mesh"))
                     bit = static_cast<uint32>(::hgl::render::ShaderStage::Mesh);
-                else if (std::strcmp(part, "Fragment") == 0)
+                else if (SegmentEquals(cursor, length, "Fragment"))
                     bit = static_cast<uint32>(::hgl::render::ShaderStage::Fragment);
-                else if (std::strcmp(part, "Compute") == 0)
+                else if (SegmentEquals(cursor, length, "Compute"))
                     bit = static_cast<uint32>(::hgl::render::ShaderStage::Compute);
-                else if (std::strcmp(part, "AllGraphics") == 0)
+                else if (SegmentEquals(cursor, length, "AllGraphics"))
                     bit = kAllGraphicsStageBits;
-                else if (std::strcmp(part, "MeshFragment") == 0)
+                else if (SegmentEquals(cursor, length, "MeshFragment"))
                     bit = ::hgl::render::kMeshFragment;
                 else
                     return false;
 
                 out_flags |= bit;
-                if (!separator)
+                if (*segment_end != '|')
                     break;
-                cursor = separator + 1;
+                cursor = segment_end + 1;
             }
 
             return out_flags != 0;
@@ -304,13 +356,13 @@ namespace hgl::mtl
 
         bool ParseResourcePolicy(const char *token, bool &required, bool &fallback) noexcept
         {
-            if (std::strcmp(token, "required") == 0)
+            if (EqualsText(token, "required"))
                 required = true;
-            else if (std::strcmp(token, "optional") == 0)
+            else if (EqualsText(token, "optional"))
                 required = false;
-            else if (std::strcmp(token, "fallback") == 0)
+            else if (EqualsText(token, "fallback"))
                 fallback = true;
-            else if (std::strcmp(token, "strict") == 0)
+            else if (EqualsText(token, "strict"))
                 fallback = false;
             else
                 return false;
@@ -340,6 +392,7 @@ namespace hgl::mtl
             case GlslModuleParseResult::InvalidSlotRole: return "InvalidSlotRole";
             case GlslModuleParseResult::InvalidCapability: return "InvalidCapability";
             case GlslModuleParseResult::InvalidDependency: return "InvalidDependency";
+            case GlslModuleParseResult::EmbeddedNul: return "EmbeddedNul";
             default: return "Unknown";
         }
     }
@@ -350,6 +403,8 @@ namespace hgl::mtl
     {
         if (!content || content_size <= 0)
             return GlslModuleParseResult::Skipped;
+        if (ContainsNulByte(content, content_size))
+            return GlslModuleParseResult::EmbeddedNul;
 
         const char *end = content + content_size;
         const char *cursor = content;
@@ -363,16 +418,14 @@ namespace hgl::mtl
 
         while (cursor < end && !saw_end)
         {
-            const char *line_break = static_cast<const char *>(
-                std::memchr(cursor, '\n', size_t(end - cursor)));
+            const char *line_break = FindLineBreak(cursor, end);
             const char *line_end = line_break ? line_break : end;
 
             if (line_end > cursor && line_end[-1] == '\r')
                 --line_end;
 
             const ptrdiff_t line_length = line_end - cursor;
-            if (line_length >= ptrdiff_t(ULRE_PREFIX_LENGTH)
-             && std::memcmp(cursor, ULRE_PREFIX, ULRE_PREFIX_LENGTH) == 0)
+            if (StartsWith(cursor, size_t(line_length), ULRE_PREFIX, ULRE_PREFIX_LENGTH))
             {
                 saw_any_ulre = true;
 
@@ -386,13 +439,13 @@ namespace hgl::mtl
                     return GlslModuleParseResult::UnknownDirective;
                 }
 
-                if (std::strcmp(token, "begin") == 0)
+                if (EqualsText(token, "begin"))
                 {
                     if (in_block)
                         return GlslModuleParseResult::DuplicateBegin;
                     in_block = true;
                 }
-                else if (std::strcmp(token, "end") == 0)
+                else if (EqualsText(token, "end"))
                 {
                     if (!in_block)
                         return GlslModuleParseResult::MissingBegin;
@@ -403,17 +456,18 @@ namespace hgl::mtl
                 {
                     return GlslModuleParseResult::MissingBegin;
                 }
-                else if (std::strcmp(token, "name") == 0)
+                else if (EqualsText(token, "name"))
                 {
-                    if (!out_data.name.IsEmpty())
+                    if (out_data.name.Length() != 0)
                         return GlslModuleParseResult::DuplicateDirective;
 
                     const char *next = ReadToken(after_keyword, line_end, token, sizeof(token));
                     if (!next || !token[0])
                         return GlslModuleParseResult::MissingDirectiveArgument;
-                    out_data.name = AnsiString(token);
+                    if (!out_data.name.Assign(token))
+                        return GlslModuleParseResult::InvalidDependency;
                 }
-                else if (std::strcmp(token, "kind") == 0)
+                else if (EqualsText(token, "kind"))
                 {
                     if (saw_kind)
                         return GlslModuleParseResult::DuplicateDirective;
@@ -428,7 +482,7 @@ namespace hgl::mtl
                     out_data.kind = kind;
                     saw_kind = true;
                 }
-                else if (std::strcmp(token, "priority") == 0)
+                else if (EqualsText(token, "priority"))
                 {
                     if (saw_priority)
                         return GlslModuleParseResult::DuplicateDirective;
@@ -443,7 +497,7 @@ namespace hgl::mtl
                     out_data.priority = value;
                     saw_priority = true;
                 }
-                else if (std::strcmp(token, "slot") == 0)
+                else if (EqualsText(token, "slot"))
                 {
                     if (out_data.slot_role != ShaderModuleSlotRole::Unknown)
                         return GlslModuleParseResult::DuplicateDirective;
@@ -452,11 +506,11 @@ namespace hgl::mtl
                     if (!next || !ParseSlotRole(token, out_data.slot_role))
                         return GlslModuleParseResult::InvalidSlotRole;
                 }
-                else if (std::strcmp(token, "provides_capability") == 0
-                      || std::strcmp(token, "requires_capability") == 0)
+                else if (EqualsText(token, "provides_capability")
+                      || EqualsText(token, "requires_capability"))
                 {
                     const bool provides =
-                        std::strcmp(token, "provides_capability") == 0;
+                        EqualsText(token, "provides_capability");
                     uint32 capabilities = 0;
                     const char *next =
                         ReadToken(after_keyword, line_end, token, sizeof(token));
@@ -470,7 +524,7 @@ namespace hgl::mtl
                         return GlslModuleParseResult::DuplicateDirective;
                     target = capabilities;
                 }
-                else if (std::strcmp(token, "texture_reference") == 0)
+                else if (EqualsText(token, "texture_reference"))
                 {
                     GlslModuleTextureReferenceRequirement
                         requirement;
@@ -502,7 +556,7 @@ namespace hgl::mtl
                     }
                     out_data.texture_reference_requirements.Add(requirement);
                 }
-                else if (std::strcmp(token, "sampler_reference") == 0)
+                else if (EqualsText(token, "sampler_reference"))
                 {
                     // <sampler-preset-name> [required|optional]
                     GlslModuleSamplerReferenceRequirement requirement;
@@ -521,14 +575,14 @@ namespace hgl::mtl
                     next = ReadToken(next, line_end, token, sizeof(token));
                     if (next && token[0])
                     {
-                        if (std::strcmp(token, "optional") == 0)
+                        if (EqualsText(token, "optional"))
                             requirement.required = false;
-                        else if (std::strcmp(token, "required") != 0)
+                        else if (!EqualsText(token, "required"))
                             return GlslModuleParseResult::InvalidResource;
                     }
                     out_data.sampler_reference_requirements.Add(requirement);
                 }
-                else if (std::strcmp(token, "require") == 0)
+                else if (EqualsText(token, "require"))
                 {
                     GlslModuleSemanticRequirement requirement;
 
@@ -575,7 +629,7 @@ namespace hgl::mtl
 
                     out_data.semantic_requirements.Add(requirement);
                 }
-                else if (std::strcmp(token, "provide") == 0)
+                else if (EqualsText(token, "provide"))
                 {
                     const char *next = ReadToken(after_keyword, line_end, token, sizeof(token));
                     if (!next || !token[0])
@@ -586,13 +640,16 @@ namespace hgl::mtl
                         return GlslModuleParseResult::InvalidSemantic;
                     out_data.semantic_provides.Add(semantic);
                 }
-                else if (std::strcmp(token, "uses") == 0)
+                else if (EqualsText(token, "uses"))
                 {
                     const char *next = ReadToken(after_keyword, line_end, token, sizeof(token));
                     if (!next || !token[0])
                         return GlslModuleParseResult::MissingDirectiveArgument;
 
-                    out_data.pending_module_requirements.Add(AnsiString(token));
+                    shader::ShaderIdentifier *dependency =
+                        out_data.pending_module_requirements.Create();
+                    if (!dependency || !dependency->Assign(token))
+                        return GlslModuleParseResult::InvalidDependency;
                 }
                 else
                 {
@@ -625,16 +682,14 @@ namespace hgl::mtl
 
         while (cursor < end)
         {
-            const char *line_break = static_cast<const char *>(
-                std::memchr(cursor, '\n', size_t(end - cursor)));
+            const char *line_break = FindLineBreak(cursor, end);
             const char *line_end = line_break ? line_break : end;
 
             const char *scan = SkipSpaces(cursor, line_end);
 
             // `#include` 必须位于行首（前导空白除外）：以 `//` 或 `/*` 开头的
             // 注释行因此天然被排除，不会把被注释掉的 include 当成依赖。
-            if (line_end - scan > 8
-             && std::strncmp(scan, "#include", 8) == 0)
+            if (StartsWith(scan, size_t(line_end - scan), "#include", 8))
             {
                 scan = SkipSpaces(scan + 8, line_end);
 

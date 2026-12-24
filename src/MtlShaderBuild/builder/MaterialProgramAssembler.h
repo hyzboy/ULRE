@@ -16,6 +16,7 @@
 #include <hgl/mtl/ShaderLinkSpec.h>
 #include <hgl/mtl/ResolvedPassProfile.h>
 #include <hgl/type/String.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 
 namespace hgl::mtl
 {
@@ -113,8 +114,8 @@ namespace hgl::mtl
 
         // Phase 4: stage sources
         // 片段源**不在**这里生成：它由领域主着色器物理固定，构建请求带进来。
-        AnsiString ms;   // mesh stage（唯一顶点路径——VS 已废弃）
-        AnsiString fs;
+        shader::ShaderSource ms;   // mesh stage（唯一顶点路径——VS 已废弃）
+        shader::ShaderSource fs;
         uint64 mesh_source_shape_key = 0;
         bool mesh_source_was_fixed = false;
         /// 本次发射出的 `generated/mesh_options.glsl` 文本摘要。与片段 options

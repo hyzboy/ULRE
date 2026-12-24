@@ -5,6 +5,7 @@
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/CanonicalShaderContract.h>
 #include <hgl/type/String.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 
 namespace hgl::mtl
 {
@@ -31,7 +32,7 @@ namespace hgl::mtl
 
         /// 相对 `ShaderLibrary` 的路径，例：
         /// `domain/standard_opaque/forward_lit.frag`
-        AnsiString relative_path;
+        shader::ShaderIncludePath relative_path;
     };
 
     /// 解析 (领域, pass 形状, 表面提供者) → 固定的主着色器文件。

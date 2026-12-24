@@ -4,6 +4,7 @@
 
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/mtl/GlslModuleFile.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 
@@ -13,8 +14,8 @@ namespace hgl::mtl
     /// no IO policy: readable=false records a read failure without parsing text.
     struct GlslModuleTextInput
     {
-        AnsiString text;
-        AnsiString include_path;
+        shader::ShaderSource text;
+        shader::ShaderIncludePath include_path;
         OSString source_root;
         OSString source_path;
         AnsiString read_error;
@@ -84,8 +85,8 @@ namespace hgl::mtl
         /// 解析并注册单条模块文本。1=注册成功，0=无 @ulre 被跳过，-1=失败。
         /// source_root/source_path 仅用于溯源日志与字段填充（包内加载时
         /// source_root 可为空、source_path 为展示用来源）。
-        int RegisterModuleText(const AnsiString &text,
-                               const AnsiString &include_path,
+        int RegisterModuleText(const shader::ShaderSource &text,
+                               const shader::ShaderIncludePath &include_path,
                                const OSString &source_root,
                                const OSString &source_path);
 

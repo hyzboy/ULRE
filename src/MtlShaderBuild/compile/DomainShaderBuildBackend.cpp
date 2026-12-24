@@ -34,6 +34,7 @@
 #include <hgl/mtl/DomainOptions.h>
 #include <hgl/mtl/DomainEntrySource.h>
 #include <hgl/mtl/ShaderLibraryPath.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 #include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/mtl/GlslModuleRegistry.h>
 #include <hgl/mtl/ShaderCacheRoot.h>
@@ -45,6 +46,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <hgl/type/String.h>
+#include <hgl/type/ValueArray.h>
 #include <hgl/util/hash/FNV1a.h>
 
 #include "builder/MaterialProgramAssembler.h"
@@ -53,8 +55,6 @@
 
 #include <cstdio>
 #include <cstdarg>
-#include <cstring>
-#include <string>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -202,7 +202,7 @@ namespace hgl::mtl
             const GlslModuleFileData *source =
                 scene::assets::GetShaderLibraryModuleRegistry().FindFileByName(
                     root->module_name.c_str());
-            if (!source || source->include_path.IsEmpty())
+            if (!source || source->include_path.Length() == 0)
                 return nullptr;
 
             return source->include_path.c_str();
@@ -269,8 +269,8 @@ namespace hgl::mtl
             // 字符串**，不是 AnsiString）：写成 `== "..."` 是指针比较，恒为假。
             if (input.profile == DomainOptionsProfile::ForwardUnlit
              && definition.material_source_module_name
-             && hgl::strcmp(definition.material_source_module_name,
-                            "material_source_texture") == 0)
+             && AnsiString(definition.material_source_module_name).Comp(
+                    "material_source_texture") == 0)
             {
                 input.material_source_projection =
                     ResolveMaterialSourceProjection(request.recipe);
@@ -288,23 +288,24 @@ namespace hgl::mtl
 
             // compile_defines（领域默认值或配方覆盖）→ 逐条 `#define <name> 1`。
             // 只在本函数内活着：EmitDomainOptions 同步读完，不留悬垂指针。
-            std::vector<const char *> definition_defines;
-            definition_defines.reserve(definition.compile_defines.size());
-            for (const std::string &name : definition.compile_defines)
+            hgl::ValueArray<const char *> definition_defines;
+            definition_defines.Reserve(static_cast<int>(definition.compile_defines.size()));
+            for (const auto &name : definition.compile_defines)
             {
+                const AnsiString define_name(name.c_str());
                 // 这两个宏只能由统一法线策略按当前用途/覆盖发射；过滤掉
                 // 调用方可能传入的已归一化定义中的旧标记，避免重复或 stale。
-                if (name.empty()
-                 || name == "HGL_MATERIAL_FACE_NORMAL_FALLBACK"
-                 || name == "HGL_MATERIAL_HAS_VERTEX_NORMAL")
+                if (define_name.IsEmpty()
+                 || define_name.Comp("HGL_MATERIAL_FACE_NORMAL_FALLBACK") == 0
+                 || define_name.Comp("HGL_MATERIAL_HAS_VERTEX_NORMAL") == 0)
                     continue;
-                definition_defines.push_back(name.c_str());
+                definition_defines.Add(name.c_str());
             }
-            if (!definition_defines.empty())
+            if (!definition_defines.IsEmpty())
             {
-                input.definition_defines = definition_defines.data();
+                input.definition_defines = definition_defines.GetData();
                 input.definition_define_count =
-                    static_cast<uint32>(definition_defines.size());
+                    static_cast<uint32>(definition_defines.GetCount());
             }
 
             input.texture_declarations = definition.texture_declarations.empty()
@@ -470,7 +471,7 @@ namespace hgl::mtl
         /// 读领域主着色器源文件（`ShaderLibrary/domain/<领域>/<文件>.frag`）。
         bool LoadDomainMasterShader(
             const DomainEntrySource &domain_template,
-            AnsiString &out_source)
+            shader::ShaderSource &out_source)
         {
             if (!scene::assets::ReadShaderLibraryModuleText(
                     domain_template.relative_path, out_source))
@@ -483,6 +484,12 @@ namespace hgl::mtl
             if (out_source.Length() <= 0)
             {
                 DomainBuildFailed(u8"[DomainBackend] 领域主着色器是空文件：%s",
+                    domain_template.relative_path.c_str());
+                return false;
+            }
+            if (out_source.ContainsNul())
+            {
+                DomainBuildFailed(u8"[DomainBackend] 领域主着色器包含嵌入 NUL：%s",
                     domain_template.relative_path.c_str());
                 return false;
             }
@@ -618,7 +625,7 @@ namespace hgl::mtl
         /// 片段阶段的物理固定内容：源文本 + options 文本/摘要 + 接口形状。
         struct FixedFragmentStage
         {
-            AnsiString source;       // 领域主着色器（纯 GLSL，逐字节就是被编译的文本）
+            shader::ShaderSource source; // 领域主着色器（纯 GLSL，逐字节就是被编译的文本）
             AnsiString options_text; // 片段 options 原文（与网格 options 合成目录名）
             uint64 options_digest = 0;// 片段 options 文本摘要（进 stage 键）
             uint64 interface_hash = 0;
@@ -706,7 +713,7 @@ namespace hgl::mtl
             // 一件事——想单独核对 options 覆盖就得复算并解析注释。现在 options 摘要
             // 走 `FixedStageInputs::fragment_options_digest` 直达 stage 键的
             // compile_inputs_hash，文本保持纯净。
-            AnsiString master_source;
+            shader::ShaderSource master_source;
             if (!LoadDomainMasterShader(domain_template, master_source))
                 return false;
 
@@ -755,24 +762,32 @@ namespace hgl::mtl
                 fixed_stage.fragment_source = fixed.source.c_str();
                 fixed_stage.fragment_interface_hash = fixed.interface_hash;
                 fixed_stage.fragment_options_digest = fixed.options_digest;
-                AnsiString task_source;
-                AnsiString mesh_source;
+                shader::ShaderSource task_source;
+                shader::ShaderSource mesh_source;
                 if (request.use_meshlet_task_pipeline)
                 {
-                    if (!scene::assets::ReadShaderLibraryModuleText(
-                            AnsiString("topology/meshlet.task"),
-                            task_source)
-                     || task_source.IsEmpty())
+                    shader::ShaderIncludePath task_path;
+                    shader::ShaderIncludePath mesh_path;
+                    if (!task_path.Assign("topology/meshlet.task")
+                     || !mesh_path.Assign("topology/meshlet_64.mesh"))
                     {
-                        DomainBuildFailed(u8"[DomainBackend] Meshlet Task固定源不可读");
+                        DomainBuildFailed(u8"[DomainBackend] Meshlet 固定源路径非法");
                         return nullptr;
                     }
                     if (!scene::assets::ReadShaderLibraryModuleText(
-                            AnsiString("topology/meshlet_64.mesh"),
-                            mesh_source)
-                     || mesh_source.IsEmpty())
+                            task_path, task_source)
+                     || task_source.Length() == 0
+                     || task_source.ContainsNul())
                     {
-                        DomainBuildFailed(u8"[DomainBackend] Meshlet Mesh固定源不可读");
+                        DomainBuildFailed(u8"[DomainBackend] Meshlet Task固定源不可读或含嵌入 NUL");
+                        return nullptr;
+                    }
+                    if (!scene::assets::ReadShaderLibraryModuleText(
+                            mesh_path, mesh_source)
+                     || mesh_source.Length() == 0
+                     || mesh_source.ContainsNul())
+                    {
+                        DomainBuildFailed(u8"[DomainBackend] Meshlet Mesh固定源不可读或含嵌入 NUL");
                         return nullptr;
                     }
                     fixed_stage.task_source = task_source.c_str();

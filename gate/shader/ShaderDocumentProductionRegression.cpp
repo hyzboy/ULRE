@@ -563,7 +563,7 @@ namespace
             const auto *source = scene::assets::GetShaderLibraryModuleRegistry().FindFileByName(name);
             if (!source
              || CountText(options_text,
-                    (AnsiString("#include \"") + source->include_path + "\"")
+                    (AnsiString("#include \"") + source->include_path.ToAnsiString() + "\"")
                         .c_str()) != 1)
             {
                 GLogError(

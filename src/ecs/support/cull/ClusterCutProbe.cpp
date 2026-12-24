@@ -171,24 +171,27 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
         return false;
     }
 
-    auto make_pipeline = [shader_manager](const OSString &rel, const char *name) -> ::hgl::vulkan::ComputePipeline *
+    auto make_pipeline = [shader_manager](const char *rel, const char *name) -> ::hgl::vulkan::ComputePipeline *
     {
-        AnsiString source;
-        if (!::hgl::scene::assets::ReadShaderLibraryText(rel, source) || source.IsEmpty())
+        shader::ShaderSource source;
+        shader::ShaderIncludePath include_path;
+        if (!include_path.Assign(rel)
+            || !::hgl::scene::assets::ReadShaderLibraryModuleText(include_path, source)
+            || source.Length() == 0)
         {
-            MLogErrorF(ECSCull,"[ClusterCutProbe] Init: 读不到着色器 {}", rel.c_str());
+            MLogErrorF(ECSCull,"[ClusterCutProbe] Init: 读不到着色器 {}", rel);
             return nullptr;
         }
         ::hgl::vulkan::ComputePipeline *pipeline =
             shader_manager->CreateComputePipeline(name, source, kProbePushBytes);
         if (!pipeline)
-            MLogErrorF(ECSCull,"[ClusterCutProbe] Init: compute 管线创建失败（{}，见上面的编译诊断）", rel.c_str());
+            MLogErrorF(ECSCull,"[ClusterCutProbe] Init: compute 管线创建失败（{}，见上面的编译诊断）", rel);
         return pipeline;
     };
 
-    pipeline_ = make_pipeline(OS_TEXT("module/cluster/cluster_cut.comp"), "ClusterCutProbe.Pipeline");
-    pipeline_nf_ = make_pipeline(OS_TEXT("module/cluster/cluster_group_nf.comp"), "ClusterCutProbe.PipelineNF");
-    pipeline_closure_ = make_pipeline(OS_TEXT("module/cluster/cluster_closure.comp"), "ClusterCutProbe.PipelineClosure");
+    pipeline_ = make_pipeline("module/cluster/cluster_cut.comp", "ClusterCutProbe.Pipeline");
+    pipeline_nf_ = make_pipeline("module/cluster/cluster_group_nf.comp", "ClusterCutProbe.PipelineNF");
+    pipeline_closure_ = make_pipeline("module/cluster/cluster_closure.comp", "ClusterCutProbe.PipelineClosure");
 
     if (!pipeline_ || !pipeline_nf_ || !pipeline_closure_)
     {

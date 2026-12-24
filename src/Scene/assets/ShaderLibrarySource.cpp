@@ -48,10 +48,31 @@ namespace hgl::scene::assets
             return true;
         }
 
-        void ReadPackModule(const AnsiString &include_path,
+        bool ReadStreamToSource(io::InputStream *stream, shader::ShaderSource &out_text)
+        {
+            out_text.Clear();
+            AnsiString raw;
+            if (!ReadStreamToText(stream, raw))
+                return false;
+            if (!out_text.Assign(raw.c_str(), raw.Length()))
+            {
+                out_text.Clear();
+                return false;
+            }
+            return true;
+        }
+
+        bool ReadPackModule(const AnsiString &raw_include_path,
                             mtl::GlslModuleTextInput &input)
         {
-            input.include_path = include_path;
+            if (!input.include_path.Assign(raw_include_path.c_str(), raw_include_path.Length()))
+            {
+                input.readable = false;
+                input.read_error = AnsiString("invalid shader include path: ") + raw_include_path;
+                return false;
+            }
+
+            const shader::ShaderIncludePath &include_path = input.include_path;
             input.source_path = ToOSString(include_path.c_str());
 
             OSString uri = OS_TEXT("pack(");
@@ -64,7 +85,7 @@ namespace hgl::scene::assets
                 OpenAssetInputStream(uri, asset::AssetType::Unknown, &error));
             io::InputStream *stream_ptr = stream;
             const bool readable = stream_ptr != nullptr
-                && ReadStreamToText(stream_ptr, input.text);
+                && ReadStreamToSource(stream_ptr, input.text);
             if (stream)
                 stream->Close();
 
@@ -75,6 +96,7 @@ namespace hgl::scene::assets
                     ? AnsiString("stream unavailable or incomplete")
                     : error;
             }
+            return readable;
         }
 
         bool LoadMountedModules(mtl::GlslModuleRegistry &registry,
@@ -214,26 +236,24 @@ namespace hgl::scene::assets
         return ReadStreamToText(stream, out_text);
     }
 
-    bool ReadShaderLibraryModuleText(const AnsiString &include_path, AnsiString &out_text)
+    bool ReadShaderLibraryModuleText(const shader::ShaderIncludePath &include_path,
+                                      shader::ShaderSource &out_text)
     {
         out_text.Clear();
-        if (include_path.IsEmpty())
+        if (include_path.Length() == 0)
             return false;
 
-        AnsiString relative = include_path;
-        if (!shader::NormalizeRootIncludePath(relative.c_str()))
+        AnsiString raw_text;
+        if (!ReadShaderLibraryText(ToOSString(include_path.c_str()), raw_text))
             return false;
-        relative.Resize(static_cast<int>(hgl::strlen(relative.c_str())));
-        if (shader::HasGeneratedPrefix(relative.c_str()))
-            return false;
-
-        return ReadShaderLibraryText(ToOSString(relative.c_str()), out_text);
+        return out_text.Assign(raw_text.c_str(), raw_text.Length());
     }
 
-    AnsiString LoadShaderLibrarySourceText(const char *relative_path)
+    shader::ShaderSource LoadShaderLibrarySourceText(const char *relative_path)
     {
+        shader::ShaderSource result;
         if (!relative_path || !relative_path[0])
-            return AnsiString();
+            return result;
 
         AnsiString text;
         if (!ReadShaderLibraryText(ToOSString(relative_path), text) || text.IsEmpty())
@@ -241,9 +261,11 @@ namespace hgl::scene::assets
             MLogErrorF(SceneAsset,
                        "[ShaderLibrarySource] Failed to read shader source: {}",
                        relative_path);
-            return AnsiString();
+            return result;
         }
-        return text;
+        if (!result.Assign(text.c_str(), text.Length()))
+            result.Clear();
+        return result;
     }
 
     mtl::GlslModuleRegistry &GetShaderLibraryModuleRegistry()

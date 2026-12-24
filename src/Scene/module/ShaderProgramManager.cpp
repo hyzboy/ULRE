@@ -601,10 +601,10 @@ const ::hgl::vulkan::ShaderModule *ShaderProgramManager::CreateShaderModuleFromS
 // ── compute：两条来源（现编 GLSL / 查表预烘焙 SPV）共用一个管线尾段 ─────────────
 
 const ::hgl::vulkan::ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const AnsiString &shader_module_name,
-                                                                    const AnsiString &glsl_source,
+                                                                    const shader::ShaderSource &glsl_source,
                                                                     const uint32_t push_constant_size)
 {
-    if(shader_module_name.IsEmpty()||glsl_source.IsEmpty())
+    if(shader_module_name.IsEmpty()||glsl_source.Length()==0||glsl_source.ContainsNul())
         return(nullptr);
 
     if(::hgl::vulkan::ShaderModule *cached=shader_module_cache.FindName(::hgl::render::ShaderStage::Compute,shader_module_name))
@@ -1147,7 +1147,7 @@ void ShaderProgramManager::DrainDeferredShaderPrograms()
 }
 
 ::hgl::vulkan::ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiString &name,
-                                                             const AnsiString &glsl_source,
+                                                             const shader::ShaderSource &glsl_source,
                                                              const uint32_t push_constant_size)
 {
     return BuildComputePipeline(name,

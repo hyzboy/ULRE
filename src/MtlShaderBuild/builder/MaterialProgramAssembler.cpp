@@ -30,10 +30,6 @@
 #include "contract/MaterialNormalPolicy.h"
 
 #include <hgl/io/FileInputStream.h>
-#include <cstring>
-#include <vector>
-#include <algorithm>
-
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/io/LoadDataArray.h>
 #include <hgl/sync/Mutex.h>
@@ -86,12 +82,17 @@ namespace hgl::mtl
             // output_vertices / output_primitives 上限就被跳过，
             // 生成侧会产出超设备能力的 workgroup 尺寸。
             uint32_t result = ideal;
+            const auto take_min = [&result](const uint32_t candidate)
+            {
+                if (candidate < result)
+                    result = candidate;
+            };
             if (l.max_mesh_work_group_size_x > 0)
-                result = std::min(result, l.max_mesh_work_group_size_x);
+                take_min(l.max_mesh_work_group_size_x);
             if (l.max_mesh_output_vertices > 0 && verts_per_inv > 0)
-                result = std::min(result, l.max_mesh_output_vertices / verts_per_inv);
+                take_min(l.max_mesh_output_vertices / verts_per_inv);
             if (l.max_mesh_output_primitives > 0 && prims_per_inv > 0)
-                result = std::min(result, l.max_mesh_output_primitives / prims_per_inv);
+                take_min(l.max_mesh_output_primitives / prims_per_inv);
 
             return result > 0 ? result : ideal;
         }
@@ -548,8 +549,8 @@ namespace hgl::mtl
 
         /// 读 ShaderLibrary 下的一个模块（相对 include 路径）。
         bool LoadShaderLibraryModule(
-            const AnsiString &include_path,
-            AnsiString &out_source)
+            const shader::ShaderIncludePath &include_path,
+            shader::ShaderSource &out_source)
         {
             return scene::assets::ReadShaderLibraryModuleText(include_path, out_source);
         }
@@ -567,11 +568,21 @@ namespace hgl::mtl
         // 比对；三条路径（request 覆盖 / 目录固定源 / 生成器）一视同仁。生成器侧
         // 按构造必然一致，多跑一次只多几次字符串查找。
         bool ValidateMeshSourceTopology(
-            const AnsiString &source,
+            const shader::ShaderSource &source,
             const MaterialProgramAssemblyPlan &plan)
         {
-            if (source.FindString(AnsiString("meshlet_64.mesh")) >= 0
-             || source.FindString(AnsiString("MeshletDescriptor")) >= 0)
+            const AnsiString source_text = source.ToAnsiString();
+            const char *const source_data = source_text.c_str();
+            const int source_length = source_text.Length();
+            const auto find_text = [&source_text](const char *needle) -> int
+            {
+                if (!needle || !needle[0])
+                    return -1;
+                return source_text.FindString(AnsiString(needle));
+            };
+
+            if (find_text("meshlet_64.mesh") >= 0
+             || find_text("MeshletDescriptor") >= 0)
             {
                 const char *prefixes[3] =
                 {
@@ -582,18 +593,18 @@ namespace hgl::mtl
                 const uint32_t expected[3] = { 64u, 64u, 124u };
                 for (uint32_t i = 0; i < 3u; ++i)
                 {
-                    const int at = source.FindString(AnsiString(prefixes[i]));
+                    const int at = find_text(prefixes[i]);
                     if (at < 0)
                         return false;
-                    int cursor = at + static_cast<int>(std::strlen(prefixes[i]));
+                    int cursor = at + AnsiString(prefixes[i]).Length();
                     uint64_t actual = 0;
                     size_t digits = 0;
-                    while (cursor < source.Length()
-                        && source[cursor] >= '0'
-                        && source[cursor] <= '9')
+                    while (cursor < source_length
+                        && source_data[cursor] >= '0'
+                        && source_data[cursor] <= '9')
                     {
                         actual = actual * 10u
-                               + static_cast<uint64_t>(source[cursor] - '0');
+                               + static_cast<uint64_t>(source_data[cursor] - '0');
                         ++cursor;
                         ++digits;
                     }
@@ -621,7 +632,7 @@ namespace hgl::mtl
 
             for (const ExpectedToken &token : tokens)
             {
-                const int at = source.FindString(AnsiString(token.prefix));
+                const int at = find_text(token.prefix);
                 if (at < 0)
                 {
                     s_last_material_program_assembly_error =
@@ -633,14 +644,14 @@ namespace hgl::mtl
                     return false;
                 }
 
-                int cursor = at + static_cast<int>(std::strlen(token.prefix));
+                int cursor = at + AnsiString(token.prefix).Length();
                 uint64_t actual = 0;
                 size_t digits = 0;
-                while (cursor < source.Length()
-                    && source[cursor] >= '0' && source[cursor] <= '9')
+                while (cursor < source_length
+                    && source_data[cursor] >= '0' && source_data[cursor] <= '9')
                 {
                     actual = actual * 10u
-                           + static_cast<uint64_t>(source[cursor] - '0');
+                           + static_cast<uint64_t>(source_data[cursor] - '0');
                     ++cursor;
                     ++digits;
                 }
@@ -682,7 +693,9 @@ namespace hgl::mtl
             AnsiString shape_name;      // 覆盖路径下为空（无形状名）
             if (using_override_mesh_source)
             {
-                plan.ms = fixed.mesh_source;
+                const AnsiString mesh_text(fixed.mesh_source);
+                if (!plan.ms.Assign(mesh_text.c_str(), mesh_text.Length()))
+                    return false;
                 plan.mesh_source_was_fixed = true;
             }
             else
@@ -704,8 +717,10 @@ namespace hgl::mtl
                 const AnsiString master_include_path =
                     AnsiString("topology/") + shape_name + AnsiString(".mesh");
 
-                AnsiString master_source;
-                if (!LoadShaderLibraryModule(master_include_path, master_source))
+                shader::ShaderIncludePath master_path;
+                shader::ShaderSource master_source;
+                if (!master_path.Assign(master_include_path.c_str(), master_include_path.Length())
+                 || !LoadShaderLibraryModule(master_path, master_source))
                 {
                     s_last_material_program_assembly_error =
                         AnsiString("fixed mesh master source is missing or unreadable: ")
@@ -864,7 +879,10 @@ namespace hgl::mtl
                 return false;
             }
 
-            plan.fs = fixed.fragment_source;
+            const AnsiString fragment_text(fixed.fragment_source);
+            plan.fs.Assign(fragment_text.c_str(), fragment_text.Length());
+            if (plan.fs.Length() == 0)
+                return false;
 
             return true;
         }
@@ -919,7 +937,7 @@ namespace hgl::mtl
                     ++cursor;
 
                 if (line_end - cursor > 9
-                 && std::strncmp(text + cursor, "#include", 8) == 0)
+                 && shader::detail::CompareBytes(text + cursor, 8, "#include", 8) == 0)
                 {
                     cursor += 8;
 
@@ -934,17 +952,18 @@ namespace hgl::mtl
                         while (cursor < line_end && text[cursor] != closing)
                             ++cursor;
 
-                        const AnsiString include_path(
-                            text + name_begin,
-                            static_cast<int>(cursor - name_begin));
-
+                        const char *const include_data = text + name_begin;
+                        const int include_length =
+                            static_cast<int>(cursor - name_begin);
                         HashShaderLibraryText(
                             hasher,
-                            include_path.c_str(),
-                            static_cast<size_t>(include_path.Length()));
+                            include_data,
+                            static_cast<size_t>(include_length));
 
-                        AnsiString module_text;
-                        if (!scene::assets::ReadShaderLibraryModuleText(include_path, module_text))
+                        shader::ShaderIncludePath include_path;
+                        shader::ShaderSource module_text;
+                        if (!include_path.Assign(include_data, include_length)
+                         || !scene::assets::ReadShaderLibraryModuleText(include_path, module_text))
                         {
                             HashShaderLibraryText(
                                 hasher, "<module-missing>", 16);
@@ -956,11 +975,11 @@ namespace hgl::mtl
 
                             HashShaderLibraryText(
                                 hasher,
-                                module_text.c_str(),
+                                module_text.Data(),
                                 module_len);
                             AccumulateGLSLIncludeClosure(
                                 hasher,
-                                module_text.c_str(),
+                                module_text.Data(),
                                 module_len, depth + 1);
                         }
                     }
@@ -1155,20 +1174,26 @@ namespace hgl::mtl
             hgl::hash::FNV1aHasher64 hasher;
 
             hasher << static_cast<uint64>(definition.compile_defines.size());
-            for (const std::string &name : definition.compile_defines)
+            for (const auto &name : definition.compile_defines)
             {
                 if (name.empty())
                     continue;
-                hasher << name;
+                const uint32 name_length = static_cast<uint32>(name.size());
+                hasher << name_length;
+                if (name_length > 0)
+                    hasher.AppendBytes(name.data(), name_length);
             }
 
             hasher << static_cast<uint64>(definition.sampler_names.size());
-            for (const std::string &name : definition.sampler_names)
+            for (const auto &name : definition.sampler_names)
             {
                 if (name.empty())
                     continue;
-                hasher << name
-                       << static_cast<uint64>(
+                const uint32 name_length = static_cast<uint32>(name.size());
+                hasher << name_length;
+                if (name_length > 0)
+                    hasher.AppendBytes(name.data(), name_length);
+                hasher << static_cast<uint64>(
                               SamplerPresetLibrary::Instance().GetIndex(
                                   name.c_str()));
             }
@@ -1209,12 +1234,13 @@ namespace hgl::mtl
 
             if (fixed.task_source && fixed.task_source[0])
             {
-                const size_t task_size = hgl::strlen(fixed.task_source);
+                const AnsiString task_text(fixed.task_source);
+                const size_t task_size = static_cast<size_t>(task_text.Length());
                 const uint64 task_definition_hash =
-                    HashFinalShaderSource(fixed.task_source, task_size);
+                    HashFinalShaderSource(task_text.c_str(), task_size);
                 hgl::hash::FNV1aHasher64 task_inputs_hasher;
                 task_inputs_hasher << injected_source_hash
-                    << ComputeShaderLibraryDependencyHash(fixed.task_source, task_size)
+                    << ComputeShaderLibraryDependencyHash(task_text.c_str(), task_size)
                     << plan.mesh_options_digest
                     << plan.interstage_varying_options_digest
                     << resource_contract_hash;
@@ -1226,7 +1252,7 @@ namespace hgl::mtl
 
             const uint64 mesh_definition_hash =
                 HashFinalShaderSource(
-                    plan.ms.c_str(), static_cast<size_t>(plan.ms.Length()));
+                    plan.ms.Data(), static_cast<size_t>(plan.ms.Length()));
 
             // 文本之外的输入：注入项 + `#include` 闭包 + 网格 options 文本 +
             // 阶段间 varying 开关 + 资源布局契约。这五样任何一样变了，同一份
@@ -1235,7 +1261,7 @@ namespace hgl::mtl
             mesh_compile_inputs_hasher
                 << injected_source_hash
                 << ComputeShaderLibraryDependencyHash(
-                       plan.ms.c_str(), static_cast<size_t>(plan.ms.Length()))
+                       plan.ms.Data(), static_cast<size_t>(plan.ms.Length()))
                 << plan.mesh_options_digest
                 << plan.interstage_varying_options_digest
                 << resource_contract_hash;
@@ -1256,7 +1282,7 @@ namespace hgl::mtl
 
             const uint64 fragment_definition_hash =
                 HashFinalShaderSource(
-                    plan.fs.c_str(), static_cast<size_t>(plan.fs.Length()));
+                    plan.fs.Data(), static_cast<size_t>(plan.fs.Length()));
 
             // 片元的编译输入额外吃掉 manifest、模板哈希、注入项与片段 options：
             // 模块集合相同的两份文档，只要资源绑定、模板骨架、注入宏或 options
@@ -1273,7 +1299,7 @@ namespace hgl::mtl
                 << plan.resolved_template_hash
                 << injected_source_hash
                 << ComputeShaderLibraryDependencyHash(
-                       plan.fs.c_str(), static_cast<size_t>(plan.fs.Length()))
+                       plan.fs.Data(), static_cast<size_t>(plan.fs.Length()))
                 << fixed.fragment_options_digest
                 << plan.interstage_varying_options_digest
                 << resource_contract_hash;
@@ -1331,6 +1357,13 @@ namespace hgl::mtl
             StageSPVCompilerInput &out_compiler_input,
             StageSPVCompileConfig &out_config)
         {
+            if (plan.ms.ContainsNul() || plan.fs.ContainsNul())
+            {
+                s_last_material_program_assembly_error =
+                    "shader source contains embedded NUL; raw compiler boundary requires ABI-safe text";
+                return false;
+            }
+
             out_compiler_input = StageSPVCompilerInput{
                 definition.domain_name.c_str(),
                 request.primitive_type
@@ -1349,8 +1382,8 @@ namespace hgl::mtl
             config.artifact_store = request.shader_artifact_store;
 
 #ifdef _DEBUG
-            DumpStageGLSL("mesh", plan.ms);
-            DumpStageGLSL("fs", plan.fs);
+            DumpStageGLSL("mesh", plan.ms.ToAnsiString());
+            DumpStageGLSL("fs", plan.fs.ToAnsiString());
 #endif
 
             // ── stage key：从最终发射文本派生（唯一路径）──

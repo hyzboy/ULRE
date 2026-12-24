@@ -16,6 +16,7 @@
 #include<hgl/render/vulkan/ResourceUseIndex.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
 #include<hgl/type/UnorderedMap.h>
+#include<hgl/shader/ShaderSemanticTypes.h>
 #include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::mtl
@@ -299,7 +300,7 @@ public: //Compute
      *  再把反射值登记进缓存清单。它不参与 ShaderModule 创建。生成器不在编译
      *  （ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）时硬失败。 */
     const ::hgl::vulkan::ShaderModule *CreateComputeShaderModule(const AnsiString &shader_module_name,
-                                                  const AnsiString &glsl_source,
+                                                  const shader::ShaderSource &glsl_source,
                                                   const uint32_t push_constant_size = 0);
 
     /**
@@ -316,7 +317,7 @@ public: //Compute
      * 两种约定并存 ⇒ 一边泄漏、一边潜在 double free。
      */
     ::hgl::vulkan::ComputePipeline *CreateComputePipeline(const AnsiString &name,
-                                           const AnsiString &glsl_source,
+                                           const shader::ShaderSource &glsl_source,
                                            const uint32_t push_constant_size = 0);
 
     /**

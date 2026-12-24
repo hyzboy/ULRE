@@ -103,9 +103,10 @@ bool ClusterWorkItemGen::Init(scene::GraphicsContext *context)
         return false;
     }
 
-    AnsiString source;
-    const OSString rel = OS_TEXT("module/cluster/cluster_work_item_gen.comp");
-    if (!::hgl::scene::assets::ReadShaderLibraryText(rel, source) || source.IsEmpty())
+    shader::ShaderSource source;
+    const AnsiString rel("module/cluster/cluster_work_item_gen.comp");
+    source = ::hgl::scene::assets::LoadShaderLibrarySourceText(rel.c_str());
+    if (source.Length() == 0)
     {
         MLogErrorF(ECSCull,"[ClusterWorkItemGen] Init: 读不到着色器 {}", rel.c_str());
         context_ = nullptr;

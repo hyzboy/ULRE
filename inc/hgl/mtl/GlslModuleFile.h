@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/mtl/GlslModule.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 #include <hgl/type/String.h>
 #include <hgl/type/StringList.h>
 #include <hgl/type/ManagedArray.h>
@@ -33,7 +34,8 @@ namespace hgl::mtl
         InvalidStage,
         InvalidSlotRole,
         InvalidCapability,
-        InvalidDependency
+        InvalidDependency,
+        EmbeddedNul
     };
 
     const char *GetGlslModuleParseResultName(GlslModuleParseResult result) noexcept;
@@ -54,17 +56,17 @@ namespace hgl::mtl
         GlslModuleFileData(const GlslModuleFileData &) = delete;
         GlslModuleFileData &operator=(const GlslModuleFileData &) = delete;
 
-        AnsiString name;
-        AnsiString glsl_code;
+        shader::ShaderIdentifier name;
+        shader::ShaderSource glsl_code;
 
         // Loader provenance; physical paths are not shader identities.
         OSString source_root;
         OSString source_path;
-        AnsiString include_path;
+        shader::ShaderIncludePath include_path;
 
         // `uses <module-name>` references; validated against the registry
         // by pass 2 after all files are registered. Names are the identity.
-        AnsiStringList pending_module_requirements;
+        ManagedArray<shader::ShaderIdentifier> pending_module_requirements;
 
         ValueArray<GlslModuleSemanticRequirement> semantic_requirements;
         ValueArray<GlslModuleSemantic> semantic_provides;
@@ -90,8 +92,8 @@ namespace hgl::mtl
     /**
      * Parse the `// @ulre begin/end` metadata block from a GLSL file.
      *
-     * @param content      NUL-terminated file content.
-     * @param content_size Byte count of content (excluding trailing NUL).
+     * @param content      Length-delimited byte content; embedded NUL is rejected.
+     * @param content_size Byte count of content (excluding any trailing NUL).
      * @param out_data     Receives parsed name/kind/priority/flags,
      *                     semantic/resource requirements, including
      *                     `texture_reference <name> <stage> [policy]`,

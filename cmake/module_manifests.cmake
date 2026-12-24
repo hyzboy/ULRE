@@ -856,6 +856,7 @@ set(ULRE_SHADER_COMPILER_FILES
 )
 
 set(ULRE_SHADER_MATERIAL_DATA_FILES
+    "inc/hgl/shader/ShaderSemanticTypes.h"
     "inc/hgl/mtl/MaterialResolver.h"
     "src/MtlData/MaterialResolver.cpp"
     "inc/hgl/mtl/VertexShaderNodeConfig.h"
@@ -964,7 +965,7 @@ function(ulre_module_manifest_validate)
             message(FATAL_ERROR "Module manifest: missing list ${_list_name}")
         endif()
         foreach(_rel IN LISTS ${_list_name})
-            if(NOT _rel MATCHES "^(src/ecs|inc/hgl/ecs|src/Scene|inc/hgl/scene|src/MtlData|src/ShaderCompiler|src/ShaderRuntimeContract|inc/hgl/render/planning|inc/hgl/mtl|inc/hgl/common|inc/hgl/ShaderCompilerAPI\\.h)" OR _rel MATCHES "\\.\\.")
+            if(NOT _rel MATCHES "^(src/ecs|inc/hgl/ecs|src/Scene|inc/hgl/scene|src/MtlData|src/ShaderCompiler|src/ShaderRuntimeContract|inc/hgl/render/planning|inc/hgl/mtl|inc/hgl/common|inc/hgl/shader|inc/hgl/ShaderCompilerAPI\\.h)" OR _rel MATCHES "\\.\\.")
                 message(FATAL_ERROR "Module manifest: invalid repository path '${_rel}' in ${_list_name}")
             endif()
             if(NOT _rel MATCHES "\\.(h|hpp|cpp|c|inl)$")

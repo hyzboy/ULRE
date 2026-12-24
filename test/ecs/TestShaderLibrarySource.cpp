@@ -9,7 +9,7 @@
 #include <hgl/mtl/GlslModuleRegistry.h>
 #include <hgl/mtl/ShaderLibraryPath.h>
 #include <hgl/type/Smart.h>
-#include <hgl/type/Str.Comp.h>
+#include <hgl/type/String.h>
 #include <hgl/utf.h>
 
 using namespace hgl;
@@ -35,13 +35,20 @@ namespace
         return (filesystem::Path(root) / ToOSString(relative)).ToOSString();
     }
 
-    bool WriteText(const OSString &path, const char *text)
+    bool WriteBytes(const OSString &path, const char *data, const int size)
     {
         AutoDelete<io::FileOutputStream> stream(io::CreateFileOutputStream(path));
-        if (!stream)
+        if (!stream || !data || size < 0)
             return false;
-        const int size = hgl::strlen(text);
-        return stream->Write(text, size) == size;
+        return stream->Write(data, size) == size;
+    }
+
+    bool WriteText(const OSString &path, const char *text)
+    {
+        if (!text)
+            return false;
+        const AnsiString value(text);
+        return WriteBytes(path, value.c_str(), value.Length());
     }
 
     bool PrepareRoot(const OSString &root)
@@ -53,8 +60,12 @@ namespace
 
     bool Contains(const AnsiString &text, const char *expected)
     {
-        return hgl::strstr(text.c_str(), text.Length(),
-                           expected, hgl::strlen(expected)) != nullptr;
+        return text.FindString(AnsiString(expected)) >= 0;
+    }
+
+    bool Contains(const shader::ShaderSource &text, const char *expected)
+    {
+        return text.ToAnsiString().FindString(AnsiString(expected)) >= 0;
     }
 }
 
@@ -90,11 +101,15 @@ int main()
     const OSString provider_path = Join(pack_root, "module/provider.glsl");
     const OSString consumer_path = Join(pack_root, "module/consumer.glsl");
     const OSString missing_pack_path = Join(pack_root, "contract/shared.txt");
+    const OSString binary_pack_path = Join(pack_root, "contract/binary.dat");
     const OSString fallback_path = Join(fallback_root, "contract/shared.txt");
+    const char binary_payload[] = {'p', 'a', '\0', 'c', 'k'};
 
     Check(WriteText(provider_path, provider_text), "pack provider fixture created");
     Check(WriteText(consumer_path, consumer_text), "pack consumer fixture created");
     Check(WriteText(missing_pack_path, "pack copy\n"), "pack read-failure fixture created");
+    Check(WriteBytes(binary_pack_path, binary_payload, int(sizeof(binary_payload))),
+          "pack embedded-NUL fixture created");
     Check(WriteText(fallback_path, "physical fallback\n"), "physical fallback fixture created");
 
     const wchar_t *saved_env = _wgetenv(mtl::kShaderLibraryPathEnvironmentVariable);
@@ -127,25 +142,42 @@ int main()
                   && Contains(provider, "source_layer_value"),
               "mounted package text is read through the asset source");
 
-        AnsiString normalized_module;
+        shader::ShaderSource normalized_module;
+        shader::ShaderIncludePath module_path;
+        Check(module_path.Assign("module/provider.glsl"),
+              "module include path is constructed as typed semantic value");
         Check(scene::assets::ReadShaderLibraryModuleText(
-                  AnsiString("module/provider.glsl"), normalized_module)
+                  module_path, normalized_module)
                   && Contains(normalized_module, "source_layer_value"),
               "normalized module include path reads package text");
-        Check(!scene::assets::ReadShaderLibraryModuleText(
-                  AnsiString("../escape.glsl"), normalized_module),
+        AnsiString binary_raw;
+        Check(scene::assets::ReadShaderLibraryText(OS_TEXT("contract/binary.dat"), binary_raw)
+                  && binary_raw.Length() == int(sizeof(binary_payload))
+                  && binary_raw[2] == '\0',
+              "package text read preserves embedded NUL bytes");
+        shader::ShaderIncludePath binary_path;
+        shader::ShaderSource binary_source;
+        Check(binary_path.Assign("contract/binary.dat")
+                  && scene::assets::ReadShaderLibraryModuleText(binary_path, binary_source)
+                  && binary_source.Length() == int(sizeof(binary_payload))
+                  && binary_source.ContainsNul() && !binary_source.IsAbiSafe(),
+              "typed module text read preserves embedded NUL bytes");
+
+        shader::ShaderIncludePath invalid_path;
+        Check(!invalid_path.Assign("../escape.glsl")
+                  && invalid_path.IsEmpty(),
               "module include path cannot escape its root");
-        Check(!scene::assets::ReadShaderLibraryModuleText(
-                  AnsiString("generated/temp.glsl"), normalized_module),
-              "generated module paths are not resolved from the library");
+        Check(!invalid_path.Assign("generated/temp.glsl")
+                  && invalid_path.IsEmpty(),
+              "generated module paths are rejected at the semantic boundary");
 
         mtl::GlslModuleRegistry &registry =
             scene::assets::GetShaderLibraryModuleRegistry();
         const auto *consumer = registry.FindByName("source_layer_consumer");
         Check(consumer && consumer->dependency_count == 1
                   && consumer->dependencies
-                  && hgl::strcmp(consumer->dependencies[0].module_name,
-                                 "source_layer_provider") == 0,
+                  && AnsiString(consumer->dependencies[0].module_name).Comp(
+                         "source_layer_provider") == 0,
               "global module registry loads package texts in one dependency-aware batch");
 
         Check(filesystem::FileDelete(missing_pack_path),
@@ -173,6 +205,7 @@ int main()
     filesystem::FileDelete(provider_path);
     filesystem::FileDelete(consumer_path);
     filesystem::FileDelete(missing_pack_path);
+    filesystem::FileDelete(binary_pack_path);
     filesystem::FileDelete(fallback_path);
     filesystem::DeletePath(Join(pack_root, "module"));
     filesystem::DeletePath(Join(pack_root, "contract"));

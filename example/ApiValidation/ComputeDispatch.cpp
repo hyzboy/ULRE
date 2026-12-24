@@ -167,9 +167,9 @@ public:
 
         // 直接源码创建 compute 管线（编译 GLSL → ShaderModule → ComputePipeline）。
         // 源码从 ShaderLibrary 读入，走的仍是「直接给源码」这条路径（不经 ShaderGen 生成器）。
-        const AnsiString compute_glsl =
+        const shader::ShaderSource compute_glsl =
             ::hgl::scene::assets::LoadShaderLibrarySourceText(COMPUTE_GLSL_RELATIVE_PATH);
-        if (compute_glsl.IsEmpty())
+        if (compute_glsl.Length() == 0)
             return false;
 
         compute_pipeline = gc->GetMaterialManager()->CreateComputePipeline("ComputeDispatch.Squares",

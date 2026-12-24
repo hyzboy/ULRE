@@ -326,7 +326,7 @@ namespace gate
                         "full-metadata texture-reference mismatch");
                 }
                 if (data.pending_module_requirements.GetCount() != 1
-                 || std::strcmp(data.pending_module_requirements[0].c_str(), "position_lift_xy0") != 0)
+                 || std::strcmp(data.pending_module_requirements[0]->c_str(), "position_lift_xy0") != 0)
                     result.diagnostics.emplace_back("full-metadata uses mismatch");
             }
         }

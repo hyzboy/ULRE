@@ -593,10 +593,10 @@ namespace hgl::ecs
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
         // 开发形态：GLSL 单源是唯一事实源，现编并顺手把 SPV 烘焙进 shader-cache。
         // 包内访问：经 pack(ShaderLibrary) 读着色器源码（未挂载时回退物理根）。
-        const OSString shader_rel(OS_TEXT("module/descriptor/ecs/entity_gpu_cull.glsl"));
-        AnsiString shader_source;
-        if (!::hgl::scene::assets::ReadShaderLibraryText(shader_rel, shader_source)
-            || shader_source.IsEmpty())
+        const AnsiString shader_rel("module/descriptor/ecs/entity_gpu_cull.glsl");
+        const shader::ShaderSource shader_source =
+            ::hgl::scene::assets::LoadShaderLibrarySourceText(shader_rel.c_str());
+        if (shader_source.Length() == 0)
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] CreateComputePipeline: Failed to load shader source: {}",
                       shader_rel.c_str());
@@ -647,13 +647,14 @@ namespace hgl::ecs
         auto create_from_source = [&](::hgl::vulkan::ComputePipeline *&pipeline,
                                       PipelineHandle &handle,
                                       const char *program_name,
-                                      const OSString &shader_rel,
+                                      const char *shader_rel,
                                       uint32_t push_bytes) -> bool
         {
-            AnsiString shader_source;
-            if (!::hgl::scene::assets::ReadShaderLibraryText(shader_rel, shader_source) || shader_source.IsEmpty())
+            const shader::ShaderSource shader_source =
+                ::hgl::scene::assets::LoadShaderLibrarySourceText(shader_rel);
+            if (shader_source.Length() == 0)
             {
-                MLogErrorF(ECSCull,"[GPUCullSystem] Failed to load shader: {}", shader_rel.c_str());
+                MLogErrorF(ECSCull,"[GPUCullSystem] Failed to load shader: {}", shader_rel);
                 return false;
             }
             pipeline = shader_manager->CreateComputePipeline(
@@ -667,14 +668,14 @@ namespace hgl::ecs
          && !create_from_source(model_batch_classify_pipeline_,
                                 model_batch_classify_pipeline_handle_,
                                 "GPUCullSystem.ModelBatchClassify",
-                                OS_TEXT("module/cull/model_batch_classify.comp"),
+                                "module/cull/model_batch_classify.comp",
                                 kClassifyPushBytes))
             return false;
         if (!model_batch_finalize_pipeline_
          && !create_from_source(model_batch_finalize_pipeline_,
                                 model_batch_finalize_pipeline_handle_,
                                 "GPUCullSystem.ModelBatchFinalize",
-                                OS_TEXT("module/cull/model_batch_finalize.comp"),
+                                "module/cull/model_batch_finalize.comp",
                                 kFinalizePushBytes))
             return false;
     #else
@@ -1129,10 +1130,10 @@ namespace hgl::ecs
         constexpr uint32_t kHZBPushConstantSize = 48;
 
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-        const OSString shader_rel(OS_TEXT("module/cull/hzb_reduce.comp"));
-        AnsiString shader_source;
-        if (!::hgl::scene::assets::ReadShaderLibraryText(shader_rel, shader_source)
-            || shader_source.IsEmpty())
+        const AnsiString shader_rel("module/cull/hzb_reduce.comp");
+        const shader::ShaderSource shader_source =
+            ::hgl::scene::assets::LoadShaderLibrarySourceText(shader_rel.c_str());
+        if (shader_source.Length() == 0)
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] Failed to load HZB shader: {}",
                       shader_rel.c_str());

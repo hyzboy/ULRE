@@ -80,10 +80,10 @@ namespace hgl::scene::particle
             return false;
         }
 
-        const AnsiString spawn_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_spawn.glsl");
-        const AnsiString update_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_update.glsl");
-        const AnsiString compact_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_compact.glsl");
-        if (spawn_src.IsEmpty() || update_src.IsEmpty() || compact_src.IsEmpty())
+        const shader::ShaderSource spawn_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_spawn.glsl");
+        const shader::ShaderSource update_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_update.glsl");
+        const shader::ShaderSource compact_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_compact.glsl");
+        if (spawn_src.Length() == 0 || update_src.Length() == 0 || compact_src.Length() == 0)
         {
             MLogErrorF(SceneParticle,"[GPUParticleSimulation] 无法加载粒子 compute shader 源码");
             Shutdown();

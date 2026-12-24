@@ -138,8 +138,9 @@ int main()
         static_cast<VkDeviceSize>(kPixels) * sizeof(LayersGpu),
         BufferAllocPolicy::CPUVisible);
     ok = input && output;
-    const AnsiString glsl = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/card_shadow_layers_probe.glsl");
-    ComputePipeline *pipeline = (ok && !glsl.IsEmpty())
+    const shader::ShaderSource glsl =
+        ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/card_shadow_layers_probe.glsl");
+    ComputePipeline *pipeline = (ok && glsl.Length() > 0)
         ? gc->GetMaterialManager()->CreateComputePipeline(
               "CardShadowLayersProbe.TwoLayer",
               glsl,

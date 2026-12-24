@@ -9,8 +9,6 @@
 #include <hgl/type/Smart.h>
 #include <hgl/utf.h>
 
-#include <cstring>
-
 #include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl
@@ -22,25 +20,32 @@ namespace hgl::mtl
             return file_name.EndsWith(OS_TEXT(".glsl"));
         }
 
-        bool LoadFileContent(const OSString &path, AnsiString &out_code)
+        bool LoadFileContent(const OSString &path, shader::ShaderSource &out_code)
         {
             hgl::io::OpenFileInputStream opener(path);
             if (!opener)
                 return false;
 
             const int64 size = opener->GetSize();
-            if (size <= 0)
+            if (size <= 0 || size > 0x7FFFFFFF)
                 return false;
 
-            hgl::AutoDeleteArray<char> buffer(size_t(size) + 1);
+            AnsiString raw;
+            char *const buffer = raw.Resize(static_cast<int>(size));
             if (!buffer)
                 return false;
 
-            if (opener->Read(static_cast<void *>(buffer.data()), size) != size)
+            if (opener->Read(static_cast<void *>(buffer), size) != size)
+            {
+                out_code.Clear();
                 return false;
+            }
 
-            buffer[size_t(size)] = 0;
-            out_code = AnsiString(buffer.data(), int(size));
+            if (!out_code.Assign(raw.c_str(), raw.Length()))
+            {
+                out_code.Clear();
+                return false;
+            }
             return true;
         }
     }
@@ -110,7 +115,7 @@ namespace hgl::mtl
 
             const OSString full_name(file_info.fullname);
 
-            AnsiString text;
+            shader::ShaderSource text;
             if (!LoadFileContent(full_name, text))
             {
                 MLogErrorF(MtlData,"[GlslModuleRegistry] Failed to read code-module file: {}",
@@ -121,10 +126,20 @@ namespace hgl::mtl
 
             const OSString normalized = filesystem::NormalizeFilename(full_name);
             const U8String relative_utf8 = ToU8String(normalized.SubString(relative_start));
-            AnsiString include_path(
+            AnsiString raw_include_path(
                 reinterpret_cast<const char *>(relative_utf8.c_str()),
                 relative_utf8.Length());
-            include_path.Replace('\\', '/');
+            raw_include_path.Replace('\\', '/');
+
+            shader::ShaderIncludePath include_path;
+            if (!include_path.Assign(raw_include_path.c_str(), raw_include_path.Length()))
+            {
+                MLogErrorF(MtlData,
+                          "[GlslModuleRegistry] Invalid root-relative code-module include path: file={} include={}",
+                          normalized.c_str(), raw_include_path.c_str());
+                ++error_count;
+                continue;
+            }
 
             const int result = RegisterModuleText(text, include_path, source_root, normalized);
             if (result > 0)
@@ -143,8 +158,8 @@ namespace hgl::mtl
         return true;
     }
 
-    int GlslModuleRegistry::RegisterModuleText(const AnsiString &text,
-                                               const AnsiString &include_path,
+    int GlslModuleRegistry::RegisterModuleText(const shader::ShaderSource &text,
+                                               const shader::ShaderIncludePath &include_path,
                                                const OSString &source_root,
                                                const OSString &source_path)
     {
@@ -173,7 +188,7 @@ namespace hgl::mtl
             return -1;
         }
 
-        if (data->name.IsEmpty())
+        if (data->name.Length() == 0)
         {
             // @ulre name 是必填身份——模块身份统一为 name（T2 起），
             // 不接受"文件名即名字"的隐式特例
@@ -266,12 +281,19 @@ namespace hgl::mtl
             const int pending_count = data->pending_module_requirements.GetCount();
             for (int k = 0; k < pending_count; ++k)
             {
-                const AnsiString &dependency_name = data->pending_module_requirements[k];
-                const GlslModuleDefinition *dependency = FindByName(dependency_name.c_str());
+                const shader::ShaderIdentifier *dependency_name =
+                    data->pending_module_requirements[k];
+                if (!dependency_name || dependency_name->Length() == 0)
+                {
+                    ++error_count;
+                    data->metadata_resolution_valid = false;
+                    continue;
+                }
+                const GlslModuleDefinition *dependency = FindByName(dependency_name->c_str());
                 if (!dependency)
                 {
                     MLogErrorF(MtlData,"[GlslModuleRegistry] Unresolved code-module dependency: module={} depends_on={}",
-                              data->name.c_str(), dependency_name.c_str());
+                              data->name.c_str(), dependency_name->c_str());
                     ++error_count;
                     data->metadata_resolution_valid = false;
                     continue;
@@ -308,7 +330,8 @@ namespace hgl::mtl
                             continue;
                         if (!FindByName(candidate->name.c_str()))
                             continue;
-                        if (!(candidate->include_path == include_paths[k]))
+                        if (candidate->include_path.Comp(
+                                include_paths[k]) != 0)
                             continue;
 
                         included = candidate;
@@ -322,7 +345,9 @@ namespace hgl::mtl
                     bool declared = false;
                     for (int d = 0; d < data->pending_module_requirements.GetCount(); ++d)
                     {
-                        if (data->pending_module_requirements[d] == included->name)
+                        const shader::ShaderIdentifier *requirement =
+                            data->pending_module_requirements[d];
+                        if (requirement && *requirement == included->name)
                         {
                             declared = true;
                             break;
@@ -460,7 +485,8 @@ namespace hgl::mtl
 
         for (const auto *definition : modules)
         {
-            if (definition && definition->name && std::strcmp(definition->name, name) == 0)
+            if (definition && definition->name
+             && AnsiString(definition->name).Comp(name) == 0)
                 return definition;
         }
 
@@ -490,7 +516,8 @@ namespace hgl::mtl
         for (int i = 0; i < modules.GetCount(); ++i)
         {
             const auto *definition = modules[i];
-            if (definition && definition->name && std::strcmp(definition->name, name) == 0)
+            if (definition && definition->name
+             && AnsiString(definition->name).Comp(name) == 0)
             {
                 modules.Delete(i, 1);
                 return true;

@@ -30,11 +30,14 @@ namespace hgl::ecs
         if (!buffers_ || !manager)
             return false;
 
-        auto create_pipeline = [manager](const char *name, const OSString &path)
+        auto create_pipeline = [manager](const char *name, const char *path)
         {
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-            AnsiString source;
-            if (!scene::assets::ReadShaderLibraryText(path, source))
+            shader::ShaderSource source;
+            shader::ShaderIncludePath include_path;
+            if (!include_path.Assign(path)
+                || !scene::assets::ReadShaderLibraryModuleText(include_path, source)
+                || source.Length() == 0)
             {
                 MLogErrorF(ECSCull,"[ClusterLOD] Shader source unavailable: {}", name);
                 return static_cast<::hgl::vulkan::ComputePipeline *>(nullptr);
@@ -44,8 +47,8 @@ namespace hgl::ecs
             return manager->CreateComputePipelineFromCache(AnsiString(name), sizeof(ClusterLodPush));
 #endif
         };
-        select_ = create_pipeline("ClusterLOD.Select", OS_TEXT("module/cluster/cluster_lod_select.comp"));
-        finalize_ = create_pipeline("ClusterLOD.Finalize", OS_TEXT("module/cluster/cluster_lod_finalize.comp"));
+        select_ = create_pipeline("ClusterLOD.Select", "module/cluster/cluster_lod_select.comp");
+        finalize_ = create_pipeline("ClusterLOD.Finalize", "module/cluster/cluster_lod_finalize.comp");
         if (!select_ || !finalize_)
         {
             MLogErrorF(ECSCull,"[ClusterLOD] Compute pipeline creation failed");

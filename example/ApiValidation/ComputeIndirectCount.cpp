@@ -256,9 +256,9 @@ private:
         if (!gc || !gc->GetMaterialManager())
             return false;
 
-        const AnsiString compute_glsl =
+        const shader::ShaderSource compute_glsl =
             ::hgl::scene::assets::LoadShaderLibrarySourceText(COMPUTE_COUNT_GLSL_RELATIVE_PATH);
-        if (compute_glsl.IsEmpty())
+        if (compute_glsl.Length() == 0)
             return false;
 
         compute_pipeline = gc->GetMaterialManager()->CreateComputePipeline(

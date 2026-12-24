@@ -47,7 +47,7 @@ namespace hgl::mtl
                 SetFailure(diagnostic, error, request, root.role, root.module_name);
                 diagnostic.include_path = root.include_path;
                 diagnostic.expected_include_path = source
-                    ? source->include_path : AnsiString();
+                    ? source->include_path.ToAnsiString() : AnsiString();
                 return false;
             };
             if (!module)
@@ -57,8 +57,9 @@ namespace hgl::mtl
             if (!source)
                 return fail(PassProfileValidationError::ModuleSourceMissing);
 
+            const AnsiString source_include_path = source->include_path.ToAnsiString();
             const AnsiString &query_include =
-                root.include_path.IsEmpty() ? source->include_path : root.include_path;
+                root.include_path.IsEmpty() ? source_include_path : root.include_path;
 
             OSString expected;
             OSString actual;
@@ -71,16 +72,20 @@ namespace hgl::mtl
                     AnsiString relative = include_path;
                     if (!hgl::shader::NormalizeRootIncludePath(relative.c_str()))
                         return {};
-                    relative.Resize(hgl::strlen(relative.c_str()));
+                    int normalized_length = 0;
+                    const char *const normalized_data = relative.c_str();
+                    while (normalized_length < relative.Length() && normalized_data[normalized_length] != '\0')
+                        ++normalized_length;
+                    relative.Resize(normalized_length);
                     return ToOSString(relative.c_str());
                 };
-                expected = pack_identity(source->include_path);
+                expected = pack_identity(source_include_path);
                 actual = pack_identity(query_include);
             }
             else
             {
                 expected = ResolveShaderLibraryModulePath(
-                    source->source_root, source->include_path);
+                    source->source_root, source_include_path);
                 actual = ResolveShaderLibraryModulePath(
                     source->source_root, query_include);
             }
@@ -97,7 +102,7 @@ namespace hgl::mtl
                 return fail(PassProfileValidationError::IncludePathNameMismatch);
 
             out_root = root;
-            out_root.include_path = source->include_path;
+            out_root.include_path = source_include_path;
             return true;
         }
     }

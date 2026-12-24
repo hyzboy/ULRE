@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/type/String.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 
 namespace hgl::mtl
 {
@@ -17,10 +18,10 @@ namespace hgl::scene::assets
     // Reads from the mounted package when present; read failures do not fall back.
     bool ReadShaderLibraryText(const OSString &relative_path, AnsiString &out_text);
 
-    // Normalizes a root include path and rejects generated or escaping module paths.
-    bool ReadShaderLibraryModuleText(const AnsiString &include_path, AnsiString &out_text);
+    // Reads a root-relative module; invalid/generated/escaping paths are rejected by ShaderIncludePath.
+    bool ReadShaderLibraryModuleText(const shader::ShaderIncludePath &include_path, shader::ShaderSource &out_text);
 
-    AnsiString LoadShaderLibrarySourceText(const char *relative_path);
+    shader::ShaderSource LoadShaderLibrarySourceText(const char *relative_path);
 
     // Lazily loads the mounted package modules, or scans the physical root if unmounted.
     mtl::GlslModuleRegistry &GetShaderLibraryModuleRegistry();

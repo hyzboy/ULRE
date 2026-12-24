@@ -15,6 +15,7 @@
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/type/String.h>
+#include <hgl/shader/ShaderSemanticTypes.h>
 
 namespace hgl::mtl
 {
@@ -54,7 +55,7 @@ namespace hgl::mtl
     /// 已经析构的临时串。
     struct FixedFragmentSource
     {
-        AnsiString source;
+        shader::ShaderSource source;
         uint64 interface_hash = 0;
 
         /// `generated/frag_options.glsl` 文本摘要。调用方必须把它填进

@@ -184,8 +184,7 @@ namespace hgl::mtl
         snprintf(buffer, sizeof(buffer), "domain/%s/%s", entry->dir_name, stage_name);
 
         out_entry_source.domain = domain;
-        out_entry_source.relative_path = buffer;
-        return true;
+        return out_entry_source.relative_path.Assign(buffer);
     }
 
     int GetDomainEntrySourceCount() noexcept
