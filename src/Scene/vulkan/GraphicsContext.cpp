@@ -562,6 +562,9 @@ namespace hgl::scene
                                       AnsiString("SharedRangeProof")))
             return false;
 
+        if (!managed_matrix_sources_.Init(this))
+            return false;
+
         global_ssbo_registry = module_manager->GetOrCreate<GlobalSSBOBufferRegistry>();
         if (!global_ssbo_registry)
             return false;
@@ -1254,6 +1257,7 @@ namespace hgl::scene
         shared_range_proof_.BeginClose();
         // sc-lease：停止新租约受理；在途租约由退休阶段按证据收敛。
         shared_range_leases_.BeginClose();
+        managed_matrix_sources_.Reset();
 
         // ── 阶段 StopProducers：幂等停掉全部异步生产源（读盘底座 / 车道 / CPU 池）。
         report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;

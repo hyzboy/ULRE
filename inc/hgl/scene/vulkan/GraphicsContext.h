@@ -41,6 +41,7 @@
 #include <hgl/render/vulkan/GeometryBufferAllocator.h>
 #include <hgl/render/vulkan/buffer/SharedRangeProofRegistry.h>
 #include <hgl/render/vulkan/buffer/SharedRangeLeaseManager.h>
+#include <hgl/scene/vulkan/ManagedDeviceMatrixSourceRegistry.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/render/vulkan/ResourceRetirementRing.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
@@ -285,6 +286,7 @@ namespace hgl::scene
          * 不拥有池；池归 GlobalSSBOBufferRegistry。
          */
         ::hgl::render::vulkan::SharedRangeLeaseManager shared_range_leases_;
+        ManagedDeviceMatrixSourceRegistry managed_matrix_sources_;
 
         /// G5: lazily created after managers exist; one on-demand coordination
         /// service per GraphicsContext (registry + job manager), never per pass/world.
@@ -522,6 +524,9 @@ namespace hgl::scene
 
         /// 共享范围租约管理器（sc-lease；设备级，连续区间分配与证据退休）。
         ::hgl::render::vulkan::SharedRangeLeaseManager *GetSharedRangeLeaseManager() { return &shared_range_leases_; }
+
+        /// 受管 GPU 矩阵来源身份登记（sc-msrc；设备上下文服务）。
+        ManagedDeviceMatrixSourceRegistry *GetManagedDeviceMatrixSourceRegistry() { return &managed_matrix_sources_; }
 
         /**
          * 泵一次缓冲退休：完成预言机按**设备提交跟踪器**现场装配
