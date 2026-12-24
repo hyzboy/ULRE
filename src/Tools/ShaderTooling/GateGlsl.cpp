@@ -375,6 +375,8 @@ namespace gate
             // 高级材质阶段一（Filament 移植）：新增 clearcoat_light_{none,ggx}、
             // sheen_light_{none,charlie}、subsurface_light_{none,wrap}、
             // specular_light_anisotropic（90 → 97）。
+            // 受限 WaveRibbon 变形：新增 position_wave_ribbon 与
+            // stream_color_wave_ribbon 两个文件模块（115 → 125，含此前批次新增）。
             if (file_count != kGlslModuleCount)
                 result.diagnostics.emplace_back("LoadDirectory expected "
                     + std::to_string(kGlslModuleCount)

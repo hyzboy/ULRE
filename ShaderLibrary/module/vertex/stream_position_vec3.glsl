@@ -23,8 +23,7 @@
 
 // 缺流空实现必须先于 LoadVertexData 可见
 #include "module/vertex/stream_defaults.glsl"
-
-vec3 Position;
+#include "module/vertex/stream_position_vec3_decl.glsl"
 
 void ReadVertexAttributes()
 {

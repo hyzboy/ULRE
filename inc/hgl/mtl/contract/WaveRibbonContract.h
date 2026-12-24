@@ -73,7 +73,8 @@ namespace hgl::mtl::contract
     {
         const VertexShaderNodeConfig &cfg = request.vertex_config;
         return cfg.input == VertexInputMode::Vec3Position
-            && cfg.position_mapping == PositionMappingMode::Passthrough3D
+            && (cfg.position_mapping == PositionMappingMode::Passthrough3D
+                || cfg.position_mapping == PositionMappingMode::WaveRibbonDeform)
             && cfg.orientation == OrientationMode::World
             && cfg.scale == ScaleMode::World
             && cfg.projection == ProjectionMode::WorldCameraVP
