@@ -72,6 +72,7 @@ namespace hgl::ecs
         {
             uint64_t snapshot_serial = 0u;
             uint64_t component_generation = 0u;
+            uint64_t confirmed_revision = 0u;
             uint32_t expected_bodies = 0u;
             bool instanced = false;
             bool enable_collision = true;
@@ -95,5 +96,6 @@ namespace hgl::ecs
         ValueArray<SinkRef> last_sinks_;
         bool force_resync_ = false;
         uint32_t component_segments_ = 0u;
+        uint64_t next_collision_revision_ = 1u;
     };
 }

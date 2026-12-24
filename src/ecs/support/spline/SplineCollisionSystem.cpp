@@ -408,6 +408,7 @@ namespace hgl::ecs
         component_states_.Clear();
         last_sinks_.Clear();
         component_segments_ = 0u;
+        next_collision_revision_ = 1u;
     }
 
     void SplineCollisionSystem::SyncWorld(ECSCoreContext *world)
@@ -488,7 +489,10 @@ namespace hgl::ecs
                 {
                     changed = RemoveOwnedBodies(GetModelCollisionProxy(entity)) > 0u;
                     if (!notify(entity, changed))
+                    {
+                        total_segments += state->expected_bodies;
                         return;
+                    }
                     component_states_.DeleteByKey(entity_id);
                 }
                 component->collision_revision = 0u;
@@ -515,7 +519,7 @@ namespace hgl::ecs
             if (!rebuild)
             {
                 if (notify(entity, false))
-                    component->collision_revision = serial;
+                    component->collision_revision = state->confirmed_revision;
                 total_segments += state->expected_bodies;
                 return;
             }
@@ -598,11 +602,16 @@ namespace hgl::ecs
             {
                 // Keep the old SourceState/revision; the next tick must rebuild and
                 // retry the backend with the same candidate rather than report success.
+                if (state)
+                    total_segments += state->expected_bodies;
                 return;
             }
 
+            const uint64_t confirmed_revision = next_collision_revision_++;
+
             SourceState new_state;
             new_state.snapshot_serial = serial;
+            new_state.confirmed_revision = confirmed_revision;
             new_state.component_generation = component_generation;
             new_state.expected_bodies = added;
             new_state.instanced = instanced;
@@ -611,7 +620,7 @@ namespace hgl::ecs
             new_state.thickness_scale = thickness_scale;
             component_states_[entity_id] = new_state;
 
-            component->collision_revision = serial;
+            component->collision_revision = confirmed_revision;
             total_segments += added;
         };
 
