@@ -78,7 +78,7 @@ I43 实测（Windows x64 Release / AMD RX 6700 XT，日志与截图保存在会�
 | `IMP_ANIM=1` | 相机距离自动往返；森林模式同时小幅环绕旋转，用于观察逐实例切换与按需追加方向 |
 | `IMP_ENTER` / `IMP_EXIT` | LOD 进入/退出屏幕占比阈值（默认 `0.18` / `0.24`，要求 `enter < exit`） |
 | `IMP_FOREST=1..64` | 森林实例数量（默认 8；`IMP_FOREST>0` 或 `IMP_MODE=forest` 启用单批次共享源森林） |
-| `IMP_FOREST_SOURCE=ondemand\|baked` | 森林来源：`ondemand`（默认）按需实时生成（受管 `device_source` + AutoGenerate）；`baked` 走批次级 `BakedAssetUri`（CPU 权威矩阵）只读发布资产 |
+| `IMP_FOREST_SOURCE=ondemand\|baked` | 森林来源：`ondemand`（默认）按需实时生成（受管矩阵 publication + AutoGenerate）；`baked` 走批次级 `BakedAssetUri`（CPU 权威矩阵）只读发布资产 |
 | `IMP_CROSSFADE=1` | 森林批次启用 `enter/exit` 过渡带 dither crossfade（CPU 量化权重传入 GPU 做互补 dither，不宣称 GPU 计算权重） |
 | `IMP_MODEL` | 源模型 URI，默认 `pack(res):FlightHelmet.ModelAsset/FlightHelmet.model` |
 | `IMP_BAKED_URI` | `baked` 模式的发布资产 URI，默认 `imp:pack(res):impostor/FlightHelmet` |
@@ -88,7 +88,7 @@ I43 实测（Windows x64 Release / AMD RX 6700 XT，日志与截图保存在会�
 ## 状态与回退
 
 - 原模型通过 `ModelStreamingSystem` 流送并走 GPU 模型模板展开；并排/`live` 模式的 Billboard 由 `ImpostorBillboardBatch`/`ImpostorLodController` 接入，独立于模型模板 LOD 槽。并排模式下左侧原模型始终显示，右侧 Billboard 随相机实时选层并保持朝向/尺寸匹配；`live` 模式才启用 LOD 控制器切换。
-- `forest` 按需模式：单个批次实体使用受管 `device_source`（`BufferManager` 创建/释放，`producer_completion` 必须为真实队列提交凭据）+ `AutoGenerate`；`ModelBatchBuildSystem` 通过 GPU classify 逐实例决策，首次缺少目标视角时保持真实模型（`reason=LayerNotReady`），共享源视图就绪后自动切换远处实例并为缺失方向建立一次共享捕获；固定镜头不追加已就绪方向，旋转出现新方向后才追加需求。外部 GPU 批次当前仅 `AutoGenerate` 进入该路径，阴影 pass fail-closed 不输出外部批次阴影。
+- `forest` 按需模式：单个批次实体通过 `ManagedDeviceMatrixSourceRegistry::UploadCpuMatrices` 以真实 GPU copy、Write 用途和提交 token 生成受管矩阵 publication，再绑定 `device_source.publication` + `AutoGenerate`；`ModelBatchBuildSystem` 通过 GPU classify 逐实例决策，首次缺少目标视角时保持真实模型（`reason=LayerNotReady`），共享源视图就绪后自动切换远处实例并为缺失方向建立一次共享捕获；固定镜头不追加已就绪方向，旋转出现新方向后才追加需求。外部 GPU 批次当前仅 `AutoGenerate` 进入该路径，阴影 pass fail-closed 不输出外部批次阴影。
 - `forest` 预烘焙模式：使用批次级 `BakedAssetUri` + CPU 权威矩阵，由批次内 `ImpostorAssetLoader` 只读加载发布资产，不创建逐树资源；缺层/版本/契约不符、缺资产或加载失败时整体回退真实模型并在统计中显示 `fallback`。仓库无 FlightHelmet 发布资产时不会伪造代理画面。
 - 快照未就绪、生成失败/取消、预烘焙缺层或契约不符、观察方向越出采样范围（`IMP_OUTSIDE=fallback`）或 LOD 配置无效时，日志打印原因并保持原模型可见。
 - 固定像素 Billboard 不投射阴影；CPU 权威批次的逐实例阴影代理按 `doc/impostor-asset-contract.md` 的光源方向/回退边界执行；原模型及其 `ShadowProxy` 阴影保持原配置。多视角混合权重在 CPU 就绪表计算后传入 GPU 做代理重投影，不把 CPU 权重描述为 GPU 计算，也不宣称等价真实几何重建。

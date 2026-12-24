@@ -10,7 +10,7 @@
 //                                forest=同一 FlightHelmet 多实例的 GPU 批次森林（配合 IMP_FOREST）
 //   IMP_FOREST=N                森林实例数量（1..64；>0 或 IMP_MODE=forest 启用共享源 GPU 批次）
 //   IMP_FOREST_SOURCE=baked|ondemand
-//                                森林表示来源：baked=批次级发布资产只读加载（CPU 矩阵）；ondemand（默认）=按需实时生成（受管 device_source + AutoGenerate）
+//                                森林表示来源：baked=批次级发布资产只读加载（CPU 矩阵）；ondemand（默认）=按需实时生成（受管矩阵 publication 上传 + AutoGenerate）
 //   IMP_CROSSFADE=1              森林批次启用 enter/exit 过渡带 dither crossfade（CPU 量化权重）
 //   IMP_MAT=0|1                  0=FixedColor RGBA，1=PBRSurface 多通道（默认 1，与左侧原模型光照一致）
 //   IMP_DEPTH=0|1                禁用/启用 8-bit Depth 通道（默认启用，PBR 混合视角重建需要深度）
@@ -286,6 +286,7 @@ private:
     EntityID forest_batch_entity_id_{};
     GPUInstancedModelBatchComponent *forest_batch_ = nullptr;
     BufferHandle forest_matrix_buffer_{};
+    scene::ManagedDeviceMatrixPublication forest_matrix_publication_{};
     uint32_t forest_template_id_ = 0u;
     ModelBatchUploadState last_forest_upload_state_ = ModelBatchUploadState::NotBatch;
     uint32_t last_forest_model_count_ = 0u;
@@ -372,6 +373,12 @@ private:
     {
         if (ecs_context_ && (forest_mode_ || mode_ == ShowMode::Live || mode_ == ShowMode::Compare))
             ecs_context_->Runner().SetImpostorDemandLiveEnabled(false);
+        if (graphics_ && forest_matrix_publication_.IsIssued())
+        {
+            if (auto *registry = graphics_->GetManagedDeviceMatrixSourceRegistry())
+                registry->Retire(forest_matrix_publication_);
+            forest_matrix_publication_ = scene::ManagedDeviceMatrixPublication{};
+        }
         if (forest_matrix_buffer_.IsValid())
         {
             if (graphics_)
@@ -491,9 +498,8 @@ private:
 
         if (!graphics_)
             return false;
-        IRenderTarget *target = GetActiveRenderTarget();
         scene::BufferManager *buffer_manager = graphics_->GetBufferManager();
-        if (!forest_baked_ && (!target || !target->HasValidQueueSubmission() || !buffer_manager))
+        if (!forest_baked_ && !buffer_manager)
             return false;
 
         hgl::ValueArray<math::Matrix4f> matrices;
@@ -516,17 +522,45 @@ private:
         }
 
         BufferHandle matrix_buffer{};
+        scene::ManagedDeviceMatrixPublication matrix_publication{};
+        auto release_failed_buffer = [&]()
+        {
+            if (graphics_ && matrix_publication.IsIssued())
+            {
+                if (auto *registry = graphics_->GetManagedDeviceMatrixSourceRegistry())
+                    registry->Retire(matrix_publication);
+                matrix_publication = scene::ManagedDeviceMatrixPublication{};
+            }
+            if (matrix_buffer.IsValid() && buffer_manager)
+                buffer_manager->ReleaseDeviceBuffer(matrix_buffer);
+            matrix_buffer = BufferHandle{};
+        };
         if (!forest_baked_ && buffer_manager)
         {
             matrix_buffer = buffer_manager->CreateDeviceBuffer(
                 ::hgl::render::vulkan::ObjectNameBuilder("ImpostorShowcase.ForestMatrices"),
-                ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress,
+                ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
+                    | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress
+                    | ::hgl::render::vulkan::BufferUsageFlagBits::eTransferDst,
                 VkDeviceSize(matrices.GetCount()) * sizeof(math::Matrix4f),
-                matrices.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                nullptr, ::hgl::render::vulkan::BufferAllocPolicy::Auto,
+                ::hgl::render::vulkan::SharingMode::Exclusive);
             if (!matrix_buffer.IsValid())
             {
                 forest_batch_failed_ = true;
                 GLogError(u8"[ImpostorShowcase] 森林 GPU 矩阵缓冲创建失败，保留源模型显示");
+                return false;
+            }
+            auto *registry = graphics_->GetManagedDeviceMatrixSourceRegistry();
+            const char *upload_reason = nullptr;
+            if (!registry
+             || !registry->UploadCpuMatrices(matrix_buffer, 0u, matrices.GetData(),
+                                             forest_count_, 1u, matrix_publication, &upload_reason))
+            {
+                release_failed_buffer();
+                forest_batch_failed_ = true;
+                GLogError(u8"[ImpostorShowcase] 森林矩阵受管上传失败 reason=%s，保留源模型显示",
+                          upload_reason ? upload_reason : "registry-unavailable");
                 return false;
             }
         }
@@ -534,8 +568,7 @@ private:
         Entity *batch_entity = ecs_context_->CreateEntity<Entity>("FlightHelmetForestBatch");
         if (!batch_entity)
         {
-            if (matrix_buffer.IsValid())
-                buffer_manager->ReleaseDeviceBuffer(matrix_buffer);
+            release_failed_buffer();
             forest_batch_failed_ = true;
             GLogError(u8"[ImpostorShowcase] 森林 GPU 批次实体创建失败，保留源模型显示");
             return false;
@@ -547,8 +580,7 @@ private:
          || !IsValidTransformID(ecs_context_->Spatial().CreateTransform(batch_eid, Mobility::Static)))
         {
             ecs_context_->DestroyEntity(batch_eid);
-            if (matrix_buffer.IsValid())
-                buffer_manager->ReleaseDeviceBuffer(matrix_buffer);
+            release_failed_buffer();
             forest_batch_failed_ = true;
             GLogError(u8"[ImpostorShowcase] 森林 GPU 批次组件/变换创建失败，保留源模型显示");
             return false;
@@ -575,9 +607,7 @@ private:
             source.instance_count = forest_count_;
             source.layout_version = kGPUModelBatchMatrixLayoutRowMajor4x4;
             source.topology_generation = 1u;
-            source.lease_id = 1u;
-            source.lease_generation = 1u;
-            source.producer_completion = target->GetLastQueueSubmission();
+            source.publication = matrix_publication;
             batch->impostor_source_mode = ModelBatchImpostorSourceMode::AutoGenerate;
             batch->impostor_generate_model_uri = model_uri_;
             batch->impostor_generate_spec = spec_;
@@ -592,6 +622,7 @@ private:
         forest_batch_entity_id_ = batch_eid;
         forest_batch_ = batch;
         forest_matrix_buffer_ = matrix_buffer;
+        forest_matrix_publication_ = matrix_publication;
         forest_template_id_ = template_id;
         forest_batch_created_ = true;
         last_forest_model_count_ = forest_baked_ ? 0u : forest_count_;
