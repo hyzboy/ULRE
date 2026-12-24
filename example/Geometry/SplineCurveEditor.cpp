@@ -10,7 +10,8 @@
 //   SCE_SELF_TEST=1 配合 SCE_FRAMES 可自动拖拽 P0~P3 并校验网格发布版本变化。
 //
 // 范围：只有一条曲线、一个三次 Bezier 分段和四个控制点（P0/P3 为端点，P1/P2 为控制柄），
-// 不提供多段曲线、增删节点或旋转/缩放 Gizmo。源几何仍由示例调用方生成，管线只负责变形绘制。
+// 不提供多段曲线、增删节点或旋转/缩放 Gizmo。源几何由示例注册为图元资产，编辑只更新正式
+// SplineMeshComponent 的曲线与修订；局部烘焙、候选发布和绘制由 ECS 管理。
 #include<hgl/world/assembly/gizmo/TransformGizmoSystem.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/DefaultSystems.h>
