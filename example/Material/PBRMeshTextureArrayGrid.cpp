@@ -304,9 +304,6 @@ private:
         if (!InitMaterialDataBlock())
             return false;
 
-        // T3i：第二配方共用同一 material SSBO 绑定（数据行差异由 per-entity 4-ID 表承载）
-        if (multibatch_enabled)
-
         if (!CreateBasePrimitives())
             return false;
 
