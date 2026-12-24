@@ -25,7 +25,7 @@ namespace hgl::mtl
             return {};
         relative.Resize(hgl::strlen(relative.c_str()));
         const OSString candidate = filesystem::NormalizeFilename(
-            (filesystem::Path(root) / ToOSString(relative.c_str())).ToOSString());
+            (filesystem::Path(root) / ToOSString(relative)).ToOSString());
         if (filesystem::FileExist(candidate))
             return candidate;
         return {};
@@ -38,10 +38,7 @@ namespace hgl::mtl
 
     inline AnsiString ShaderLibraryPathToUTF8(const OSString &path)
     {
-        const U8String utf8 = ToU8String(path);
-        return AnsiString(
-            reinterpret_cast<const char *>(utf8.c_str()),
-            static_cast<int>(utf8.Length()));
+        return ToAnsiString(path);
     }
 
     inline bool IsShaderLibraryRoot(const hgl::filesystem::Path &path)

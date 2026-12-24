@@ -361,20 +361,12 @@ namespace hgl::scene
 
     AnsiString ToRenderTargetName(const OSString &os_name)
     {
-        if(os_name.IsEmpty())
-            return(AnsiString());
-
-        const U8String u8_name=ToU8String(os_name);
-
-        return AnsiString(reinterpret_cast<const char *>(u8_name.c_str()),u8_name.Length());
+        return ToAnsiString(os_name);
     }
 
     OSString FromRenderTargetName(const AnsiString &ansi_name)
     {
-        if(ansi_name.IsEmpty())
-            return(OSString());
-
-        return ToOSString(U8String(reinterpret_cast<const u8char *>(ansi_name.c_str()),ansi_name.Length()));
+        return ToOSString(ansi_name);
     }
 
     OSString ProbeTextureURI(const OSString &uri,TextureURIKind assume_kind)

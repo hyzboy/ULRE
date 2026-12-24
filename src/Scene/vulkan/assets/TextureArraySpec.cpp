@@ -22,15 +22,6 @@ namespace hgl::scene
 {
     namespace
     {
-        /// `U8String`（TOML 字符串）→ `AnsiString`（内部标识符）
-        AnsiString ToAnsi(const U8String &text)
-        {
-            if(text.IsEmpty())
-                return AnsiString();
-
-            return AnsiString(reinterpret_cast<const char *>(text.c_str()),text.Length());
-        }
-
         AnsiString MakeField(const char *head,int index)
         {
             AnsiString field(head);
@@ -101,9 +92,9 @@ namespace hgl::scene
                                     : OSString();
 
             if(folder.IsEmpty())
-                return ToAnsi(ToU8String(stem));
+                return ToAnsiString(stem);
 
-            return ToAnsi(ToU8String(folder)) + "/" + ToAnsi(ToU8String(stem));
+            return ToAnsiString(folder) + "/" + ToAnsiString(stem);
         }
 
         bool IsAllowedRootKey(const AnsiString &key)
@@ -193,7 +184,7 @@ namespace hgl::scene
         else
             filename=hgl::filesystem::GetStem(filename);
 
-        return ToAnsi(ToU8String(filename));
+        return ToAnsiString(filename);
     }
 
     OSString ResolveTextureArraySpecPath(const TextureURI &uri)
@@ -279,7 +270,7 @@ namespace hgl::scene
             pack_segment=pack_target.SubString(0,id_mark+1);
             const OSString id_text=pack_target.SubString(id_mark+5);
             hgl::asset::AssetID requested_id;
-            if(!hgl::asset::AssetID::Parse(ToAnsi(ToU8String(id_text)),requested_id)
+            if(!hgl::asset::AssetID::Parse(ToAnsiString(id_text),requested_id)
                || requested_id!=decoded_id)
             {
                 if(out_error) out_error->detail="发布数组 ID 与请求不符";
@@ -322,8 +313,7 @@ namespace hgl::scene
             TextureArrayLayerSpec layer;
             layer.name=src->name;
             layer.guid=src->guid;
-            const U8String guid_u8(reinterpret_cast<const u8char *>(src->guid.c_str()),src->guid.Length());
-            layer.uri=pack_segment+OS_TEXT(":id:")+ToOSString(guid_u8);
+            layer.uri=pack_segment+OS_TEXT(":id:")+ToOSString(src->guid);
             out.layers.Add(new TextureArrayLayerSpec(layer));
         }
 
@@ -396,7 +386,7 @@ namespace hgl::scene
             pack_segment=pack_target.SubString(0,id_mark+1);
             const OSString id_text=pack_target.SubString(id_mark+5);
             hgl::asset::AssetID requested_id;
-            if(!hgl::asset::AssetID::Parse(ToAnsi(ToU8String(id_text)),requested_id)
+            if(!hgl::asset::AssetID::Parse(ToAnsiString(id_text),requested_id)
                || requested_id!=decoded_id)
             {
                 if(out_error) out_error->detail="发布数组 ID 与请求不符";
@@ -439,8 +429,7 @@ namespace hgl::scene
             TextureArrayLayerSpec layer;
             layer.name=src->name;
             layer.guid=src->guid;
-            const U8String guid_u8(reinterpret_cast<const u8char *>(src->guid.c_str()),src->guid.Length());
-            layer.uri=pack_segment+OS_TEXT(":id:")+ToOSString(guid_u8);
+            layer.uri=pack_segment+OS_TEXT(":id:")+ToOSString(src->guid);
             out.layers.Add(new TextureArrayLayerSpec(layer));
         }
 
@@ -668,7 +657,7 @@ namespace hgl::scene
                 }
 
                 TextureArrayLayerSpec layer;
-                layer.uri=ToOSString(ToU8String(src->uri));
+                layer.uri=ToOSString(src->uri);
 
                 const TextureURI parsed=TextureURI::Parse(layer.uri);
                 if(!parsed.IsValid() || parsed.IsRenderTarget() || parsed.IsTextureArray())
@@ -742,7 +731,7 @@ namespace hgl::scene
         if(!ReadWholeFile(path,buffer,size))
         {
             if(out_error)
-                out_error->detail=AnsiString("文件读不出来：")+ToAnsi(ToU8String(path));
+                out_error->detail=AnsiString("文件读不出来：")+ToAnsiString(path);
 
             return TextureArraySpecParseResult::IoError;
         }

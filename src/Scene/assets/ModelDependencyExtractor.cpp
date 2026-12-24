@@ -6,6 +6,7 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/serialize/FlatCodec.h>
+#include <hgl/utf.h>
 #include <hgl/log/Log.h>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -37,11 +38,6 @@ namespace hgl::scene
 
     namespace
     {
-        AnsiString ToAnsi(const U8String &text)
-        {
-            return AnsiString(reinterpret_cast<const char *>(text.c_str()), text.Length());
-        }
-
         /// 把一条引用加成 `edges` 的一条边。引用无法规范化（类型不明）时返回 false。
         bool PushEdge(ValueArray<AssetDepEdge> &edges,
                       const AnsiString &base_dir, const AnsiString &name,
@@ -90,7 +86,7 @@ namespace hgl::scene
                                 const AssetType type)
         {
             const asset::AssetURI model_uri =
-                asset::AssetURI::Parse(ToOSString(scene_ref.c_str()), AssetType::Model);
+                asset::AssetURI::Parse(ToOSString(scene_ref), AssetType::Model);
             if (model_uri.IsMounted())
                 return asset::AssetURI::MakePackURI(
                     type, model_uri.pack_name,
@@ -173,12 +169,12 @@ namespace hgl::scene
                 entry->recipe_ref = recipe_id.ToString();
                 entry->data_ref = data_id.IsZero() ? AnsiString() : data_id.ToString();
                 entry->recipe_open_ref =
-                    ToAnsi(ToU8String(MakeAssetIDURI(scene_ref, recipe_id,
-                                                     AssetType::MaterialRecipe)));
+                    ToAnsiString(MakeAssetIDURI(scene_ref, recipe_id,
+                                                AssetType::MaterialRecipe));
                 entry->data_open_ref = data_id.IsZero()
                     ? AnsiString()
-                    : ToAnsi(ToU8String(MakeAssetIDURI(scene_ref, data_id,
-                                                       AssetType::MaterialData)));
+                    : ToAnsiString(MakeAssetIDURI(scene_ref, data_id,
+                                                 AssetType::MaterialData));
                 entry->data_row = data_id.IsZero() ? -1 : pm.data_row;
                 entry->key.type = AssetType::MaterialRecipe;
                 if (!entry->key.SetPath(entry->recipe_ref))
@@ -291,7 +287,7 @@ namespace hgl::scene
 
             const AnsiString ref = tex.resource_id.value;
             const AssetURI texture_uri =
-                AssetURI::Parse(ToOSString(ref.c_str()), AssetType::Texture);
+                AssetURI::Parse(ToOSString(ref), AssetType::Texture);
             AssetID texture_id;
             if (texture_uri.IsMounted() && texture_uri.GetIDTarget(texture_id))
             {
@@ -322,7 +318,7 @@ namespace hgl::scene
         if (!spec.parent.IsEmpty())
         {
             const AssetURI parent_uri =
-                AssetURI::Parse(ToOSString(spec.parent.c_str()), AssetType::MaterialRecipe);
+                AssetURI::Parse(ToOSString(spec.parent), AssetType::MaterialRecipe);
             AssetID parent_id;
             if (parent_uri.IsMounted() && parent_uri.GetIDTarget(parent_id)
                 && !PushIDEdge(edges, parent_id, AssetType::MaterialRecipe,
@@ -333,10 +329,10 @@ namespace hgl::scene
         AssetDepKey root;
 
         const AssetURI recipe_uri =
-            AssetURI::Parse(ToOSString(recipe_ref.c_str()), AssetType::MaterialRecipe);
+            AssetURI::Parse(ToOSString(recipe_ref), AssetType::MaterialRecipe);
         AssetID recipe_id;
         const bool has_id = (recipe_uri.IsMounted() && recipe_uri.GetIDTarget(recipe_id))
-                         || asset::ParseAssetIDTarget(ToU8String(AnsiString(recipe_ref.c_str())),
+                         || asset::ParseAssetIDTarget(ToU8String(recipe_ref),
                                                       recipe_id);
         if (has_id)
         {

@@ -22,18 +22,6 @@ namespace hgl::scene
 {
     namespace
     {
-        inline AnsiString ToAnsi(const U8String &str)
-        {
-            return AnsiString(reinterpret_cast<const char *>(str.c_str()), str.Length());
-        }
-
-        AnsiString AnsiFromOS(const os_char *str)
-        {
-            if(str == nullptr)
-                return AnsiString();
-            return ToAnsi(ToU8String(OSString(str)));
-        }
-
         int LastSeparator(const AnsiString &str)
         {
             const int len = str.Length();
@@ -79,7 +67,7 @@ namespace hgl::scene
         {
             out_size = 0;
 
-            io::InputStream *stream = OpenAssetInputStream(ToOSString(ref.c_str()),
+            io::InputStream *stream = OpenAssetInputStream(ToOSString(ref),
                                                           AssetType::Unknown, &out_error);
 
             if(stream == nullptr)
@@ -125,7 +113,7 @@ namespace hgl::scene
                                 AssetLoadGraph *out_graph,
                                 AnsiString *out_error)
         {
-            const OSString        model_os = ToOSString(scene_ref.c_str());
+            const OSString        model_os = ToOSString(scene_ref);
             const asset::AssetURI uri      = asset::AssetURI::Parse(model_os, AssetType::Model);
 
             io::minipack::MiniPackMemory *mpm =
@@ -149,7 +137,7 @@ namespace hgl::scene
         AnsiString base_dir;
 
         if(uri.IsMounted())
-            base_dir = DirNameOf(AnsiFromOS(uri.target.c_str()));
+            base_dir = DirNameOf(ToAnsiString(uri.target));
         else
             base_dir = DirNameOf(scene_ref);
 
@@ -188,7 +176,7 @@ namespace hgl::scene
                             continue;
 
                         const asset::AssetURI recipe_uri =
-                            asset::AssetURI::Parse(ToOSString(mat->recipe_open_ref.c_str()),
+                            asset::AssetURI::Parse(ToOSString(mat->recipe_open_ref),
                                                    AssetType::MaterialRecipe);
                         AssetID recipe_id;
                         const bool recipe_uses_id = recipe_uri.GetIDTarget(recipe_id)
