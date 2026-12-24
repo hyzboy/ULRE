@@ -4327,8 +4327,8 @@ void TestGeometryBufferPoolSuballocationAccountingContract()
     }
 
     // ① 占用由通用分段层统一统计；上层不再保留容易分叉的镜像计数器。
-    Check(CountOccurrences(pool_cpp, "vbo_data_chain.GetStats().allocated") >= 1 &&
-          CountOccurrences(pool_cpp, "ibo_data_chain.GetStats().allocated") >= 1 &&
+    Check(CountOccurrences(pool_cpp, "vbo_data_chain.GetAllocatorStats().allocated") >= 1 &&
+          CountOccurrences(pool_cpp, "ibo_data_chain.GetAllocatorStats().allocated") >= 1 &&
           CountOccurrences(pool_cpp, "vab_cur_size") == 0 &&
           CountOccurrences(pool_cpp, "ibo_cur_size") == 0,
           "L3-3a 通用区间层统一统计占用，DM 不再维护重复计数器");
