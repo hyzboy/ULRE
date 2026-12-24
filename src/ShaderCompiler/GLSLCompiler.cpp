@@ -633,7 +633,7 @@ namespace hgl
                 return(nullptr);
             }
 
-            ByteOrderMask bom=CheckBOM(source);
+            ByteOrderMask bom=CheckBOM(source,(size_t)(source?hgl::strlen(source):0));
 
             if(bom==ByteOrderMask::UTF8)
                 source+=3;
