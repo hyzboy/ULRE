@@ -1,6 +1,7 @@
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/assets/PackSummaryRegistry.h>
 
+#include<hgl/asset/AssetRelativePath.h>
 #include<hgl/asset/AssetSource.h>
 #include<hgl/asset/AssetStream.h>
 #include<hgl/io/FileInputStream.h>
@@ -326,41 +327,67 @@ namespace hgl::scene
             // 这条通道同时也是「异步读盘不要为了拿一个路径把整包读进内存」的关键。
             asset::AssetSource *src=asset::GetSource(uri.pack_name);
 
-            U8String pack_path;
-
-            if(src!=nullptr&&src->HasIndexTable())
+            // 身份寻址与路径寻址是两条互不回落的分流：身份目标不是挂载内相对路径，
+            // 必须先在索引里反查出物理相对路径，再交给目录型后端拼根。
+            if(uri.IsIDTarget())
             {
-                if(uri.IsIDTarget())
-                {
-                    // 身份寻址没有「按路径摸文件」的退路：查不到就是不存在。
-                    asset::AssetID id;
+                asset::AssetID id;
 
-                    if(uri.GetIDTarget(id)&&src->ResolvePath(id,pack_path)&&!pack_path.IsEmpty())
+                if(!src||!src->HasIndexTable()||!uri.GetIDTarget(id))
+                    return false;
+
+                U8String pack_path;
+                if(!src->ResolvePath(id,pack_path)||pack_path.IsEmpty())
+                    return false;
+
+                asset::AssetRelativePath resolved_path;
+                if(!resolved_path.Assign(pack_path))
+                    return false;
+
+                out_path=filesystem::JoinPathWithFilename(root,resolved_path.ToOSString());
+
+                if(filesystem::FileExist(out_path))
+                    return true;
+
+                out_path.Clear();
+                return false;
+            }
+
+            // 非身份目标在挂载内一律按逻辑相对路径解析：统一分隔符/点段，
+            // 并在这里拒绝绝对路径、盘符与 `..` 越界（旧写法直接把 target 拼到根上）。
+            asset::AssetRelativePath relative_target;
+
+            if(!relative_target.Assign(ToU8String(uri.target)))
+            {
+                MLogErrorF(SceneAsset,"[AssetSourceMount] 包裹内逻辑路径非法: pack={}",
+                          uri.pack_name.c_str());
+                return false;
+            }
+
+            if(src!=nullptr&&src->HasIndexTable()&&uri.HasType())
+            {
+                U8String pack_path;
+
+                if(src->ResolvePath(uri.type,relative_target.ToU8String(),pack_path)
+                 &&!pack_path.IsEmpty())
+                {
+                    asset::AssetRelativePath resolved_path;
+
+                    if(resolved_path.Assign(pack_path))
                     {
-                        out_path=filesystem::JoinPathWithFilename(root,ToOSString(pack_path));
+                        out_path=filesystem::JoinPathWithFilename(root,resolved_path.ToOSString());
 
                         if(filesystem::FileExist(out_path))
                             return true;
 
                         out_path.Clear();
                     }
-
-                    return false;
-                }
-
-                if(uri.HasType()&&src->ResolvePath(uri.type,ToU8String(uri.target),pack_path)&&!pack_path.IsEmpty())
-                {
-                    out_path=filesystem::JoinPathWithFilename(root,ToOSString(pack_path));
-
-                    if(filesystem::FileExist(out_path))
-                        return true;
-
-                    out_path.Clear();
                 }
             }
 
-            // 原始素材（类型段就是物理后缀，索引里没有它的条目）才走直通拼接。
-            out_path=filesystem::JoinPathWithFilename(root,uri.target);
+            // 原始素材（类型段就是物理后缀，索引里没有它的条目）才走直通拼接；
+            // 拼进去的已是经过 AssetRelativePath 校验与归一化的路径。
+            out_path=filesystem::JoinPathWithFilename(root,relative_target.ToOSString());
 
             if(filesystem::FileExist(out_path))
                 return true;

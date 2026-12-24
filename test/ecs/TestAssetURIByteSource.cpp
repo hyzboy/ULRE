@@ -247,6 +247,20 @@ int main()
         Check(scene::ResolveAssetPhysicalPath(MakeURI(ToOSString(kRawFile)), raw_path),
               "索引外的原始素材退回直通拼接");
         Check(ToU8String(raw_path).EndsWith(raw_suffix), "原始素材路径正确");
+
+        OSString normalized_raw_path;
+
+        Check(scene::ResolveAssetPhysicalPath(MakeURI(OS_TEXT(".\\data\\raw.bin")),
+                                              normalized_raw_path)
+                  && normalized_raw_path == raw_path,
+              "挂载内反斜杠与点段归一后仍定位到同一原始素材");
+
+        OSString escaped_path;
+
+        Check(!scene::ResolveAssetPhysicalPath(MakeURI(OS_TEXT("../test_packbytes/data/raw.bin")),
+                                               escaped_path)
+                  && escaped_path.IsEmpty(),
+              "挂载内 .. 越界目标必须拒绝");
     }
 
     // ── 2. id 身份寻址反查 + 挂载根查询 ───────────────────────────────────
