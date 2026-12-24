@@ -113,7 +113,7 @@ namespace hgl
         ManagedResource &operator=(const ManagedResource &) = delete;
 
         ManagedResource(ManagedResource &&other) noexcept
-            : holder(other.holder.Finish()), authorize_id(other.authorize_id), state(other.state)
+            : holder(other.holder.Detach()), authorize_id(other.authorize_id), state(other.state)
         {
             other.authorize_id = 0;
             other.state        = ManagedState::Empty;
@@ -126,7 +126,7 @@ namespace hgl
 
             Destroy();
 
-            holder         = other.holder.Finish();
+            holder         = other.holder.Detach();
             authorize_id   = other.authorize_id;
             state          = other.state;
 
@@ -192,7 +192,7 @@ namespace hgl
             if (state != ManagedState::Owned)
                 return nullptr;
 
-            Payload *handed = holder.Finish();
+            Payload *handed = holder.Detach();
 
             authorize_id = 0;
             state        = ManagedState::Transferred;

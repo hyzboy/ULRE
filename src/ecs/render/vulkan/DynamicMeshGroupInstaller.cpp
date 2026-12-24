@@ -28,7 +28,7 @@ namespace hgl::ecs
             AutoDelete<DynamicMeshRenderPipeline> pipeline(new DynamicMeshRenderPipeline(ctx));
             if (!pipeline)
                 return false;
-            ctx->PipelineRegistry().Register(DynamicMeshRenderPipeline::kName, pipeline.Finish());
+            ctx->PipelineRegistry().Register(DynamicMeshRenderPipeline::kName, pipeline.Detach());
         }
 
         const auto build = EnsureDynamicMeshSystem<DynamicMeshBuildSystem>(ctx);

@@ -300,7 +300,7 @@ public:
         MoveFrom(static_cast<BufferView &&>(other));
         buffer_total_count = other.buffer_total_count;
         buffer_stride = other.buffer_stride;
-        data_access = other.data_access.Finish();   // 转移所有权，析构时不再回收
+        data_access = other.data_access.Detach();   // 转移所有权，析构时不再回收
         StampProof();                               // 搬过来的证还指着被移空的源视图，必须重盖
         element_offset = other.element_offset;
         element_count = other.element_count;

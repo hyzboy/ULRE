@@ -785,7 +785,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             pending_.diag_handle = h_diag;
             pending_.l2w_handle = h_l2w;
             pending_.params_handle = h_params;
-            pending_.cmd = cb_holder.Finish();
+            pending_.cmd = cb_holder.Detach();
             pending_.slot = chain_mode ? chain->slot : 0;
             pending_.chain = chain_mode;
             return fail(submitted ? "compute 完成无法证明，保留队列和缓冲"

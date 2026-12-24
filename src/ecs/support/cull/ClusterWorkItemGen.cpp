@@ -383,7 +383,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
             else
             {
                 pending_run_ = PendingRun{queue, buf_candidate, buf_emitted, buf_count,
-                                          h_candidate, h_emitted, h_count, cb_holder.Finish()};
+                                          h_candidate, h_emitted, h_count, cb_holder.Detach()};
                 return reject("compute 完成无法证明，保留队列和缓冲");
             }
         }
@@ -996,7 +996,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
                         // PossiblyIssued：槽已冻结，保留队列与自建 CB，绝不在飞销毁。
                         result.error = "compute 提交结果不确定，保留队列和槽";
                         MLogErrorF(ECSCull,"[ClusterWorkItemGen] StreamRun 帧槽 {}：{}", slot, result.error);
-                        streams_[slot].owned_queue = queue.Finish();
+                        streams_[slot].owned_queue = queue.Detach();
                         return false;
                     }
                 }
@@ -1004,7 +1004,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
                 {
                     result.error = "compute 完成无法证明，保留队列和槽";
                     MLogErrorF(ECSCull,"[ClusterWorkItemGen] StreamRun 帧槽 {}：{}", slot, result.error);
-                    streams_[slot].owned_queue = queue.Finish();
+                    streams_[slot].owned_queue = queue.Detach();
                     return false;
                 }
                 else

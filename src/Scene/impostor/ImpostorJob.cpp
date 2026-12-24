@@ -911,7 +911,7 @@ namespace hgl::scene::impostor
                 tci->origin_mipmaps = 1u;
                 tci->target_mipmaps = 1u;
                 tci->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-                ::hgl::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(tci.Finish());
+                ::hgl::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(tci.Detach());
                 if (!array)
                     return SharedPtr<ImpostorSnapshot>();
                 snapshot->storage->channels[static_cast<uint32_t>(channel)] = array;

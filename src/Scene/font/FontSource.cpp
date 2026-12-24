@@ -112,7 +112,7 @@ namespace hgl::scene
         if (mapped_shares.Add(slot) < 0)
             return false;      // 份额随 slot 析构归还
 
-        slot.Finish();          // 所有权移交给 mapped_shares
+        slot.Detach();          // 所有权移交给 mapped_shares
 
         return true;
     }

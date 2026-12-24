@@ -217,7 +217,7 @@ namespace hgl::ecs
         if (!ctx->PipelineRegistry().Get(ecs::InstanceRenderPipeline::kName))
         {
             AutoDelete<ecs::InstanceRenderPipeline> pipeline(new ecs::InstanceRenderPipeline(ctx));
-            ctx->PipelineRegistry().Register(ecs::InstanceRenderPipeline::kName, pipeline.Finish());
+            ctx->PipelineRegistry().Register(ecs::InstanceRenderPipeline::kName, pipeline.Detach());
         }
         EnsureSystem<ecs::ModelBatchBuildSystem>(ctx);
         EnsureSystem<ecs::ImpostorComponentBuildSystem>(ctx);
@@ -232,7 +232,7 @@ namespace hgl::ecs
         if (!ctx->PipelineRegistry().Get(ecs::DebugLineShapeManager::kName))
         {
             AutoDelete<ecs::DebugLineShapeManager> pipeline(new ecs::DebugLineShapeManager(ctx));
-            ctx->PipelineRegistry().Register(ecs::DebugLineShapeManager::kName, pipeline.Finish());
+            ctx->PipelineRegistry().Register(ecs::DebugLineShapeManager::kName, pipeline.Detach());
         }
         EnsureSystem<ecs::DebugLineShapeBuildSystem>(ctx);
         EnsureSystem<ecs::DebugLineShapeRenderSystem>(ctx);
@@ -241,7 +241,7 @@ namespace hgl::ecs
         if (!ctx->PipelineRegistry().Get(ecs::SceneCurveManager::kName))
         {
             AutoDelete<ecs::SceneCurveManager> pipeline(new ecs::SceneCurveManager(ctx));
-            ctx->PipelineRegistry().Register(ecs::SceneCurveManager::kName, pipeline.Finish());
+            ctx->PipelineRegistry().Register(ecs::SceneCurveManager::kName, pipeline.Detach());
         }
         EnsureSystem<ecs::SceneCurveBuildSystem>(ctx);
         EnsureSystem<ecs::SceneCurveRenderSystem>(ctx);

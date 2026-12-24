@@ -112,7 +112,7 @@ namespace
         tci->origin_mipmaps = 1u;
         tci->target_mipmaps = 1u;
         tci->usage |= ImageUsageFlagBits::eTransferSrc;
-        return tm->CreateTexture2DArray(tci.Finish());
+        return tm->CreateTexture2DArray(tci.Detach());
     }
 
     uint32_t Quant5(const uint8_t value)

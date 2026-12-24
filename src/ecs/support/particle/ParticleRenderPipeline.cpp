@@ -276,7 +276,7 @@ namespace hgl::ecs
                 retired_tracker_ = hgl::SharedPtr<ParticleRetiredTracker>(new ParticleRetiredTracker());
             ParticleRetiredTask *item = new ParticleRetiredTask(
                 context_, retired_tracker_, record.identity, drawn, graphics_ready_epoch);
-            item->simulation = record.simulation.Finish();
+            item->simulation = record.simulation.Detach();
 
             hgl::SharedPtr<WorldRetirementPayload> owned(item);
             const bool queued = context_

@@ -31,7 +31,7 @@ namespace hgl::ecs
             AutoDelete<ParticleRenderPipeline> pipeline(new ParticleRenderPipeline(ctx));
             if (!pipeline)
                 return false;
-            ctx->PipelineRegistry().Register(ParticleRenderPipeline::kName, pipeline.Finish());
+            ctx->PipelineRegistry().Register(ParticleRenderPipeline::kName, pipeline.Detach());
         }
 
         EnsureParticleSystem<ParticleSimulationSystem>(ctx);

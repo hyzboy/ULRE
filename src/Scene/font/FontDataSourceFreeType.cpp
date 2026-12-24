@@ -497,6 +497,6 @@ namespace hgl::scene
         AutoDelete<FreeTypeBitmapFont> font(new FreeTypeBitmapFont(f));
         if (!font->IsReady())
             return nullptr;
-        return font.Finish();
+        return font.Detach();
     }
 } // namespace hgl::scene

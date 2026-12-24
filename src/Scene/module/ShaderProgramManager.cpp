@@ -1382,7 +1382,7 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
 
     shader_program_cache.Add(program_key, mtl);
     // ShaderProgram is a C++ object managed by ShaderProgramManager, not a Vulkan object
-    return mtl.Finish();
+    return mtl.Detach();
 }
 
 namespace

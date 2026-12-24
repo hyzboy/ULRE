@@ -36,7 +36,7 @@ namespace hgl::ecs
             AutoDelete<SplineMeshRenderPipeline> pipeline(new SplineMeshRenderPipeline(ctx));
             if (!pipeline)
                 return false;
-            ctx->PipelineRegistry().Register(SplineMeshRenderPipeline::kName, pipeline.Finish());
+            ctx->PipelineRegistry().Register(SplineMeshRenderPipeline::kName, pipeline.Detach());
         }
 
         auto bake = EnsureSplineSystem<SplineMeshBakeSystem>(ctx);

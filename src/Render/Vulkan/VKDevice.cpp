@@ -1442,7 +1442,7 @@ Fence *Device::CreateFence(const ObjectNameBuilder &name, bool create_signaled, 
         return nullptr;
     }
 
-    return result.Finish();
+    return result.Detach();
 }
 
 Fence *Device::CreateFence(bool create_signaled, const std::source_location &loc)
