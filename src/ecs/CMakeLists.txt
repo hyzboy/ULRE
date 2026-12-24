@@ -1023,6 +1023,7 @@ add_ecs_test(TestTextureMipStreaming tests/TestTextureMipStreaming.cpp)
 add_ulre_unit_test(TestTextureCandidateUpload tests/TestTextureCandidateUpload.cpp
                    EXTRA_SOURCES ../Scene/module/texture/TextureCandidateCore.cpp
                    LIBS ULRE.Render.Vulkan)
+add_ecs_test(TestProgramTextureArray tests/TestProgramTextureArray.cpp)
 
 # 手工建实体示例的行绑定入口：`GetRowBinding` / `GetGlobalSSBOBindingAt` /
 # `WorkObject::GetMaterialDataBinding` 三层契约（失败不写 out、先上传再取行号）。
@@ -2747,6 +2748,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextureCandidateUpload
         PROPERTIES LABELS "ecs;texture;candidate" TIMEOUT 120)
+
+    add_test(
+        NAME TestProgramTextureArray
+        COMMAND TestProgramTextureArray
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestProgramTextureArray
+        PROPERTIES LABELS "ecs;texture;candidate;program_array;fast" TIMEOUT 120)
 
     add_test(
         NAME TestTextureMipStreaming

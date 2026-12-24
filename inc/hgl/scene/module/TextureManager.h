@@ -16,6 +16,7 @@
 #include<hgl/scene/module/GpuUploadTask.h>
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/scene/module/TextureCandidateUpload.h>
+#include<hgl/scene/module/ProgramTextureArray.h>
 #include<hgl/render/vulkan/UploadLaneProvider.h>
 #include<hgl/render/vulkan/TextureRetireClock.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
@@ -52,6 +53,24 @@ private:
     uint64 next_candidate_upload_id_ = 1;
     VkDeviceSize candidate_upload_budget_bytes_ = ~0ull;
     VkDeviceSize candidate_upload_used_bytes_ = 0;
+
+    /// CPU-authoritative program texture arrays (sc-tex): full canonical snapshot
+    /// per managed array plus its pending copy-on-write candidate.
+    struct ProgramTextureArrayState;
+    ValueArray<ProgramTextureArrayState *> program_texture_arrays_;
+    uint64_t program_texture_authority_bytes_ = 0;
+    ProgramTextureArrayState *FindProgramTextureArray(const ::hgl::render::vulkan::Texture2DArray *target) const;
+    void ReleaseProgramTextureArrayState(ProgramTextureArrayState *state);
+    void ClearProgramTexturePendingUpload(uint64_t upload_id);
+    bool CommitProgramTextureArrayPublish(::hgl::render::vulkan::Texture2DArray *target,
+                                          ::hgl::render::vulkan::Texture2DArray *candidate,
+                                          uint64_t upload_id,
+                                          uint64_t next_content_revision);
+    static bool OnProgramTextureArrayPublish(void *user,
+                                             ::hgl::render::vulkan::Texture2DArray *target,
+                                             ::hgl::render::vulkan::Texture2DArray *candidate,
+                                             uint64_t next_content_revision,
+                                             const char *reason);
 
     TextureCandidateUpload *FindCandidateUpload(uint64 id) const;
     TextureCandidateUpload *FindActiveCandidateUpload(const ::hgl::render::vulkan::Texture2DArray *target) const;
@@ -531,6 +550,24 @@ public: // Async Upload Queue
     uint32 CountQuarantinedTextureCandidateUploads() const;
     VkDeviceSize GetTextureCandidateUploadBytes() const { return candidate_upload_used_bytes_; }
     void SetTextureCandidateUploadBudgetBytes(const VkDeviceSize bytes) { candidate_upload_budget_bytes_ = bytes; }
+
+    // ── CPU 权威程序纹理数组（sc-tex）────────────────────────────────────
+    // 仅本功能登记的数组保存逐层/逐 mip 完整 CPU 像素快照；热改先复制逻辑
+    // 快照并修改目标部分，整个候选图上传完成后由发布钩子原子切换绑定与修订。
+
+    bool RegisterProgramTextureArray(::hgl::render::vulkan::Texture2DArray *target,
+                                     const void *pixels,uint64_t bytes,
+                                     const char **out_reason = nullptr);
+    bool GetProgramTextureArrayInfo(const ::hgl::render::vulkan::Texture2DArray *target,
+                                    ProgramTextureArrayInfo &out) const;
+    bool CopyProgramTextureArraySnapshot(const ::hgl::render::vulkan::Texture2DArray *target,
+                                         ValueArray<uint8_t> &out_pixels) const;
+    uint64_t BeginProgramTextureArrayUpdate(::hgl::render::vulkan::Texture2DArray *target,
+                                            uint64_t expected_base_revision,
+                                            const ProgramTextureArrayWrite *writes,
+                                            uint32_t write_count,
+                                            const char **out_reason = nullptr);
+    void ReleaseProgramTextureArray(::hgl::render::vulkan::Texture2DArray *target);
 
     /**
      * 绑定退休时钟来源（主图形队列）。

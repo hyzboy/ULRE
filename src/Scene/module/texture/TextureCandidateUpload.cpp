@@ -150,6 +150,9 @@ void TextureManager::ReleaseAllCandidateUploads(const char *reason)
 
     candidate_uploads_.Clear();
     candidate_upload_used_bytes_ = 0;
+
+    while(!program_texture_arrays_.IsEmpty())
+        ReleaseProgramTextureArrayState(program_texture_arrays_[program_texture_arrays_.GetCount() - 1]);
 }
 
 bool TextureManager::CreateCandidateTexture2DArrayForUpdate(const TextureCandidateImageSpec &spec,
@@ -450,7 +453,7 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
         return TextureCandidateSubmitOutcome::Rejected;
     }
 
-    auto discard_before_submit = [this,upload,out_reason](const char *reason)
+    auto discard_before_submit = [this,upload,out_reason,upload_id](const char *reason)
     {
         const char *why = reason ? reason : "pre-submit-invalid";
 
@@ -469,6 +472,7 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
         const char *core_reason = nullptr;
         upload->core.MarkDiscarded(why,&core_reason);
         ReleaseCandidateUploadData(*upload,true,why);
+        ClearProgramTexturePendingUpload(upload_id);
         if(out_reason) *out_reason = core_reason ? core_reason : why;
         return TextureCandidateSubmitOutcome::DeterministicNotSubmitted;
     };
@@ -664,6 +668,7 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
                   submit_result.reason?submit_result.reason:"not-submitted");
 
         ReleaseCandidateUploadData(*upload,true,"deterministic-not-submitted");
+        ClearProgramTexturePendingUpload(upload_id);
         if(out_reason) *out_reason = upload->core.GetReason();
         return TextureCandidateSubmitOutcome::DeterministicNotSubmitted;
     }
@@ -702,6 +707,7 @@ TextureCandidateState TextureManager::PollTextureCandidateUpload(const uint64_t 
                 upload->core.ApplyCompletionQuery(::hgl::render::vulkan::SubmissionQueryResult::Error);
                 upload->has_evidence = false;
                 upload->evidence.Release();
+                ClearProgramTexturePendingUpload(upload_id);
                 return upload->core.GetState();
             }
 
@@ -762,6 +768,7 @@ TextureCandidateState TextureManager::PollTextureCandidateUpload(const uint64_t 
     upload->core.ApplyCompletionQuery(query);
     upload->has_evidence = false;
     upload->evidence.Release();
+    ClearProgramTexturePendingUpload(upload_id);
     return upload->core.GetState();
 }
 
@@ -922,6 +929,7 @@ bool TextureManager::DiscardTextureCandidateUpload(const uint64_t upload_id,cons
         return false;
 
     ReleaseCandidateUploadData(*upload,true,why);
+    ClearProgramTexturePendingUpload(upload_id);
     return true;
 }
 
@@ -943,6 +951,37 @@ bool TextureManager::FinalizeQuarantinedTextureCandidateUpload(const uint64_t up
     }
 
     ReleaseCandidateUploadData(*upload,true,(reason && *reason) ? reason : "quarantine-finalized");
+    ClearProgramTexturePendingUpload(upload_id);
+    return true;
+}
+
+bool TextureManager::OnProgramTextureArrayPublish(void *user,
+                                                  ::hgl::render::vulkan::Texture2DArray *target,
+                                                  ::hgl::render::vulkan::Texture2DArray *candidate,
+                                                  const uint64_t next_content_revision,
+                                                  const char *reason)
+{
+    (void)reason;
+    TextureManager *manager = static_cast<TextureManager *>(user);
+    if(!manager || !target || !candidate)
+        return false;
+
+    TextureCandidateUpload *upload = nullptr;
+    for(int i = 0; i < manager->candidate_uploads_.GetCount(); ++i)
+    {
+        TextureCandidateUpload *item = manager->candidate_uploads_[i];
+        if(item && item->target == target && item->candidate == candidate
+           && item->publish_hook == &TextureManager::OnProgramTextureArrayPublish)
+        {
+            upload = item;
+            break;
+        }
+    }
+    if(!upload)
+        return false;
+    if(!manager->CommitProgramTextureArrayPublish(target,candidate,upload->id,next_content_revision))
+        return false;
+    upload->candidate = nullptr;
     return true;
 }
 
@@ -971,6 +1010,7 @@ bool TextureManager::ReleaseTextureCandidateUpload(const uint64_t upload_id,cons
         return false;
     }
 
+    ClearProgramTexturePendingUpload(upload_id);
     ReleaseCandidateUploadData(*upload,true,(reason && *reason) ? reason : "candidate-record-released");
     candidate_uploads_.Delete(index,1);
     delete upload;

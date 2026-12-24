@@ -62,6 +62,14 @@ public:
 
     TextureData *               GetData             ()      {return data;}
 
+    /// 仅供 TextureManager 的候选发布事务原子交换图像数据（旧数据随另一对象延迟退休）。
+    void SwapDataWith(Texture &other) noexcept
+    {
+        TextureData *tmp=data;
+        data=other.data;
+        other.data=tmp;
+    }
+
     /**
      * 交出图像数据而**不**销毁其 GPU 资源（登记失败回滚用）。
      *

@@ -1176,6 +1176,9 @@ void TextureManager::Release(::hgl::render::vulkan::Texture *tex)
     if(!texture_set.Contains(tex))
         return;
 
+    if(::hgl::render::vulkan::Texture2DArray *array = dynamic_cast<::hgl::render::vulkan::Texture2DArray *>(tex))
+        ReleaseProgramTextureArray(array);
+
     texture_set.Delete(tex);
     texture_by_id.RemoveByValue(tex);          ///<从ID映射删除
     for (auto &cache : texture_by_filename)
