@@ -34,7 +34,7 @@ namespace hgl::asset::generated
     {
         { "schema", "schema", "schema", "Default", "", "uint32", nullptr, nullptr, PropertyKind::UInt32, PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::MaterialDataReferenceSet, schema), (uint32_t)sizeof(decltype(hgl::scene::MaterialDataReferenceSet::schema)), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
         { "id", "id", "id", "Default", "", "AnsiString", nullptr, nullptr, PropertyKind::String, PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::MaterialDataReferenceSet, id), (uint32_t)sizeof(decltype(hgl::scene::MaterialDataReferenceSet::id)), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
-        { "instances", "instances", "instances", "Default", "", "ManagedArray<MaterialDataReference>", nullptr, nullptr, PropertyKind::PtrArray, PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::MaterialDataReferenceSet, instances), (uint32_t)sizeof(decltype(hgl::scene::MaterialDataReferenceSet::instances)), 0u, 0.0, 0.0, 0.0, &Class_MaterialDataReference, PropertyKind::Struct, nullptr, nullptr },
+        { "instances", "instances", "instances", "Default", "", "ManagedArray<MaterialDataReference>", nullptr, nullptr, PropertyKind::NonTrivialValueArray, PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::MaterialDataReferenceSet, instances), (uint32_t)sizeof(decltype(hgl::scene::MaterialDataReferenceSet::instances)), 0u, 0.0, 0.0, 0.0, &Class_MaterialDataReference, PropertyKind::Struct, nullptr, nullptr },
     };
 
     inline const ClassMetaInfo Class_MaterialDataReferenceSet =

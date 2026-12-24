@@ -144,7 +144,7 @@ namespace hgl::mtl
                           label ? label : OS_TEXT("<memory>"));
 
                 MaterialDataBlockAsset *detached = asset;
-                blocks.DetachByValue(detached);
+                blocks.DetachElementByPointer(detached);
                 delete detached;
                 return nullptr;
             }
@@ -431,7 +431,7 @@ namespace hgl::mtl
         int uploaded = 0;
         for (int i = 0; i < blocks.GetCount(); ++i)
         {
-            MaterialDataBlockAsset *asset = blocks.At(i);
+            MaterialDataBlockAsset *asset = blocks.GetElementPointerAtPosition(i);
             if (!asset || asset->IsUploaded() || asset->IsFailed())
                 continue;
 
@@ -623,7 +623,7 @@ namespace hgl::mtl
 
         for (int i = 0; i < blocks.GetCount(); ++i)
         {
-            MaterialDataBlockAsset *asset = blocks.At(i);
+            MaterialDataBlockAsset *asset = blocks.GetElementPointerAtPosition(i);
             if (asset && !asset->GetAssetName().IsEmpty()
              && asset->GetAssetName() == name)
                 return asset;
@@ -639,7 +639,7 @@ namespace hgl::mtl
 
         for (int i = 0; i < blocks.GetCount(); ++i)
         {
-            MaterialDataBlockAsset *asset = blocks.At(i);
+            MaterialDataBlockAsset *asset = blocks.GetElementPointerAtPosition(i);
             if (asset && !asset->GetAssetName().IsEmpty()
              && ToOSString(asset->GetAssetName().c_str()) == name)
                 return asset;
@@ -663,7 +663,7 @@ namespace hgl::mtl
 
         for (int i = 0; i < blocks.GetCount(); ++i)
         {
-            MaterialDataBlockAsset *asset = blocks.At(i);
+            MaterialDataBlockAsset *asset = blocks.GetElementPointerAtPosition(i);
             if (!asset)
                 continue;
             if (!asset->GetSourcePath().IsEmpty()
@@ -765,6 +765,6 @@ namespace hgl::mtl
         // `DetachByValue` 只断开所有权、不 delete；erase 会让后续元素左移，
         // 因此本函数一次只处理一条（退休执行器每条只调一次）。
         MaterialDataBlockAsset *detached = asset;
-        blocks.DetachByValue(detached);
+        blocks.DetachElementByPointer(detached);
     }
 }//namespace hgl::mtl

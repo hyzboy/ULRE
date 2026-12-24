@@ -191,7 +191,7 @@ namespace hgl::scene
         // 否则下一次同键请求会命中一条死记录并被当成「已存在」。
         for (int i = entries.GetCount() - 1; i >= 0; --i)
             if (!entries[i] || !slots.IsAlive(entries[i]->handle))
-                entries.DeleteAt(i);
+                entries.DeleteOwnedElementAtPosition(i);
     }
 
     // ── 登记 ───────────────────────────────────────────────────────────────
@@ -255,7 +255,7 @@ namespace hgl::scene
             if (slots.IsAlive(entry->handle))
                 return entry->handle;      // 同键复用：身份稳定，不新增借用
 
-            entries.DeleteAt(entries.Find(entry));    // 死记录：摘掉后按未命中重建
+            entries.DeleteOwnedElementAtPosition(entries.FindPositionByPointer(entry));    // 死记录：摘掉后按未命中重建
         }
 
         const FontHandle dfs = AcquireFontSourceHandle(Font(name, 0, size));
@@ -293,7 +293,7 @@ namespace hgl::scene
             if (slots.IsAlive(entry->handle))
                 return entry->handle;
 
-            entries.DeleteAt(entries.Find(entry));
+            entries.DeleteOwnedElementAtPosition(entries.FindPositionByPointer(entry));
         }
 
         const FontHandle latin_handle = AcquireFontSourceHandle(Font(latin, 0, size));
@@ -336,7 +336,7 @@ namespace hgl::scene
                 return FontAggregateHandle();
             }
 
-            entries.DeleteAt(entries.Find(entry));
+            entries.DeleteOwnedElementAtPosition(entries.FindPositionByPointer(entry));
         }
 
         FontSource *source = new FontSource(adopted, AdoptDirectSourceTag());

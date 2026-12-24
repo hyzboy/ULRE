@@ -6,7 +6,7 @@
 #include<hgl/scene/ubo/EnvironmentInfo.h>
 #include<hgl/type/String.h>
 #include<hgl/type/Smart.h>
-#include<hgl/type/PtrArray.h>
+#include<hgl/type/NonTrivialValueArray.h>
 #include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
@@ -78,7 +78,7 @@ namespace hgl::scene
 
         /// Profile 注册表。用 `SharedPtr` 承载所有权：`FindProfile` 交出的裸指针是**借用**，
         /// 唯一强引用在本表 —— `Release(id)` 删表项即归还 profile（无手写 delete）。
-        hgl::PtrArray<hgl::SharedPtr<Profile>> profiles;
+        hgl::NonTrivialValueArray<hgl::SharedPtr<Profile>> profiles;
 
         Profile *FindProfile(::hgl::render::EnvProfileID id) const;
         Profile *FindProfile(const AnsiString &name) const;

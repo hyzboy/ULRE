@@ -357,7 +357,7 @@ private:
         ClearModelTemplateClosing(template_id);
 
         if (ModelTemplateSlot *slot = model_template_slots.Release(handle))
-            model_template_slot_store.Remove(slot);
+            model_template_slot_store.DeleteOwnedElementByPointer(slot);
 
         // Settle the last share return only after authority proves the identity dead.
         if (model_template_holders_)
@@ -526,7 +526,7 @@ public:
                 || !tx.Commit().IsValid())
             {
                 MLogErrorF(ECSCore,"[GlobalSSBOBufferRegistry] 模板行身份登记失败，行号已退回");
-                model_template_slot_store.Remove(slot);
+                model_template_slot_store.DeleteOwnedElementByPointer(slot);
                 pool->Release(id);
                 return ::hgl::vulkan::ActiveRowPool::InvalidRowID;
             }

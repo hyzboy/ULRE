@@ -408,7 +408,7 @@ namespace hgl::ecs
             for (int i = 0; i < bindings_.GetCount(); ++i)
                 if (bindings_[i] && bindings_[i]->batch_group == group)
                     ReleaseBindingSlot(*bindings_[i]);
-            batch_groups_.DeleteAt(bi);
+            batch_groups_.DeleteOwnedElementAtPosition(bi);
         }
         for (int gi = groups_.GetCount() - 1; gi >= 0; --gi)
         {
@@ -420,7 +420,7 @@ namespace hgl::ecs
             if (!referenced)
             {
                 ReleaseGeneratedSubscription(*group);
-                groups_.DeleteAt(gi);
+                groups_.DeleteOwnedElementAtPosition(gi);
             }
         }
     }
@@ -519,7 +519,7 @@ namespace hgl::ecs
             {
                 RemoveLodBinding(*b);
                 ReleaseBindingSlot(*b);
-                bindings_.DeleteAt(i);
+                bindings_.DeleteOwnedElementAtPosition(i);
             }
         }
 

@@ -566,7 +566,7 @@ namespace hgl::ecs
             retired_.DeleteSwap(i);
             ReturnRowToFreeList(inst->row_id);
             ReturnMaterialInstanceRows(inst->material_row_base, inst->material_row_count);
-            instances_.Remove(inst);
+            instances_.DeleteOwnedElementByPointer(inst);
             ReapRetiredRecords();
         }
         if (transform_index_pool_.IsReady())
@@ -582,7 +582,7 @@ namespace hgl::ecs
             Record *record = records_[i];
             if (!record || record->active || record->current)
                 continue;
-            records_.DeleteAt(i);
+            records_.DeleteOwnedElementAtPosition(i);
         }
         for (int i = sources_.GetCount() - 1; i >= 0; --i)
         {
@@ -602,7 +602,7 @@ namespace hgl::ecs
             if (referenced)
                 continue;
             ReleaseSourceSnapshot(*source);
-            sources_.DeleteAt(i);
+            sources_.DeleteOwnedElementAtPosition(i);
         }
     }
 

@@ -130,7 +130,7 @@ namespace hgl::mtl
 
             for (int i = 0; i < count; ++i)
             {
-                const MaterialRecipeAsset *asset = files.At(i);
+                const MaterialRecipeAsset *asset = files.GetElementPointerAtPosition(i);
 
                 if (!asset)
                     continue;
@@ -256,7 +256,7 @@ namespace hgl::mtl
         const MaterialRecipeAsset *FindAssetByPath(const OSString &path) const;
 
         /// 按下标取句柄（表遍历用，越界返回 nullptr）
-        const MaterialRecipeAsset *GetAssetAt(int index) const { return files.At(index); }
+        const MaterialRecipeAsset *GetAssetAt(int index) const { return files.GetElementPointerAtPosition(index); }
 
         int GetCount() const { return files.GetCount(); }
 
@@ -304,7 +304,7 @@ namespace hgl::mtl
 
             for (int i = 0; i < files.GetCount(); ++i)
             {
-                const MaterialRecipeAsset *asset = files.At(i);
+                const MaterialRecipeAsset *asset = files.GetElementPointerAtPosition(i);
                 if (asset && &asset->GetRecipe() == recipe)
                     return slot_map.FindHandle(asset);
             }
@@ -466,7 +466,7 @@ namespace hgl::mtl
             // 不能固定 count 前向逐条 DetachByValue —— 它 erase 左移会跳项，
             // 残留条目随后被移交销毁，析构 files.Clear() 再删一次（双份释放）；
             // 残留条目若仍被借用，则会被 files.Clear() 提前销毁（借用方 UAF）。
-            files.DetachAll();
+            files.DetachAllElements();
 
             ValueArray<MaterialRecipeAsset *> handed;
 
@@ -522,13 +522,13 @@ namespace hgl::mtl
             ValueArray<MaterialRecipeAsset *> snapshot;
             const int count = files.GetCount();
             for (int i = 0; i < count; ++i)
-                snapshot.Add(files.At(i));
+                snapshot.Add(files.GetElementPointerAtPosition(i));
 
             // c41：份额作废要等身份失效之后才受理（见 CloseAll 的说明），先快照句柄。
             ValueArray<MaterialRecipeHandle> share_handles;
             SnapshotHandles(share_handles);
 
-            files.DetachAll();
+            files.DetachAllElements();
 
             for (int i = 0; i < snapshot.GetCount(); ++i)
             {

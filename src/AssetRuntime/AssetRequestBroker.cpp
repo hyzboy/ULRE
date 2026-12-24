@@ -139,7 +139,7 @@ namespace hgl::asset
 
         const int task_index = FindTaskIndex(task_id);
         if (task_index >= 0)
-            tasks.DeleteAt(task_index);
+            tasks.DeleteOwnedElementAtPosition(task_index);
         return true;
     }
 

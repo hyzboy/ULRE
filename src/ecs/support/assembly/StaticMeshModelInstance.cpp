@@ -289,7 +289,7 @@ namespace hgl::ecs
                     return false;
                 }
 
-                const scene::PrimitiveAsset *asset = owned_assets.At(primitive_index);
+                const scene::PrimitiveAsset *asset = owned_assets.GetElementPointerAtPosition(primitive_index);
                 scene::Geometry *geometry = asset ? asset->GetGeometry() : nullptr;
                 const scene::PrimitiveVariant *variant =
                     asset ? asset->GetDefaultVariant() : nullptr;
@@ -486,7 +486,7 @@ namespace hgl::ecs
                     return false;
                 }
 
-                const scene::PrimitiveAsset *asset = owned_assets.At(primitive_index);
+                const scene::PrimitiveAsset *asset = owned_assets.GetElementPointerAtPosition(primitive_index);
                 if (!asset || !scene::IsPrimitiveGeometryReady(*asset, geometry_registry))
                 {
                     all_geometry_ready = false;

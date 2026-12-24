@@ -20,7 +20,7 @@ namespace hgl::mtl
         resolved.Reserve(set.instances.GetCount());
         for (int i = 0; i < set.instances.GetCount(); ++i)
         {
-            const scene::MaterialDataReference *ref = set.instances.At(i);
+            const scene::MaterialDataReference *ref = set.instances.GetElementPointerAtPosition(i);
             if (!ref || ref->uri.IsEmpty())
             {
                 error = AnsiString("missing material data reference at instance ")

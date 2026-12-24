@@ -34,7 +34,7 @@ Primitive *StaticMesh::CreatePrimitive(Geometry *geometry, ::hgl::vulkan::Shader
 bool StaticMesh::AddPrimitive(Primitive *sm)
 {
     if(!sm) return false;
-    if(primitive_list.Contains(sm)) return true;
+    if(primitive_list.ContainsPointer(sm)) return true;
 
     primitive_list.Add(sm);
 
@@ -51,7 +51,7 @@ void StaticMesh::RemovePrimitive(Primitive *sm)
     if(!sm) return;
 
     // 先从列表删除并释放该 Mesh
-    primitive_list.Remove(sm);
+    primitive_list.DeleteOwnedElementByPointer(sm);
 
     // 资源集合可能需要重建（避免误删共享资源复杂性）
     RebuildResourceSets();

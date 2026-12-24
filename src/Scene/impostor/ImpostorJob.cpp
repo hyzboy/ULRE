@@ -1799,7 +1799,7 @@ namespace hgl::scene::impostor
             job->snapshot = SharedPtr<ImpostorSnapshot>();
             job->building = SharedPtr<ImpostorSnapshot>();
             job->renderer = nullptr;
-            impl_->jobs.DeleteAt(i);
+            impl_->jobs.DeleteOwnedElementAtPosition(i);
             return true;
         }
         return false;
@@ -1818,7 +1818,7 @@ namespace hgl::scene::impostor
             job->snapshot = SharedPtr<ImpostorSnapshot>();
             job->building = SharedPtr<ImpostorSnapshot>();
             job->renderer = nullptr;
-            impl_->jobs.DeleteAt(i);
+            impl_->jobs.DeleteOwnedElementAtPosition(i);
             ++removed;
         }
         return removed;
@@ -1832,7 +1832,7 @@ namespace hgl::scene::impostor
         {
             if (impl_->published[i]->name == name)
             {
-                impl_->published.DeleteAt(i);
+                impl_->published.DeleteOwnedElementAtPosition(i);
                 return true;
             }
         }

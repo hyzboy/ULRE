@@ -215,7 +215,7 @@ namespace hgl::mtl
         const OSString key = MakeLoadedFileAbsKey(path);
 
         for (int i = 0; i < in_flight.GetCount(); ++i)
-            if (*in_flight.At(i) == key)
+            if (*in_flight.GetElementPointerAtPosition(i) == key)
                 return true;
 
         return false;

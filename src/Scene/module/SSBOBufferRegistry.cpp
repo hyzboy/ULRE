@@ -185,7 +185,7 @@ bool SSBOBufferRegistry::AcquireMaterialTextureConfiguration(
                 layout.reference_count,
                 layout.row_stride,
                 layout.max_configuration_count);
-            material_texture_reference_pools.DeleteAt(
+            material_texture_reference_pools.DeleteOwnedElementAtPosition(
                 material_texture_reference_pools.GetCount() - 1);
             return false;
         }

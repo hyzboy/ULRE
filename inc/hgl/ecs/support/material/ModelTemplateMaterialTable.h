@@ -1,7 +1,7 @@
 #pragma once
 
 #include <hgl/type/ValueArray.h>
-#include <hgl/type/PtrArray.h>
+#include <hgl/type/NonTrivialValueArray.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/core/ResourceHandle.h>
@@ -140,7 +140,7 @@ namespace hgl::ecs
          */
         ResourceHolderShare<ModelTemplateTag> share;
         ValueArray<MaterialRuntimeRowID> owned_part_rows; ///< 本模板持有的全部部件 MaterialRuntimeRowID（管理 AddRef/Release）
-        PtrArray<TemplateShadingGroupDesc> groups;        ///< 长度 == ModelTemplateRow.shading_group_count
+        NonTrivialValueArray<TemplateShadingGroupDesc> groups;        ///< 长度 == ModelTemplateRow.shading_group_count
 
         /**
          * 绑定是否仍对应当前解析出的行号。

@@ -265,7 +265,7 @@ int main()
             return 1;
         }
 
-        const PtrArray<std::shared_ptr<System>> *systems =
+        const NonTrivialValueArray<std::shared_ptr<System>> *systems =
             ctx.GetSystemRegistry().FindByElementType(element_type);
 
         if (!systems || systems->GetCount() != 1 || (*systems)[0].get() != old_system.get())

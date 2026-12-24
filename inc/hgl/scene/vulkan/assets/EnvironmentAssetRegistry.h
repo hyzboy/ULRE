@@ -262,7 +262,7 @@ namespace hgl::scene
 
             for (int i = 0; i < assets.GetCount(); ++i)
             {
-                const EnvironmentHandle handle = HandleOf(assets.At(i));
+                const EnvironmentHandle handle = HandleOf(assets.GetElementPointerAtPosition(i));
 
                 if (handle.IsValid())
                     out.Add(handle);

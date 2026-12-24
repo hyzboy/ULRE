@@ -3,7 +3,7 @@
 #include<hgl/ecs/core/system/System.h>
 #include<hgl/ecs/core/system/SystemScheduleState.h>
 #include <hgl/ecs/core/system/SystemGroupActivity.h>
-#include<hgl/type/PtrArray.h>
+#include<hgl/type/NonTrivialValueArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>
 
@@ -38,7 +38,7 @@ namespace hgl::ecs
         struct DomainState
         {
             hgl::UnorderedMap<size_t, std::shared_ptr<System>> systems;
-            PtrArray<OrderedSystem> order;
+            NonTrivialValueArray<OrderedSystem> order;
         };
 
         ECSCoreContext *context = nullptr;    ///< 非拥有回指：世界以成员持有本注册表，生命周期更长
@@ -49,10 +49,10 @@ namespace hgl::ecs
         // 按渲染元素类型存储的系统（**一次性注册路径**仍按名字：组定义/安装器/管线）。
         // 内部无序存储；唯一有序消费者（ECSContext::GetAllRenderElementTypes）在世界边界
         // 按名字排序，保持旧 std::map 的遍历（组注册）顺序。
-        hgl::UnorderedMap<AnsiString, PtrArray<std::shared_ptr<System>>> systems_by_element_type;
+        hgl::UnorderedMap<AnsiString, NonTrivialValueArray<std::shared_ptr<System>>> systems_by_element_type;
 
         /// 按组系统快照（使启用/禁用走 O(1) 数组；注册系统时失效，下次启用时重建）
-        hgl::UnorderedMap<uint32_t, PtrArray<std::shared_ptr<System>>> group_systems;
+        hgl::UnorderedMap<uint32_t, NonTrivialValueArray<std::shared_ptr<System>>> group_systems;
         hgl::UnorderedMap<AnsiString, SystemGroupKey> element_type_groups;
         SystemGroupActivity group_activity;
 
@@ -75,11 +75,11 @@ namespace hgl::ecs
             return slot ? *slot : SystemGroupKey{};
         }
 
-        void SortSystemList(PtrArray<OrderedSystem>& order_list,
+        void SortSystemList(NonTrivialValueArray<OrderedSystem>& order_list,
                             const SystemScheduleState::DependencyMap& dependencies,
                             bool& dirty_flag,
                             const char* label);
-        static OrderedSystem* FindOrderedSystem(PtrArray<OrderedSystem>& list, size_t key);
+        static OrderedSystem* FindOrderedSystem(NonTrivialValueArray<OrderedSystem>& list, size_t key);
 
     public:
         explicit SystemRegistry(ECSCoreContext *ctx = nullptr)
@@ -101,21 +101,21 @@ namespace hgl::ecs
         void SortDomain(SystemDomainKey domain);
 
         /// 指定域的有序视图（不存在时返回空数组，不修改注册表）。
-        const PtrArray<OrderedSystem> &DomainOrder(const SystemDomainKey domain) const
+        const NonTrivialValueArray<OrderedSystem> &DomainOrder(const SystemDomainKey domain) const
         {
-            static const PtrArray<OrderedSystem> empty_order;
+            static const NonTrivialValueArray<OrderedSystem> empty_order;
             const DomainState *state = FindDomain(domain);
             return state ? state->order : empty_order;
         }
 
         /// 遍历指定域的有序系统（仅测试/调度消费者使用的可变视图）。
-        PtrArray<OrderedSystem>& MutableDomainOrder(const SystemDomainKey domain)
+        NonTrivialValueArray<OrderedSystem>& MutableDomainOrder(const SystemDomainKey domain)
         {
             return GetOrCreateDomain(domain).order;
         }
 
         /// 元素类型索引查找（不插入）；不存在返回 nullptr
-        const PtrArray<std::shared_ptr<System>>* FindByElementType(const AnsiString& element_type) const
+        const NonTrivialValueArray<std::shared_ptr<System>>* FindByElementType(const AnsiString& element_type) const
         {
             return systems_by_element_type.GetValuePointer(element_type);
         }
@@ -138,7 +138,7 @@ namespace hgl::ecs
             {
                 if (const SystemGroupKey *old = element_type_groups.GetValuePointer(element_type))
                 {
-                    if (PtrArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(old->Value()))
+                    if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(old->Value()))
                         snapshot->Clear();
                 }
                 element_type_groups.DeleteByKey(element_type);
@@ -147,7 +147,7 @@ namespace hgl::ecs
 
             element_type_groups[element_type] = group;
 
-            if (PtrArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(group.Value()))
+            if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(group.Value()))
                 snapshot->Clear();
         }
 

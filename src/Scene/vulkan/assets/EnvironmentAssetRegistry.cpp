@@ -145,7 +145,7 @@ namespace hgl::scene
                           label ? label : OS_TEXT("<memory>"));
 
                 EnvironmentAsset *detached = asset;
-                assets.DetachByValue(detached);
+                assets.DetachElementByPointer(detached);
                 delete detached;
                 return nullptr;
             }
@@ -459,7 +459,7 @@ namespace hgl::scene
 
         for (int i = 0; i < assets.GetCount(); ++i)
         {
-            EnvironmentAsset *asset = assets.At(i);
+            EnvironmentAsset *asset = assets.GetElementPointerAtPosition(i);
 
             if (asset && !asset->GetEnvironmentName().IsEmpty()
              && hgl::stricmp(asset->GetEnvironmentName().c_str(), name) == 0)
@@ -476,7 +476,7 @@ namespace hgl::scene
 
         for (int i = 0; i < assets.GetCount(); ++i)
         {
-            EnvironmentAsset *asset = assets.At(i);
+            EnvironmentAsset *asset = assets.GetElementPointerAtPosition(i);
 
             if (asset && asset->GetSourcePath() == path)
                 return asset;
@@ -489,7 +489,7 @@ namespace hgl::scene
     {
         for (int i = 0; i < assets.GetCount(); ++i)
         {
-            EnvironmentAsset *asset = assets.At(i);
+            EnvironmentAsset *asset = assets.GetElementPointerAtPosition(i);
 
             if (asset && asset->GetResourceId() == resource_id)
                 return asset;
@@ -503,7 +503,7 @@ namespace hgl::scene
         if (index < 0 || index >= assets.GetCount())
             return nullptr;
 
-        return assets.At(index);
+        return assets.GetElementPointerAtPosition(index);
     }
 
     bool EnvironmentAssetRegistry::Clear()
@@ -527,7 +527,7 @@ namespace hgl::scene
         // 倒序遍历：每轮 i 恒为末元素，`DetachByValue` 不会把未处理的元素换进来。
         for (int i = assets.GetCount() - 1; i >= 0; --i)
         {
-            EnvironmentAsset *const asset = assets.At(i);
+            EnvironmentAsset *const asset = assets.GetElementPointerAtPosition(i);
             const EnvironmentHandle handle = HandleOf(asset);
 
             // 身份层：先失效，再决定物理销毁（借用中由槽表扣留，归还后收割）。
@@ -537,7 +537,7 @@ namespace hgl::scene
                                  : EnvironmentSlotMap::ReleaseResult::Failed;
 
             EnvironmentAsset *detached = asset;
-            assets.DetachByValue(detached);     // 摘掉所有权，责任唯一
+            assets.DetachElementByPointer(detached);     // 摘掉所有权，责任唯一
 
             if (identity == EnvironmentSlotMap::ReleaseResult::Released)
                 delete (handed_back ? handed_back : asset);
@@ -637,7 +637,7 @@ namespace hgl::scene
         // `DetachByValue` 只断开所有权、不 delete；erase 会让后续元素左移，
         // 因此本函数一次只处理一条（退休执行器每条只调一次）。
         EnvironmentAsset *detached = asset;
-        assets.DetachByValue(detached);
+        assets.DetachElementByPointer(detached);
     }
 
     void EnvironmentAssetRegistry::ForgetShares(const ValueArray<EnvironmentHandle> &handles) noexcept

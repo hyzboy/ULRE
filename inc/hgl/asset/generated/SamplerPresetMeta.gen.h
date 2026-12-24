@@ -40,7 +40,7 @@ namespace hgl::asset::generated
     inline const PropertyMetaInfo Meta_SamplerPresetFileSpec[] =
     {
         { "schema", "schema", "schema", "Default", "", "uint32", nullptr, nullptr, PropertyKind::UInt32, PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::mtl::SamplerPresetFileSpec, schema), (uint32_t)sizeof(decltype(hgl::mtl::SamplerPresetFileSpec::schema)), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
-        { "samplers", "samplers", "samplers", "Default", "", "hgl::ManagedArray<SamplerPresetSpec>", nullptr, nullptr, PropertyKind::PtrArray, PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::mtl::SamplerPresetFileSpec, samplers), (uint32_t)sizeof(decltype(hgl::mtl::SamplerPresetFileSpec::samplers)), 0u, 0.0, 0.0, 0.0, &Class_SamplerPresetSpec, PropertyKind::Struct, nullptr, nullptr },
+        { "samplers", "samplers", "samplers", "Default", "", "hgl::ManagedArray<SamplerPresetSpec>", nullptr, nullptr, PropertyKind::NonTrivialValueArray, PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::mtl::SamplerPresetFileSpec, samplers), (uint32_t)sizeof(decltype(hgl::mtl::SamplerPresetFileSpec::samplers)), 0u, 0.0, 0.0, 0.0, &Class_SamplerPresetSpec, PropertyKind::Struct, nullptr, nullptr },
     };
 
     inline const ClassMetaInfo Class_SamplerPresetFileSpec =

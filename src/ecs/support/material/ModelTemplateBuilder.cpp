@@ -14,7 +14,7 @@
 #include <hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include <hgl/type/PtrArray.h>
+#include <hgl/type/NonTrivialValueArray.h>
 #include <hgl/type/UnorderedMap.h>
 
 namespace hgl::ecs
@@ -162,7 +162,7 @@ namespace hgl::ecs
             }
         }
 
-        PtrArray<InternalGroupInfo> groups;
+        NonTrivialValueArray<InternalGroupInfo> groups;
         ValueArray<PartBuildInfo> part_infos;
         part_infos.Reserve(static_cast<int>(part_count));
 

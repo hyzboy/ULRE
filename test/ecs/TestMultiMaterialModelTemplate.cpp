@@ -18,7 +18,7 @@
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
-#include <hgl/type/PtrArray.h>
+#include <hgl/type/NonTrivialValueArray.h>
 #include <hgl/type/ValueArray.h>
 #include "../systems/render/collect/RenderCollectInternal.h"
 

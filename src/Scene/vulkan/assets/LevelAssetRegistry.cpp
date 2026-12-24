@@ -30,7 +30,7 @@ namespace hgl::scene
 
         while (assets.GetCount() > 0)
         {
-            LevelAsset *const asset = assets.DetachAt(assets.GetCount() - 1);
+            LevelAsset *const asset = assets.DetachElementAtPosition(assets.GetCount() - 1);
 
             if (!asset)
                 continue;
@@ -93,7 +93,7 @@ namespace hgl::scene
 
         if (!LoadLevelSpecFromFile(filename, asset->spec))
         {
-            assets.DeleteAt(assets.GetCount() - 1);
+            assets.DeleteOwnedElementAtPosition(assets.GetCount() - 1);
             return LevelHandle();
         }
 
@@ -105,7 +105,7 @@ namespace hgl::scene
         if (!handle.IsValid())
         {
             // 身份发不出来 ⇒ 定义不得留在表里（否则出现「表里有、句柄没有」的半状态）。
-            assets.DeleteAt(assets.GetCount() - 1);
+            assets.DeleteOwnedElementAtPosition(assets.GetCount() - 1);
             return LevelHandle();
         }
 

@@ -224,7 +224,7 @@ namespace hgl::ecs
                 current = new CameraLodState();
                 current->camera_entity = state.active_camera_entity;
                 if (state.camera_lod_states.GetCount() >= 8)
-                    state.camera_lod_states.DeleteAt(0);
+                    state.camera_lod_states.DeleteOwnedElementAtPosition(0);
                 state.camera_lod_states.Add(current);
             }
             copy_states(state.states, current->states);
@@ -1939,7 +1939,7 @@ namespace hgl::ecs
                 UnsubscribeAutoDemand(*state);
                 ReleaseAutoViewMeta(*state);
                 DestroyState(*state);
-                states_.DeleteAt(i);
+                states_.DeleteOwnedElementAtPosition(i);
             }
         }
         // Release demand tickets for entity slots that disappeared from this

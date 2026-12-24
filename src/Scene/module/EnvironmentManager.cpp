@@ -332,7 +332,7 @@ namespace hgl::scene
             MLogInfoF(SceneModule,"[EnvironmentManager] Release profile: {} (id={})",
                      p->name.c_str(), p->id);
 
-            profiles.Delete(i);      // 唯一强引用随之释放 ⇒ Profile 析构
+            profiles.DeleteElementsAtPosition(i);      // 唯一强引用随之释放 ⇒ Profile 析构
             return;
         }
     }

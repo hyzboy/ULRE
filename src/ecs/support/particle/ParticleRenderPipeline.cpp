@@ -302,7 +302,7 @@ namespace hgl::ecs
             if(!slot || !*slot || !(*slot)->Ready())
                 continue;
             const hgl::SharedPtr<WorldRetirementPayload> item = *slot;
-            local_retired_.DeleteAt(i);
+            local_retired_.DeleteOwnedElementAtPosition(i);
             item->Execute();
         }
         if(retired_tracker_)
@@ -357,7 +357,7 @@ namespace hgl::ecs
             EmitterRecord *record = emitters_[i];
             if(!record)
             {
-                emitters_.DeleteAt(i);
+                emitters_.DeleteOwnedElementAtPosition(i);
                 continue;
             }
 
@@ -399,7 +399,7 @@ namespace hgl::ecs
 
             scheduler_.Remove(record->identity);
             ScheduleRetirement(*record);
-            emitters_.DeleteAt(i);
+            emitters_.DeleteOwnedElementAtPosition(i);
         }
 
         ValueArray<ParticleEmitterComponent *> components;
@@ -452,7 +452,7 @@ namespace hgl::ecs
                 for(int j = 0; j < emitters_.GetCount(); ++j)
                     if(emitters_[j] == record)
                     {
-                        emitters_.DeleteAt(j);
+                        emitters_.DeleteOwnedElementAtPosition(j);
                         break;
                     }
                 record = nullptr;
@@ -481,7 +481,7 @@ namespace hgl::ecs
                 for(int j = 0; j < emitters_.GetCount(); ++j)
                     if(emitters_[j] == record)
                     {
-                        emitters_.DeleteAt(j);
+                        emitters_.DeleteOwnedElementAtPosition(j);
                         break;
                     }
                 continue;
@@ -963,7 +963,7 @@ namespace hgl::ecs
             if(!slot || !*slot)
                 continue;
             const hgl::SharedPtr<WorldRetirementPayload> item = *slot;
-            local_retired_.DeleteAt(i);
+            local_retired_.DeleteOwnedElementAtPosition(i);
             item->Execute();
         }
         retired_tracker_ = nullptr;

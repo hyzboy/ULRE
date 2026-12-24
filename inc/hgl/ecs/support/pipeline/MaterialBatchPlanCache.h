@@ -2,7 +2,7 @@
 
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include<hgl/ecs/support/storage/PrimitiveTopologyLedger.h>
-#include<hgl/type/PtrArray.h>
+#include<hgl/type/NonTrivialValueArray.h>
 #include<hgl/type/ValueArray.h>
 #include<cstdint>
 #include <hgl/render/vulkan/VkFwd.h>
@@ -73,8 +73,8 @@ namespace hgl::ecs
         };
 
     private:
-        /// PtrArray：槽指针交给调用方后在本次 BuildMaterialBatches 内保持稳定
-        PtrArray<Slot> plans;
+        /// NonTrivialValueArray：槽指针交给调用方后在本次 BuildMaterialBatches 内保持稳定
+        NonTrivialValueArray<Slot> plans;
 
         uint64_t hits   = 0;
         uint64_t misses = 0;

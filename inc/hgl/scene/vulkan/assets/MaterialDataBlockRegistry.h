@@ -225,7 +225,7 @@ namespace hgl::mtl
         MaterialDataBlockAsset *FindAssetByPath(const OSString &path);
 
         /// 按下标取（越界返回 nullptr）
-        MaterialDataBlockAsset *GetAssetAt(int index) { return blocks.At(index); }
+        MaterialDataBlockAsset *GetAssetAt(int index) { return blocks.GetElementPointerAtPosition(index); }
 
         int GetCount() const { return blocks.GetCount(); }
 
@@ -257,7 +257,7 @@ namespace hgl::mtl
                 SnapshotHandles(share_handles);
 
                 retained_block_count += blocks.GetCount();
-                blocks.DetachAll();
+                blocks.DetachAllElements();
 
                 // 载荷按 O1=leak_and_report 摘出，身份必须同时确定失效。
                 slot_map.InvalidateAll();
@@ -272,7 +272,7 @@ namespace hgl::mtl
             // 倒序遍历：每轮 i 恒为末元素，DetachByValue/DetachAt 不会把未处理的元素换进来。
             for(int i = blocks.GetCount() - 1; i >= 0; --i)
             {
-                MaterialDataBlockAsset *asset = blocks.At(i);
+                MaterialDataBlockAsset *asset = blocks.GetElementPointerAtPosition(i);
                 const MaterialDataHandle handle = HandleOf(asset);
 
                 if(handle.IsValid())
@@ -284,7 +284,7 @@ namespace hgl::mtl
                     if(handle.IsValid())
                         slot_map.Release(handle);
 
-                    blocks.DetachAt(i);
+                    blocks.DetachElementAtPosition(i);
                     ++retained_block_count;
                     continue;
                 }
@@ -296,7 +296,7 @@ namespace hgl::mtl
                                      : DataSlotMap::ReleaseResult::Failed;
 
                 MaterialDataBlockAsset *detached = asset;
-                blocks.DetachByValue(detached);     // 摘掉所有权，责任唯一
+                blocks.DetachElementByPointer(detached);     // 摘掉所有权，责任唯一
 
                 if(identity == DataSlotMap::ReleaseResult::Released)
                     delete (handed_back ? handed_back : asset);
@@ -390,7 +390,7 @@ namespace hgl::mtl
         /// 句柄版按下标取（越界返回无效句柄）
         MaterialDataHandle HandleAt(const int index) const
         {
-            return HandleOf(blocks.At(index));
+            return HandleOf(blocks.GetElementPointerAtPosition(index));
         }
 
         /**
@@ -405,7 +405,7 @@ namespace hgl::mtl
 
             for (int i = 0; i < blocks.GetCount(); ++i)
             {
-                const MaterialDataHandle handle = HandleOf(blocks.At(i));
+                const MaterialDataHandle handle = HandleOf(blocks.GetElementPointerAtPosition(i));
 
                 if (handle.IsValid())
                     out.Add(handle);

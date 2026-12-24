@@ -129,7 +129,7 @@ namespace hgl::ecs
             {
                 MLogErrorF(ECSMaterial,"[ModelTemplateMaterialTable] RegisterBinding rejected: missing/mismatched template identity for row={}",
                           binding.template_id);
-                binding_storage.Remove(copy);
+                binding_storage.DeleteOwnedElementByPointer(copy);
                 return false;
             }
         }
@@ -141,7 +141,7 @@ namespace hgl::ecs
             if (!owner->AcquireModelTemplateShare(copy->template_handle, copy->share))
             {
                 MLogErrorF(ECSMaterial,"[ModelTemplateMaterialTable] RegisterBinding rejected: template share unavailable for row={}", binding.template_id);
-                binding_storage.Remove(copy);
+                binding_storage.DeleteOwnedElementByPointer(copy);
                 return false;
             }
         }
@@ -180,7 +180,7 @@ namespace hgl::ecs
         if (IsGPUQuiescent())
         {
             ReleaseBindingRows(*existing);
-            binding_storage.Remove(existing);
+            binding_storage.DeleteOwnedElementByPointer(existing);
         }
         else
             retired_bindings.Add(existing);
@@ -334,7 +334,7 @@ namespace hgl::ecs
         for (auto *binding : retired_bindings)
         {
             ReleaseBindingRows(*binding);
-            binding_storage.Remove(binding);
+            binding_storage.DeleteOwnedElementByPointer(binding);
         }
         retired_bindings.Clear();
     }
@@ -504,7 +504,7 @@ namespace hgl::ecs
         for (auto *binding : retired_bindings)
         {
             ReleaseBindingRows(*binding);
-            binding_storage.Remove(binding);
+            binding_storage.DeleteOwnedElementByPointer(binding);
         }
         retired_bindings.Clear();
         if (complete)

@@ -652,7 +652,7 @@ bool RenderTargetManager::ReleaseTargetEntry(::hgl::vulkan::IRenderTarget *rt)
                 attachments.Add(texture);
         }
 
-        registry.DeleteAt(it_index);
+        registry.DeleteOwnedElementAtPosition(it_index);
         delete rt;
 
         if (tex_manager)

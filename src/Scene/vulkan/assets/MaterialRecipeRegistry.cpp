@@ -509,7 +509,7 @@ namespace hgl::mtl
         {
             MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方身份登记失败，记录已摘除: source={}",
                       source_label);
-            files.Remove(asset);
+            files.DeleteOwnedElementByPointer(asset);
             return false;
         }
 
@@ -634,7 +634,7 @@ namespace hgl::mtl
                 if (handle.IsValid())
                     slot_map.Release(handle);
 
-                files.DeleteAt(i);
+                files.DeleteOwnedElementAtPosition(i);
             }
         }
 
@@ -702,7 +702,7 @@ namespace hgl::mtl
                 if (handle.IsValid())
                     slot_map.Release(handle);
 
-                files.DeleteAt(i);
+                files.DeleteOwnedElementAtPosition(i);
             }
         }
 
@@ -861,6 +861,6 @@ namespace hgl::mtl
         // `DetachByValue` 只断开所有权、不 delete；erase 会让后续元素左移，
         // 因此本函数一次只处理一条（退休执行器每条只调一次）。
         MaterialRecipeAsset *detached = asset;
-        files.DetachByValue(detached);
+        files.DetachElementByPointer(detached);
     }
 }

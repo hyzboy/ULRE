@@ -172,7 +172,7 @@ namespace hgl
             const scene::PrimitiveAsset *GetOwnedAsset(int asset_index) const
             {
                 return asset_index >= 0 && asset_index < owned_assets.GetCount()
-                     ? owned_assets.At(asset_index) : nullptr;
+                     ? owned_assets.GetElementPointerAtPosition(asset_index) : nullptr;
             }
 
             /**

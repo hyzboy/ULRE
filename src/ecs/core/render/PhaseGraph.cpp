@@ -70,7 +70,7 @@ namespace hgl
                 if (registry.GetGroup(element_type->c_str()))
                     continue;
 
-                const PtrArray<std::shared_ptr<System>> *systems =
+                const NonTrivialValueArray<std::shared_ptr<System>> *systems =
                     context->GetSystemRegistry().FindByElementType(*element_type);
 
                 if (!systems || systems->GetCount() == 0)

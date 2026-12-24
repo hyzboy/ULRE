@@ -15,7 +15,7 @@ namespace hgl::ecs
                        schedule.Dirty(key), "Domain");
     }
 
-    void SystemRegistry::SortSystemList(PtrArray<OrderedSystem>& order_list,
+    void SystemRegistry::SortSystemList(NonTrivialValueArray<OrderedSystem>& order_list,
                                         const SystemScheduleState::DependencyMap& dependencies,
                                         bool& dirty_flag,
                                         const char* label)
@@ -50,7 +50,7 @@ namespace hgl::ecs
 
         ValueArray<int> indices;
         const bool acyclic = planner.Build(indices);
-        PtrArray<OrderedSystem> sorted;
+        NonTrivialValueArray<OrderedSystem> sorted;
         sorted.Reserve(order_list.GetCount());
         for (const int index : indices)
             sorted.Append(order_list[index]);
@@ -61,7 +61,7 @@ namespace hgl::ecs
         dirty_flag = false;
     }
 
-    SystemRegistry::OrderedSystem* SystemRegistry::FindOrderedSystem(PtrArray<OrderedSystem>& list, size_t key)
+    SystemRegistry::OrderedSystem* SystemRegistry::FindOrderedSystem(NonTrivialValueArray<OrderedSystem>& list, size_t key)
     {
         for (auto& entry : list)
         {
@@ -105,7 +105,7 @@ namespace hgl::ecs
             {
                 if (state.order[i].key == key)
                 {
-                    state.order.Delete(i);
+                    state.order.DeleteElementsAtPosition(i);
                     schedule.Dirty(pair.first) = true;
                     continue;
                 }
@@ -131,7 +131,7 @@ namespace hgl::ecs
 
             if (!group_key.IsNone())
             {
-                if (PtrArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(group_key.Value()))
+                if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(group_key.Value()))
                     snapshot->Clear();
             }
             // 2026-10-11（§1 S1）：按**键**摘旧实例。原写法 `*it == system` 是"同一实例"比较 ⇒
@@ -146,7 +146,7 @@ namespace hgl::ecs
                 const auto& candidate = systems_list[i];
                 if (!candidate || typeid(*candidate) == typeid(*system))
                 {
-                    systems_list.Delete(i);
+                    systems_list.DeleteElementsAtPosition(i);
                     continue;
                 }
                 ++i;
@@ -205,7 +205,7 @@ namespace hgl::ecs
         if (group.IsNone())
             return;
 
-        PtrArray<std::shared_ptr<System>> *existing = group_systems.GetValuePointer(group.Value());
+        NonTrivialValueArray<std::shared_ptr<System>> *existing = group_systems.GetValuePointer(group.Value());
         if (existing && !existing->IsEmpty())
         {
             for (auto& system : *existing)
@@ -215,7 +215,7 @@ namespace hgl::ecs
             return;
         }
 
-        PtrArray<std::shared_ptr<System>> rebuilt;
+        NonTrivialValueArray<std::shared_ptr<System>> rebuilt;
         for (auto &pair : systems_by_element_type)
         {
             if (ElementTypeGroupKey(pair.first) != group)

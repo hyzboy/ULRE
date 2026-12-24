@@ -1147,25 +1147,25 @@ namespace hgl::ecs
         auto delete_hierarchy = [&]() {
             if (!record.hierarchy_state)
                 return;
-            const int idx = hierarchy_states_.Find(record.hierarchy_state);
+            const int idx = hierarchy_states_.FindPositionByPointer(record.hierarchy_state);
             if (idx >= 0)
-                hierarchy_states_.DeleteAt(idx);
+                hierarchy_states_.DeleteOwnedElementAtPosition(idx);
             record.hierarchy_state = nullptr;
         };
         auto delete_alpha = [&]() {
             if (!record.alpha_sort_state)
                 return;
-            const int idx = alpha_sort_states_.Find(record.alpha_sort_state);
+            const int idx = alpha_sort_states_.FindPositionByPointer(record.alpha_sort_state);
             if (idx >= 0)
-                alpha_sort_states_.DeleteAt(idx);
+                alpha_sort_states_.DeleteOwnedElementAtPosition(idx);
             record.alpha_sort_state = nullptr;
         };
         auto delete_shadow = [&]() {
             if (!record.shadow_state)
                 return;
-            const int idx = shadow_states_.Find(record.shadow_state);
+            const int idx = shadow_states_.FindPositionByPointer(record.shadow_state);
             if (idx >= 0)
-                shadow_states_.DeleteAt(idx);
+                shadow_states_.DeleteOwnedElementAtPosition(idx);
             record.shadow_state = nullptr;
         };
 
@@ -3069,7 +3069,7 @@ namespace hgl::ecs
             if (!context_->IsComponentIdentityCurrent<InstanceBatchComponent>(record->identity))
             {
                 DestroyComponentBatch(*record);
-                component_batches_.DeleteAt(i);
+                component_batches_.DeleteOwnedElementAtPosition(i);
                 continue;
             }
             if (record->batch_index != UINT32_MAX && !GetBatch(record->batch_index))

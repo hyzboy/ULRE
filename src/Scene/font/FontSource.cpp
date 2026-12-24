@@ -130,7 +130,7 @@ namespace hgl::scene
                 slot->share.Release();
 
             // 持有权在容器：删除记录（已归还的份额析构为无操作）。
-            mapped_shares.DeleteAt(i);
+            mapped_shares.DeleteOwnedElementAtPosition(i);
             return;
         }
     }

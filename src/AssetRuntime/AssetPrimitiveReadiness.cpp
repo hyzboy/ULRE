@@ -164,11 +164,11 @@ namespace hgl::asset
         for (int i = 0; i < count; ++i)
             if (VisitCycle(edges[i].target, path))
             {
-                path.DeleteAt(path.GetCount() - 1);
+                path.DeleteOwnedElementAtPosition(path.GetCount() - 1);
                 return true;
             }
 
-        path.DeleteAt(path.GetCount() - 1);
+        path.DeleteOwnedElementAtPosition(path.GetCount() - 1);
         return false;
     }
 

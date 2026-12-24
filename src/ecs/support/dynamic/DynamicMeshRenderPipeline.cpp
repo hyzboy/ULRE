@@ -341,7 +341,7 @@ namespace hgl::ecs
         record->current = nullptr;
         record->mounted = false;
         record->drawable = false;
-        return mount_records_.DeleteAt(index);
+        return mount_records_.DeleteOwnedElementAtPosition(index);
     }
 
     bool DynamicMeshRenderPipeline::SetMountVisible(const ComponentRow::Identity &identity, const bool visible)
@@ -1401,7 +1401,7 @@ namespace hgl::ecs
 
         if(!DeclareVersionUseCoverage(version))
         {
-            versions_.Remove(slot);
+            versions_.DeleteOwnedElementByPointer(slot);
             discard();
             return false;
         }
@@ -1454,7 +1454,7 @@ namespace hgl::ecs
             const uint32_t row_id = version->row_id;
             retired_.DeleteSwap(i);
             RecycleVersionResources(*version);
-            versions_.Remove(version);
+            versions_.DeleteOwnedElementByPointer(version);
             if (frame_telemetry_enabled_) ++frame_telemetry_.retire_reclaimed;
 
             if(row_id != 0u)

@@ -65,7 +65,7 @@ namespace hgl::scene
     void AssetResidencyBoard::RemoveSlotAt(int index)
     {
         if (index >= 0 && index < slots.GetCount())
-            slots.DeleteAt(index);
+            slots.DeleteOwnedElementAtPosition(index);
     }
 
     void AssetResidencyBoard::Clear()
