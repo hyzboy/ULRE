@@ -1,13 +1,14 @@
-// SplineMeshShowcase —— 实时变形 SplineMesh / InstancedSplineMesh 与分段物理碰撞演示。
+// SplineMeshShowcase —— 实时变形 SplineMesh 与分段物理碰撞演示。
 //
 // 覆盖点：
-//   1) 调用方生成 Cube / Tube(Pipe) / Plane(道路)，沿变形主轴细分 64 段后由 GPU 实时弯曲；
-//      曲线分段帧不会增加源顶点，源网格的纵向细分不能省略；
-//   2) 曲线每帧变化时只在 CPU 重算 SplineMeshSection 并写入 BufferRangePool 的不可变 Range；
+//   1) 调用方注册 Cube / Tube(Pipe) / Plane(道路) 等图元，源网格沿变形主轴细分 64 段，
+//      由 SplineMeshComponent / SplineMeshBakeSystem 生成局部曲线与映射绑定；
+//   2) 曲线每帧变化时复用世界内局部缓存，由候选链把去重后的曲线/段驻留到设备双池并
+//      发布不可变批表与间接绘制，旧版本按提交证据退休；
 //   3) 分段复合碰撞代理同步到 ModelCollisionProxyComponent + JoltPhysicsSystem，
 //      动态小球落在实时变形的道路/管道上发生滚动与碰撞；
 //   4) [1]/[2]/[3]/[4] 切换模式；Space 暂停；[ ] 调节曲线分段数；B 重置小球；
-//      鼠标左拖旋转、右拖平移、滚轮缩放。
+//      鼠标左拖旋转、右拖平移、滚轮缩放。SMS_MODE / SMS_SECTIONS 用于有界运行。
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/DefaultSystems.h>
 #include<hgl/ecs/render/SystemGroupPolicy.h>
@@ -772,6 +773,12 @@ public:
                 mode = ShowMode::PlaneRoad;
             else if(strcmp(m, "ribbon") == 0 || strcmp(m, "ribbon2d") == 0 || strcmp(m, "4") == 0)
                 mode = ShowMode::Ribbon2D;
+        }
+        if(const char *sections = getenv("SMS_SECTIONS"))
+        {
+            const int parsed = atoi(sections);
+            if(parsed >= 16 && parsed <= 96)
+                section_count = static_cast<uint32_t>(parsed);
         }
 
         if(!SelectMode(mode))
