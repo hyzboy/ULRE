@@ -538,7 +538,7 @@ namespace hgl::scene::layout
 
                 cda.uv.Set(0,0,0,0);                    //初始化UV
 
-                draw_chars_list.Add(cda);
+                draw_chars_list.AppendElementAndGetStorageSlot(cda);
 
                 ++cp;
             }
