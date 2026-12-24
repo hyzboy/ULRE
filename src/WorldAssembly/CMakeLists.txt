@@ -2,7 +2,6 @@ set(WORLD_ASSEMBLY_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/world/assembly)
 
 file(GLOB_RECURSE WORLD_ASSEMBLY_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
-list(FILTER WORLD_ASSEMBLY_SOURCES EXCLUDE REGEX "/tests/")
 file(GLOB_RECURSE WORLD_ASSEMBLY_PRIVATE_HEADERS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.inl")
@@ -38,36 +37,3 @@ target_link_libraries(ULRE.WorldAssembly
         ULRE.Scene.Core
         ULRE.Asset.Data
         ULRE.Scene.Vulkan)
-
-if(BUILD_TESTING)
-    add_executable(TestSceneVulkanContextConsumer tests/GraphicsContextConsumer.cpp)
-    target_link_libraries(TestSceneVulkanContextConsumer PRIVATE ULRE.Scene.Vulkan)
-    add_test(NAME TestSceneVulkanContextConsumer
-        COMMAND TestSceneVulkanContextConsumer
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-
-    add_executable(TestWorldAssemblyOffscreenConsumer tests/OffscreenConsumer.cpp)
-    target_link_libraries(TestWorldAssemblyOffscreenConsumer PRIVATE ULRE.WorldAssembly)
-    add_test(NAME TestWorldAssemblyOffscreenConsumer
-        COMMAND TestWorldAssemblyOffscreenConsumer
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-
-    add_executable(TestWorldAssemblyLevelConsumer tests/LevelConsumer.cpp)
-    target_link_libraries(TestWorldAssemblyLevelConsumer PRIVATE ULRE.WorldAssembly)
-    add_test(NAME TestWorldAssemblyLevelConsumer
-        COMMAND TestWorldAssemblyLevelConsumer
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-
-    add_executable(TestWorldAssemblyGizmoConsumer tests/GizmoConsumer.cpp)
-    target_link_libraries(TestWorldAssemblyGizmoConsumer PRIVATE ULRE.WorldAssembly)
-    add_test(NAME TestWorldAssemblyGizmoConsumer
-        COMMAND TestWorldAssemblyGizmoConsumer
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-
-    set_tests_properties(
-        TestSceneVulkanContextConsumer
-        TestWorldAssemblyOffscreenConsumer
-        TestWorldAssemblyLevelConsumer
-        TestWorldAssemblyGizmoConsumer
-        PROPERTIES LABELS "architecture" TIMEOUT 60)
-endif()

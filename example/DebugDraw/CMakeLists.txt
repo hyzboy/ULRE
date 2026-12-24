@@ -26,15 +26,3 @@ ulre_example_project(PlaneGrid3D
     SOURCES PlaneGrid3D.cpp
     LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Render.Contracts ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMCoreType CMHash ${HGL_MATH_LIB}
     CAPABILITIES SHADER_PROGRAM_BUILD)
-option(ULRE_ENABLE_RENDER_BOUND_BOX_TEST "Run bounding-box line topology regression on a real Vulkan device" OFF)
-if(BUILD_TESTING AND ULRE_ENABLE_RENDER_BOUND_BOX_TEST AND TARGET RenderBoundBox)
-    add_test(NAME RenderBoundBoxIntegration
-        COMMAND ${CMAKE_COMMAND}
-            "-DEXAMPLE=$<TARGET_FILE:RenderBoundBox>"
-            "-DRUNTIME_DIR=${ULRE_RUNTIME_PATH}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/RenderBoundBoxValidate.cmake")
-    set_tests_properties(RenderBoundBoxIntegration PROPERTIES
-        LABELS "vulkan;integration;render"
-        RUN_SERIAL TRUE
-        TIMEOUT 140)
-endif()

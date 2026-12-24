@@ -1,6 +1,6 @@
 # ============================================================================
 # Shared file ownership manifest for Render/Scene/ECS module checks.
-# Single source of truth consumed by both CMake and scripts/check_module_boundaries.py.
+# Single source of truth consumed by both CMake and gate/boundary/check_module_boundaries.py.
 # Paths are repository-relative. Conditional enablement lives in target CMakeLists.
 # ============================================================================
 

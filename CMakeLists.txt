@@ -11,7 +11,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
         "    cmake -S . -B build -G \"Visual Studio 18 2026\" -A x64")
 endif()
 
+# Tests and gates are quarantined under test/ and gate/ and are disabled by default.
+option(ULRE_ENABLE_TESTS_GATES "Build tests and gate targets from test/ and gate/" OFF)
 include(CTest)
+if(NOT ULRE_ENABLE_TESTS_GATES)
+    set(BUILD_TESTING OFF)
+endif()
+# Always enable the test file generation so reused build trees from a gates-ON
+# configuration get their CTestTestfile.cmake refreshed to zero tests.
+enable_testing()
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
@@ -222,7 +230,16 @@ use_cm_module(Util)
 use_cm_module(Audio)
 use_cm_module(2D)
 #use_cm_module(GUI)
-use_cm_module(AssetsManage)
+# CMAssetsManage 子模块的 CMakeLists 无条件 add_subdirectory(test)；默认屏蔽阶段
+# 只引入其库实现（src/），不把子模块自测目标带入默认构建；开启测试/门禁时恢复原入口。
+if(ULRE_ENABLE_TESTS_GATES)
+    use_cm_module(AssetsManage)
+else()
+    include(CMAssetsManage/path_config.cmake)
+    CMAssetsManageSetup(${CMAKE_CURRENT_SOURCE_DIR}/CMAssetsManage)
+    add_subdirectory(CMAssetsManage/src)
+    include_directories(CMAssetsManage/inc)
+endif()
 use_cm_module(Script)
 
 # CMQT 依赖 CMCore 的头（hgl/platform/Window.h 等），须在其他 CM 模块之后引入
@@ -291,7 +308,7 @@ target_link_libraries(ULRE.Scene.Vulkan       PRIVATE toml11::toml11)
 # 必须显式认领这条依赖，不能靠 CMUtil 的 PRIVATE 链接「蹭」到头文件路径：
 #   · ULRE.Render.Vulkan              DebugBridgeProtocol.h / DebugBridgeServer.cpp /
 #                              FrameDebugger.cpp（需要 CM_UTIL_SUPPORT_JSON=ON，默认开启）
-#   · TestDebugBridgeLifecycle 直接包含 DebugBridgeProtocol.h（见 src/ecs/CMakeLists.txt）
+#   · TestDebugBridgeLifecycle 直接包含 DebugBridgeProtocol.h（见 test/ecs/CMakeLists.txt）
 # find_package(nlohmann_json) 已在 add_subdirectory(src) 之前完成（见上方）。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
     # FrameDebugger/RenderHealthLedger 仍在 Vulkan 后端内使用 CMUtil JsonTool；
@@ -316,6 +333,11 @@ ulre_codegen_bind(ULRE.Scene.Core ULRE.Asset.Data ULRE.Scene.Vulkan
 # 自身所需能力（例如 SHADER_PROGRAM_BUILD），发行形态只跳过不满足能力的目标。
 add_subdirectory(example)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/example_dependency_checks.cmake)
+
+if(ULRE_ENABLE_TESTS_GATES)
+    add_subdirectory(test)
+    add_subdirectory(gate)
+endif()
 
 # Qt + ULRE 集成示例（依赖 ULRE 主树 target 与 ${ULRE} 链接列表，
 # 故须在 add_subdirectory(src)/example 之后引入；源码位于 CMQT/examples）

@@ -504,7 +504,7 @@ namespace hgl::scene
 
         friend class GraphicsContext;
 
-        /// 测试专用访问器（定义在 src/ecs/tests/LifecycleTestAccess.h）。
+        /// 测试专用访问器（定义在 test/ecs/LifecycleTestAccess.h）。
         /// 生产/业务层不可见：`Clear()` 必须是关闭仲裁的专属动作。
         friend struct PrimitiveAssetRegistryTestAccess;
     };//class PrimitiveAssetRegistry

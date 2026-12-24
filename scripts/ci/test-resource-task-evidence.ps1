@@ -568,7 +568,7 @@ $n54["corrections"] = @(
     @{
         scope    = "验收项 3 的句柄绑定结论"
         verdict  = "不成立：生产工厂从未回填句柄"
-        basis    = "全仓 BindHandle 调用点仅 src/ecs/tests/TestBufferHandleLifecycle.cpp:133"
+        basis    = "全仓 BindHandle 调用点仅 test/ecs/TestBufferHandleLifecycle.cpp:133"
         required = "在生产注册事务内绑定句柄并由测试覆盖"
     }
 )

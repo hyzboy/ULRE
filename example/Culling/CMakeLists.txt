@@ -17,16 +17,3 @@ if(ULRE_ENABLE_DEBUG_BRIDGE AND ULRE_ENABLE_DEBUG_VIEW)
         CAPABILITIES DEBUG_BRIDGE DEBUG_VIEW
     SHADER_PROGRAM_BUILD)
 endif()
-
-option(ULRE_ENABLE_GPU_SYNC_VALIDATION_TEST "Enable the interactive Vulkan synchronization validation test" OFF)
-if(BUILD_TESTING AND ULRE_ENABLE_GPU_SYNC_VALIDATION_TEST AND TARGET GPUDrivenCull)
-    add_test(NAME GPUCullSyncValidation
-        COMMAND ${CMAKE_COMMAND}
-            "-DEXAMPLE=$<TARGET_FILE:GPUDrivenCull>"
-            "-DRUNTIME_DIR=${ULRE_RUNTIME_PATH}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/GPUCullSyncValidation.cmake")
-    set_tests_properties(GPUCullSyncValidation PROPERTIES
-        LABELS "vulkan;integration"
-        RUN_SERIAL TRUE
-        TIMEOUT 150)
-endif()

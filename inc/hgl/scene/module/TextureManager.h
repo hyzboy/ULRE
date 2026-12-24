@@ -331,7 +331,7 @@ private:
     /// 由 `TextureCreateInfo` 承载的临时建像描述不归调用方，统一在此回收。
     void Clear(::hgl::vulkan::TextureCreateInfo *);
 
-    /// 测试专用访问器（定义在 src/ecs/tests/LifecycleTestAccess.h）。
+    /// 测试专用访问器（定义在 test/ecs/LifecycleTestAccess.h）。
     friend struct TextureManagerTestAccess;
 
 protected:

@@ -15,19 +15,19 @@ if (-not $python) {
 
 Push-Location $RepoRoot
 try {
-    & $python.Source -B scripts\check_module_boundaries.py --repo-root $RepoRoot
+    & $python.Source -B gate\boundary\check_module_boundaries.py --repo-root $RepoRoot
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $python.Source -B scripts\tests\test_module_manifests.py
+    & $python.Source -B gate\boundary\tests\test_module_manifests.py
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $python.Source -B scripts\tests\test_module_boundaries.py
+    & $python.Source -B gate\boundary\tests\test_module_boundaries.py
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $python.Source -B scripts\tests\test_module_links.py
+    & $python.Source -B gate\boundary\tests\test_module_links.py
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $python.Source -B scripts\tests\test_architecture_transitions.py
+    & $python.Source -B gate\boundary\tests\test_architecture_transitions.py
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $python.Source -B scripts\check_example_dependencies.py --repo-root $RepoRoot
+    & $python.Source -B gate\boundary\check_example_dependencies.py --repo-root $RepoRoot
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $python.Source -B scripts\tests\test_example_dependencies.py
+    & $python.Source -B gate\boundary\tests\test_example_dependencies.py
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 finally {
