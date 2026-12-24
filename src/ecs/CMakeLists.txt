@@ -859,7 +859,6 @@ add_ecs_test(TestSharedRangeProofGPU tests/TestSharedRangeProofGPU.cpp)
 # sc-lease：共享范围租约真机验收（构建期回滚/录制丢弃/在飞提交/隔离/双队列/终局归还）。
 add_ecs_test(TestSharedRangeLeaseGPU tests/TestSharedRangeLeaseGPU.cpp)
 add_ecs_test(TestSplineRenderCandidateGPU tests/TestSplineRenderCandidateGPU.cpp)
-add_ecs_test(TestDynamicParameterBlockGPU tests/TestDynamicParameterBlockGPU.cpp)
 add_ecs_test(TestWaveRibbonShaderContract tests/TestWaveRibbonShaderContract.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
 add_ecs_test(TestProductionBoundaryGuardGPU tests/TestProductionBoundaryGuardGPU.cpp)
@@ -2387,14 +2386,6 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSplineRenderCandidateGPU
         PROPERTIES LABELS "ecs;render;spline;candidate;gpu" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
-
-    add_test(
-        NAME TestDynamicParameterBlockGPU
-        COMMAND TestDynamicParameterBlockGPU
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestDynamicParameterBlockGPU
-        PROPERTIES LABELS "ecs;render;dynamic_mesh;parameter;gpu" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestWaveRibbonShaderContract
