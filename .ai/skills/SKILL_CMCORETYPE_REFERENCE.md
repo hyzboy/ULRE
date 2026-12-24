@@ -764,6 +764,8 @@ uint32 abgr = GetABGR(COLOR::Cyan);
 #include <hgl/type/ArrayItemProcess.h>
 ```
 
+比较回调统一经 `<hgl/type/MemoryUtil.h>` 的 `mem_compare` / `mem_compare_unsafe` 执行，业务代码不得直接调用 `memcmp`。
+
 ### 无序数组查找
 
 ```cpp
