@@ -230,18 +230,23 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
                     texels.Add(pixel, 4);
                 }
         }
-        Buffer *upload = GetDevice()->CreateSSBO(
-            AnsiString("CSSEUpload"), static_cast<VkDeviceSize>(texels.GetCount()),
-            texels.GetData(), BufferAllocPolicy::Auto, SharingMode::Exclusive,
-            BufferUpdateClass::Default);
-        if (!upload)
+        const char *reason = nullptr;
+        if (!tex_mgr->RegisterProgramTextureArray(array, texels.GetData(),
+                                                  static_cast<uint64_t>(texels.GetCount()), &reason))
+        {
+            GLogError(u8"[CSSE] 程序纹理数组登记失败：%s", reason ? reason : "unknown");
             return false;
-        RectScope2ui scope;
-        scope.Width = width;
-        scope.Height = height;
-        const bool changed = tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, layers);
-        BufferLifecycleAccess::Destroy(upload);
-        return changed;
+        }
+        const uint64_t upload_id = tex_mgr->BeginProgramTextureArrayInitialUpload(array, 0u, &reason);
+        if (upload_id == 0u
+            || tex_mgr->SubmitTextureCandidateUpload(upload_id, &reason)
+                != TextureCandidateSubmitOutcome::Submitted
+            || !tex_mgr->WaitTextureQueue())
+            return false;
+        const TextureCandidateState state = tex_mgr->PollTextureCandidateUpload(upload_id);
+        if (state != TextureCandidateState::Published)
+            return false;
+        return tex_mgr->ReleaseTextureCandidateUpload(upload_id);
     }
 
     bool InitScene()

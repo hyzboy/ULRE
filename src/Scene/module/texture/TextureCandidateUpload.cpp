@@ -981,6 +981,11 @@ bool TextureManager::OnProgramTextureArrayPublish(void *user,
         return false;
     if(!manager->CommitProgramTextureArrayPublish(target,candidate,upload->id,next_content_revision))
         return false;
+    if(manager->candidate_upload_used_bytes_ >= upload->image_bytes)
+        manager->candidate_upload_used_bytes_ -= upload->image_bytes;
+    else
+        manager->candidate_upload_used_bytes_ = 0;
+    upload->image_bytes = 0;
     upload->candidate = nullptr;
     return true;
 }

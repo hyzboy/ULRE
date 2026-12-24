@@ -288,13 +288,11 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         return true;
     }
 
-    bool UploadMaskLayer(const uint32_t layer)
+    bool BuildMaskLayerPixels(const uint32_t layer, ValueArray<uint8_t> &pixels) const
     {
-        auto *tex_manager = GetGraphicsContext() ? GetGraphicsContext()->GetTextureManager() : nullptr;
-        if (!tex_manager || !mask_array || layer >= kMaskLayers)
+        if (layer >= kMaskLayers)
             return false;
-
-        ValueArray<uint8_t> pixels;
+        pixels.Clear();
         for (uint32_t y = 0u; y < kMaskSize; ++y)
         {
             for (uint32_t x = 0u; x < kMaskSize; ++x)
@@ -340,20 +338,51 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
                 pixels.Add(pixel, 4);
             }
         }
+        return true;
+    }
 
-        ::hgl::render::vulkan::Buffer *upload = GetDevice()->CreateSSBO(
-            AnsiString("ISSMaskUpload"), static_cast<VkDeviceSize>(pixels.GetCount()),
-            pixels.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
-            ::hgl::render::vulkan::BufferUpdateClass::Default);
-        if (!upload)
+    bool CommitProgramArrayUpload(TextureManager *tex_manager, const uint64_t upload_id)
+    {
+        if (!tex_manager || upload_id == 0u)
+            return false;
+        const char *reason = nullptr;
+        if (tex_manager->SubmitTextureCandidateUpload(upload_id, &reason)
+            != TextureCandidateSubmitOutcome::Submitted)
+            return false;
+        if (!tex_manager->WaitTextureQueue())
+            return false;
+        const TextureCandidateState state = tex_manager->PollTextureCandidateUpload(upload_id);
+        if (state != TextureCandidateState::Published)
+            return false;
+        return tex_manager->ReleaseTextureCandidateUpload(upload_id);
+    }
+
+    bool UploadMaskLayer(const uint32_t layer)
+    {
+        auto *tex_manager = GetGraphicsContext() ? GetGraphicsContext()->GetTextureManager() : nullptr;
+        if (!tex_manager || !mask_array)
             return false;
 
-        RectScope2ui scope;
-        scope.Width = kMaskSize;
-        scope.Height = kMaskSize;
-        const bool changed = tex_manager->ChangeTexture2DArray(mask_array, upload, scope, layer, 1u);
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
-        return changed;
+        ValueArray<uint8_t> pixels;
+        if (!BuildMaskLayerPixels(layer, pixels))
+            return false;
+        ProgramTextureArrayInfo info{};
+        if (!tex_manager->GetProgramTextureArrayInfo(mask_array, info))
+            return false;
+        ProgramTextureArrayWrite write{};
+        write.layer = layer;
+        write.mip = 0u;
+        write.data = pixels.GetData();
+        write.size = static_cast<uint64_t>(pixels.GetCount());
+        const char *reason = nullptr;
+        const uint64_t upload_id = tex_manager->BeginProgramTextureArrayUpdate(
+            mask_array, info.revision, &write, 1u, &reason);
+        if (upload_id == 0u)
+        {
+            GLogError(u8"[ISS] 遮罩层候选准备失败：%s", reason ? reason : "unknown");
+            return false;
+        }
+        return CommitProgramArrayUpload(tex_manager, upload_id);
     }
 
     bool InitMaskTexture()
@@ -368,13 +397,27 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         if (!mask_array)
             return false;
 
+        ValueArray<uint8_t> snapshot;
+        ValueArray<uint8_t> layer_pixels;
         for (uint32_t layer = 0u; layer < kMaskLayers; ++layer)
         {
-            if (!UploadMaskLayer(layer))
-            {
-                GLogError(u8"[ISS] 运行时数组第 %u 层上传失败", layer);
+            if (!BuildMaskLayerPixels(layer, layer_pixels))
                 return false;
-            }
+            snapshot.Add(layer_pixels.GetData(), static_cast<int>(layer_pixels.GetCount()));
+        }
+        const char *reason = nullptr;
+        if (!tex_manager->RegisterProgramTextureArray(mask_array, snapshot.GetData(),
+                                                      static_cast<uint64_t>(snapshot.GetCount()), &reason))
+        {
+            GLogError(u8"[ISS] 程序纹理数组登记失败：%s", reason ? reason : "unknown");
+            return false;
+        }
+        const uint64_t upload_id = tex_manager->BeginProgramTextureArrayInitialUpload(
+            mask_array, 0u, &reason);
+        if (!CommitProgramArrayUpload(tex_manager, upload_id))
+        {
+            GLogError(u8"[ISS] 初始整图候选上传失败：%s", reason ? reason : "unknown");
+            return false;
         }
 
         mask_handle = tex_manager->WrapTextureAsset(mask_array);

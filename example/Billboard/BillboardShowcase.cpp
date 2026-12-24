@@ -118,15 +118,11 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
     bool InitPatterns()
     {
         auto *tex_manager = GetManager<TextureManager>();
-        auto *device = GetDevice();
-        if (!tex_manager || !device)
+        if (!tex_manager)
             return false;
         auto *array = tex_manager->CreateTexture2DArray("BBS.Patterns", kPatternSize, kPatternSize,
                                                        kPatternLayers, PF_RGBA8UN, 1u);
         if (!array)
-            return false;
-        pattern_handle = tex_manager->WrapTextureAsset(array);
-        if (!pattern_handle.IsValid())
             return false;
 
         ValueArray<uint8_t> texels;
@@ -173,17 +169,27 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                     texels.Add(pixel, 4u);
                 }
 
-        Buffer *upload = device->CreateSSBO("BBS.PatternUpload",
-            static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-            BufferAllocPolicy::Auto, SharingMode::Exclusive, BufferUpdateClass::Default);
-        if (!upload)
+        const char *reason = nullptr;
+        if (!tex_manager->RegisterProgramTextureArray(array, texels.GetData(),
+                                                      static_cast<uint64_t>(texels.GetCount()), &reason))
+        {
+            GLogError(u8"[BBS] 程序纹理数组登记失败：%s", reason ? reason : "unknown");
             return false;
-        RectScope2ui scope;
-        scope.Width = kPatternSize;
-        scope.Height = kPatternSize;
-        const bool uploaded = tex_manager->ChangeTexture2DArray(array, upload, scope, 0u, kPatternLayers);
-        BufferLifecycleAccess::Destroy(upload);
-        return uploaded;
+        }
+        const uint64_t upload_id = tex_manager->BeginProgramTextureArrayInitialUpload(array, 0u, &reason);
+        if (upload_id == 0u
+            || tex_manager->SubmitTextureCandidateUpload(upload_id, &reason)
+                != TextureCandidateSubmitOutcome::Submitted
+            || !tex_manager->WaitTextureQueue())
+            return false;
+        const TextureCandidateState state = tex_manager->PollTextureCandidateUpload(upload_id);
+        if (state != TextureCandidateState::Published)
+            return false;
+        if (!tex_manager->ReleaseTextureCandidateUpload(upload_id))
+            return false;
+
+        pattern_handle = tex_manager->WrapTextureAsset(array);
+        return pattern_handle.IsValid();
     }
 
     uint32_t AddBatch(const char *name,

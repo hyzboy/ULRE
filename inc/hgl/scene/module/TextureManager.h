@@ -562,6 +562,9 @@ public: // Async Upload Queue
                                     ProgramTextureArrayInfo &out) const;
     bool CopyProgramTextureArraySnapshot(const ::hgl::render::vulkan::Texture2DArray *target,
                                          ValueArray<uint8_t> &out_pixels) const;
+    uint64_t BeginProgramTextureArrayInitialUpload(::hgl::render::vulkan::Texture2DArray *target,
+                                                   uint64_t expected_base_revision,
+                                                   const char **out_reason = nullptr);
     uint64_t BeginProgramTextureArrayUpdate(::hgl::render::vulkan::Texture2DArray *target,
                                             uint64_t expected_base_revision,
                                             const ProgramTextureArrayWrite *writes,

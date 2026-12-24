@@ -228,6 +228,7 @@ int main()
           && ReadSource(OS_TEXT("src/Scene/module/texture/ProgramTextureArray.cpp"), impl_cpp),
           "program texture array sources readable");
     Check(Contains(manager_h, "RegisterProgramTextureArray")
+          && Contains(manager_h, "BeginProgramTextureArrayInitialUpload")
           && Contains(manager_h, "BeginProgramTextureArrayUpdate")
           && Contains(manager_h, "CopyProgramTextureArraySnapshot")
           && Contains(manager_h, "ReleaseProgramTextureArray"),
@@ -242,6 +243,30 @@ int main()
           && Contains(impl_cpp, "candidate-budget-exceeded")
           && Contains(impl_cpp, "stale-base-revision"),
           "manager update uses copy-on-write candidate, atomic publish and deferred old image");
+
+    const OSString example_paths[3] = {
+        OS_TEXT("example/Billboard/BillboardShowcase.cpp"),
+        OS_TEXT("example/Shadow/InstanceShadowShowcase.cpp"),
+        OS_TEXT("example/Shadow/CardShadowSelfExclusion.cpp"),
+    };
+    for (int i = 0; i < 3; ++i)
+    {
+        AnsiString source;
+        const bool readable = ReadSource(example_paths[i], source);
+        Check(readable, "program texture example readable");
+        if (!readable)
+            continue;
+        Check(Contains(source, "RegisterProgramTextureArray")
+              && Contains(source, "BeginProgramTextureArrayInitialUpload")
+              && !Contains(source, "ChangeTexture2DArray")
+              && !Contains(source, "CreateSSBO"),
+              "example initializes through managed program texture authority");
+        if (i == 1)
+            Check(Contains(source, "BeginProgramTextureArrayUpdate")
+                  && Contains(source, "GetProgramTextureArrayInfo")
+                  && Contains(source, "BuildMaskLayerPixels"),
+                  "instance shadow example rewrites one layer via candidate transaction");
+    }
 
     if (failed == 0)
     {

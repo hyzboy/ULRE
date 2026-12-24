@@ -273,6 +273,62 @@ namespace hgl::scene
         return true;
     }
 
+    uint64_t TextureManager::BeginProgramTextureArrayInitialUpload(::hgl::render::vulkan::Texture2DArray *target,
+                                                                    const uint64_t expected_base_revision,
+                                                                    const char **out_reason)
+    {
+        const auto fail = [out_reason](const char *reason) -> uint64_t
+        {
+            if(out_reason) *out_reason = reason;
+            return 0u;
+        };
+        if(out_reason) *out_reason = "ok";
+        if(!target)
+            return fail("invalid-argument");
+        ProgramTextureArrayState *state = FindProgramTextureArray(target);
+        if(!state)
+            return fail("target-not-registered");
+        if(state->pending_upload_id != 0u)
+            return fail("pending-update-exists");
+        if(state->revision != expected_base_revision
+           || target->GetContentRevision() != expected_base_revision)
+            return fail("stale-base-revision");
+        TextureCandidateImageSpec current_spec;
+        current_spec.width = target->GetWidth();
+        current_spec.height = target->GetHeight();
+        current_spec.layers = target->GetLayer();
+        current_spec.mip_levels = target->GetMipLevel();
+        current_spec.format = target->GetFormat();
+        if(current_spec != state->spec || target->GetUniqueID() != state->target_unique_id)
+            return fail("target-changed");
+
+        const uint64_t bytes = static_cast<uint64_t>(state->pixels.GetCount());
+        if(bytes == 0u)
+            return fail("empty-authority-snapshot");
+        if(candidate_upload_budget_bytes_ != ~0ull)
+        {
+            const uint64_t estimate = bytes > (~0ull) / 3u ? ~0ull : bytes * 3u;
+            const uint64_t baseline = candidate_upload_used_bytes_ + program_texture_authority_bytes_;
+            if(estimate > candidate_upload_budget_bytes_
+               || baseline > candidate_upload_budget_bytes_ - estimate)
+                return fail("candidate-budget-exceeded");
+        }
+
+        const uint64_t upload_id = BeginTextureCandidateUpload(
+            target,state->pixels.GetData(),bytes,expected_base_revision,
+            &TextureManager::OnProgramTextureArrayPublish,this,"program-texture-array-initial");
+        if(upload_id == 0u)
+        {
+            if(out_reason) *out_reason = "candidate-upload-rejected";
+            return 0u;
+        }
+        state->pending_pixels.ClearAndDeallocate();
+        state->pending_upload_id = upload_id;
+        state->pending_base_revision = expected_base_revision;
+        if(out_reason) *out_reason = "ok";
+        return upload_id;
+    }
+
     uint64_t TextureManager::BeginProgramTextureArrayUpdate(::hgl::render::vulkan::Texture2DArray *target,
                                                              const uint64_t expected_base_revision,
                                                              const ProgramTextureArrayWrite *writes,
@@ -369,8 +425,9 @@ namespace hgl::scene
            || state->target_unique_id != target->GetUniqueID()
            || state->revision != state->pending_base_revision
            || target->GetContentRevision() != state->revision
-           || state->pending_pixels.GetCount() != state->pixels.GetCount()
-           || state->pending_pixels.GetCount() == 0)
+           || (state->pending_pixels.GetCount() != 0
+               && state->pending_pixels.GetCount() != state->pixels.GetCount())
+           || state->pixels.GetCount() == 0)
             return false;
 
         ::hgl::render::vulkan::BindlessTextureManager *bindless = nullptr;
@@ -401,8 +458,11 @@ namespace hgl::scene
         pending.ready_epoch = ready_epoch;
         pending_texture_deletes_.Add(pending);
 
-        state->pixels = state->pending_pixels;
-        state->pending_pixels.ClearAndDeallocate();
+        if(state->pending_pixels.GetCount() != 0)
+        {
+            state->pixels = state->pending_pixels;
+            state->pending_pixels.ClearAndDeallocate();
+        }
         state->pending_upload_id = 0u;
         state->pending_base_revision = 0u;
         state->revision = next_content_revision;
