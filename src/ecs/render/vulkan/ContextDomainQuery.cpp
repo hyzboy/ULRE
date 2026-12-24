@@ -302,12 +302,12 @@ namespace
             ? instanced_component->GetInstanceCount()
             : 1u;
 
-        const SplineBakedSnapshot *snapshot = nullptr;
+        const SplineLocalCacheSnapshot *snapshot = nullptr;
         if (auto bake = world.GetSystem<SplineMeshBakeSystem>())
         {
             snapshot = instanced
-                ? bake->GetInstancedSnapshot(entity.GetEntityID())
-                : bake->GetSnapshot(entity.GetEntityID());
+                ? bake->GetInstancedLocalSnapshot(entity.GetEntityID())
+                : bake->GetLocalSnapshot(entity.GetEntityID());
             if (snapshot)
             {
                 out.section_count = snapshot->section_count;
@@ -383,7 +383,7 @@ namespace
         const bool snapshot_drawable = snapshot
             && snapshot->valid
             && snapshot->drawable
-            && !snapshot->sections.IsEmpty();
+            && !snapshot->bindings.IsEmpty();
 
         if (!snapshot_drawable)
         {
@@ -400,7 +400,7 @@ namespace
 
         if (!have_record && component_published_revision != 0u)
         {
-            if (snapshot->serial > component_published_revision)
+            if (snapshot->cpu_revision > component_published_revision)
             {
                 out.state = DomainMountState::Pending;
                 out.dirty = true;
@@ -414,7 +414,7 @@ namespace
         if (have_record
             && record.drawable
             && record.published_revision != 0u
-            && record.published_revision == snapshot->serial
+            && record.published_revision == snapshot->cpu_revision
             && component_published_revision == record.published_revision)
         {
             out.state = DomainMountState::Published;

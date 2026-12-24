@@ -177,6 +177,10 @@ public:
 
     uint64_t GetPoolKey() const noexcept { return pool_key; }
     uint64_t GetLayoutHash() const noexcept { return layout_hash; }
+    ::hgl::render::vulkan::Buffer *GetBuffer() const noexcept
+    {
+        return row_pool.GetBuffer();
+    }
     uint32_t GetReferenceCount() const noexcept { return reference_count; }
     uint32_t GetRowStride() const noexcept { return row_pool.GetRowBytes(); }
     uint32_t GetConfigurationCapacity() const noexcept

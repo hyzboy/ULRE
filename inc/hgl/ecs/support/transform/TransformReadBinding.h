@@ -54,6 +54,11 @@ namespace hgl::ecs
                                                 bool allow_identity_default,
                                                 TransformReadBinding &out,
                                                 AnsiString &out_reason);
+        friend bool ResolveIdentityTransformReadBinding(ECSContext &world,
+                                                        ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                                        uint32_t instance_count,
+                                                        TransformReadBinding &out,
+                                                        AnsiString &out_reason);
 
         ::hgl::render::vulkan::BufferRangeHandle index_range_;
         ValueArray<TransformID> handles_;
@@ -88,4 +93,10 @@ namespace hgl::ecs
                                      bool allow_identity_default,
                                      TransformReadBinding &out,
                                      AnsiString &out_reason);
+
+    bool ResolveIdentityTransformReadBinding(ECSContext &world,
+                                             ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                             uint32_t instance_count,
+                                             TransformReadBinding &out,
+                                             AnsiString &out_reason);
 }

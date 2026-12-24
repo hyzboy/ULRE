@@ -108,7 +108,9 @@ namespace hgl::mtl::contract
     // 20：移除仅示例使用的 WaveRibbon 顶点映射、颜色 provider 和参数契约，
     //     恢复 stream_position_vec3 自声明 Position；可用映射与模块集合变化，
     //     旧代材质 SPV 缓存必须整体重烘。
-    constexpr uint32_t MATERIAL_CODEGEN_GENERATION = 20;
+    // 21：Spline 生产绘制切换到候选批表与全局驻留曲线/段池 ABI，GLSL 形态
+    //     变换模块改为消费新批表与宿主/实例 L2W；旧代材质 SPV 必须重烘。
+    constexpr uint32_t MATERIAL_CODEGEN_GENERATION = 21;
 
     // 物理设备量（vendor/device/api_version/limits/features）**不得**折进任何
     // SPV 缓存键：SPIR-V 是平台中立字节码，设备量只影响 glslang 的校验门槛，

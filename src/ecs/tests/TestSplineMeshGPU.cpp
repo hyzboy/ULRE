@@ -582,10 +582,15 @@ int main()
                        "查询道路统计失败") && ok;
             ok = Check(road_stats.drawable && road_stats.published_revision >= 1u && road_stats.section_count == 16u,
                        "Plane 道路必须成功发布并可绘制") && ok;
-            const SplineBakedSnapshot *road_snapshot = bake ? bake->GetSnapshot(road_entity->GetEntityID()) : nullptr;
-            ok = Check(road_snapshot && road_snapshot->valid
-                       && std::fabs(road_snapshot->deform_params.local_axis_min - road_snapshot->source_bounds_min.y) < 1e-6f
-                       && std::fabs(road_snapshot->deform_params.local_axis_max - road_snapshot->source_bounds_max.y) < 1e-6f,
+            const SplineLocalCacheSnapshot *road_snapshot =
+                bake ? bake->GetLocalSnapshot(road_entity->GetEntityID()) : nullptr;
+            const SplineInstanceBinding *road_binding = road_snapshot
+                && road_snapshot->bindings.GetCount() > 0 ? &road_snapshot->bindings[0] : nullptr;
+            ok = Check(road_snapshot && road_snapshot->valid && road_binding && road_binding->mapping.valid
+                       && std::fabs(road_binding->mapping.deform_params.local_axis_min
+                                    - road_binding->mapping.source_bounds_min.y) < 1e-6f
+                       && std::fabs(road_binding->mapping.deform_params.local_axis_max
+                                    - road_binding->mapping.source_bounds_max.y) < 1e-6f,
                        "Plane 道路变形主轴必须来自图元局部 AABB") && ok;
             ok = Check(ScanPixels(target, pixels), "Plane 道路读回失败") && ok;
             ok = Check(pixels.nonblack > 150u, "Plane 道路必须产生可见变形像素") && ok;
@@ -706,16 +711,19 @@ int main()
             ok = Check(pixels.nonblack > 150u,
                        "Ribbon2D 道路必须产生调用方材质的可见像素") && ok;
 
-            const SplineBakedSnapshot *ribbon_snapshot = bake ? bake->GetSnapshot(ribbon_entity->GetEntityID()) : nullptr;
-            ok = Check(ribbon_snapshot && ribbon_snapshot->valid
+            const SplineLocalCacheSnapshot *ribbon_snapshot =
+                bake ? bake->GetLocalSnapshot(ribbon_entity->GetEntityID()) : nullptr;
+            const SplineLocalCurveSnapshot *ribbon_curve = ribbon_snapshot
+                && ribbon_snapshot->bindings.GetCount() > 0 ? ribbon_snapshot->bindings[0].curve : nullptr;
+            ok = Check(ribbon_snapshot && ribbon_snapshot->valid && ribbon_curve
                        && ribbon_snapshot->section_count == 16u
                        && ribbon_snapshot->instance_count == 1u
-                       && ribbon_snapshot->sections.GetCount() == 16,
+                       && ribbon_curve->sections.GetCount() == 16,
                        "Ribbon2D 分段帧数量不匹配") && ok;
-            if (ribbon_snapshot && ribbon_snapshot->sections.GetCount() == 16)
+            if (ribbon_curve && ribbon_curve->sections.GetCount() == 16)
             {
-                const SplineMeshSection &first = ribbon_snapshot->sections[0];
-                const SplineMeshSection &last = ribbon_snapshot->sections[15];
+                const SplineMeshSection &first = ribbon_curve->sections[0];
+                const SplineMeshSection &last = ribbon_curve->sections[15];
                 ok = Check(std::fabs(first.start_normal.z) < 1e-3f
                            && std::fabs(first.end_normal.z) < 1e-3f
                            && first.start_binormal.z > 0.99f

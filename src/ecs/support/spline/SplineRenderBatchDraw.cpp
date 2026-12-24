@@ -32,6 +32,34 @@ namespace hgl::ecs
             return IsFiniteValue(v.x) && IsFiniteValue(v.y) && IsFiniteValue(v.z);
         }
 
+        uint64_t BufferOwnerByteSize(const BufferOwner *owner)
+        {
+            if (!owner)
+                return 0u;
+            const VkDescriptorBufferInfo *info = owner->GetBufferInfo();
+            if (info && info->range != 0u)
+                return static_cast<uint64_t>(info->range);
+            const GPUBuffer *gpu = owner->GetGPUBuffer();
+            return gpu ? static_cast<uint64_t>(gpu->GetSize()) : 0u;
+        }
+
+        bool UseIsConverged(Device *device, const ResourceIdentity &identity)
+        {
+            if (!device || !IsUsableResourceIdentity(identity))
+                return false;
+            DeviceRuntimeState *attr = device->GetDevAttr();
+            if (!attr)
+                return false;
+            ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+            ResourceUseIndex *index = access.Get();
+            if (!index)
+                return false;
+            UseIndexReport report{};
+            const UseIndexVerdict verdict = index->Query(identity, report);
+            return (verdict == UseIndexVerdict::Empty || verdict == UseIndexVerdict::Complete)
+                && report.fully_covered;
+        }
+
         bool SameLease(const SharedRangeLease &a, const SharedRangeLease &b)
         {
             return a.pool == b.pool
@@ -272,12 +300,12 @@ namespace hgl::ecs
 
         const uint64_t vertex_bytes = static_cast<uint64_t>(source.vertex_count)
                                     * static_cast<uint64_t>(source.vertex_stride);
-        if (vertex_bytes == 0u || vertex_bytes > source.vertex_buffer->GetBufferSize())
+        if (vertex_bytes == 0u || vertex_bytes > BufferOwnerByteSize(source.vertex_buffer))
         {
             if (out_reason) *out_reason = "source-vertex-range-invalid";
             return false;
         }
-        const uint64_t index_capacity = source.index_buffer->GetBufferSize() / sizeof(uint32_t);
+        const uint64_t index_capacity = BufferOwnerByteSize(source.index_buffer) / sizeof(uint32_t);
         if (static_cast<uint64_t>(source.index_first) + source.index_count > index_capacity)
         {
             if (out_reason) *out_reason = "source-index-range-invalid";
@@ -1065,5 +1093,29 @@ namespace hgl::ecs
         if (!proof_all && !device_->IsQuiesceProven() && !device_->IsDeviceLost())
             return false;
         return ReleaseResources(proof_all);
+    }
+
+    bool SplineRenderBatchDraw::CanRelease() const
+    {
+        if (!device_ || !prepared_)
+            return true;
+        if (!batch_table_.IsValid()
+            || !UseIsConverged(device_, batch_table_.GetResourceIdentity())
+            || !UseIsConverged(device_, batch_table_.GetPhysicalIdentity()))
+            return false;
+        if (!draw_count_buffer_
+            || !UseIsConverged(device_, draw_count_buffer_->GetResourceIdentity()))
+            return false;
+        for (uint32_t i = 0u; i < kSplineBatchDrawPassCount * kSplineBatchDrawFrameSlotCount; ++i)
+        {
+            const SlotBuffers &s = slots_[i];
+            if (s.command_buffer
+                && !UseIsConverged(device_, s.command_buffer->GetResourceIdentity()))
+                return false;
+            if (s.task_buffer
+                && !UseIsConverged(device_, s.task_buffer->GetResourceIdentity()))
+                return false;
+        }
+        return true;
     }
 }

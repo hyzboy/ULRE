@@ -3,6 +3,7 @@
 #include <hgl/ecs/support/spline/SplineRenderCandidate.h>
 #include <hgl/render/vulkan/CommandBuffer.h>
 #include <hgl/render/vulkan/ResourceIdentity.h>
+#include <hgl/render/vulkan/buffer/BufferOwner.h>
 #include <hgl/render/vulkan/buffer/BufferRangePool.h>
 #include <hgl/math/Vector.h>
 #include <hgl/type/ValueArray.h>
@@ -41,8 +42,8 @@ namespace hgl::ecs
     {
         uint32_t geometry_id = 0u;
         uint32_t geometry_generation = 0u;
-        const hgl::render::vulkan::Buffer *vertex_buffer = nullptr;
-        const hgl::render::vulkan::Buffer *index_buffer = nullptr;
+        const hgl::render::vulkan::BufferOwner *vertex_buffer = nullptr;
+        const hgl::render::vulkan::BufferOwner *index_buffer = nullptr;
         uint32_t vertex_count = 0u;
         uint32_t vertex_stride = 0u;
         uint32_t index_first = 0u;
@@ -155,6 +156,8 @@ namespace hgl::ecs
 
         /// Caller must provide quiescent proof (or device loss) for proof_all.
         bool Shutdown(bool proof_all);
+        /// True once every use of this batch's owned resources has converged.
+        bool CanRelease() const;
 
         bool IsPrepared() const { return prepared_; }
         uint32_t GetInstanceCount() const { return instance_count_; }

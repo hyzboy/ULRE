@@ -97,6 +97,10 @@ public:
         const ::hgl::mtl::ResolvedMaterial &definition,
         const ::hgl::mtl::MaterialTextureReferenceLayout &layout);
 
+    /// Backing buffer of the pool that owns an allocated texture configuration row.
+    ::hgl::render::vulkan::Buffer *GetMaterialTextureConfigurationBuffer(
+        const MaterialTextureConfigurationAllocation &allocation) const;
+
     /**
      * Defers row reuse until the caller's completed GPU epoch reaches
      * retire_epoch. Phase 4 wires this to the material-runtime row lifecycle

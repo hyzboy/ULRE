@@ -73,7 +73,6 @@ int main()
 
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *local1 = bake->GetLocalSnapshot(e1->GetEntityID());
-    const SplineBakedSnapshot *legacy1 = bake->GetSnapshot(e1->GetEntityID());
     const SplineLocalCurveSnapshot *curve1 =
         local1 && local1->bindings.GetCount() > 0 ? local1->bindings[0].curve : nullptr;
     Check(local1 && local1->valid && local1->drawable
@@ -89,20 +88,16 @@ int main()
     Check(local1 && local1->bindings[0].mapping.valid && local1->bindings[0].mapping.has_bounds
           && local1->has_bounds && local1->bounds_min.y <= 0.0f && local1->bounds_max.y >= 2.0f,
           "mapping binding derives conservative local bounds");
-    Check(legacy1 && legacy1->valid && legacy1->sections.GetCount() == 4,
-          "legacy production snapshot remains available");
     Check(bake->GetLocalBakeCount() == 1u && bake->GetLocalCacheEntryCount() == 1u,
           "first local cache entry baked exactly once");
     const uint64_t local_entry_serial = curve1 ? curve1->serial : 0u;
     const uint64_t local_view_serial = local1 ? local1->serial : 0u;
-    const uint64_t legacy_bakes_before_move = bake->GetBakeCount();
 
-    // Host transform changes update only the legacy world snapshot; local cache is immutable.
+    // Host transform changes never enter the local cache.
     ta1.SetLocalPosition(glm::vec3(10.0f, 20.0f, 30.0f));
     ta1.SetLocalScale(glm::vec3(2.0f));
     bake->Update(0.0f);
     const SplineLocalCacheSnapshot *local1_moved = bake->GetLocalSnapshot(e1->GetEntityID());
-    const SplineBakedSnapshot *legacy1_moved = bake->GetSnapshot(e1->GetEntityID());
     Check(local1_moved == local1 && local1_moved
           && local1_moved->bindings[0].curve == curve1
           && local1_moved->serial == local_view_serial,
@@ -110,24 +105,23 @@ int main()
     Check(bake->GetLocalBakeCount() == 1u && bake->GetLocalCacheEntryCount() == 1u
           && curve1 && curve1->serial == local_entry_serial,
           "host transform changes perform zero local rebakes");
-    Check(bake->GetBakeCount() > legacy_bakes_before_move,
-          "legacy world snapshot still follows transform changes");
-    Check(curve1 && std::fabs(curve1->sections[0].start_position.x) < 1e-5f
-          && legacy1_moved && std::fabs(legacy1_moved->sections[0].start_position.x - 10.0f) < 1e-4f
-          && std::fabs(legacy1_moved->sections[0].start_position.y - 20.0f) < 1e-4f,
-          "local sections stay unmodified while legacy sections carry the world transform");
+    Check(curve1 && std::fabs(curve1->sections[0].start_position.x) < 1e-5f,
+          "local sections stay unmodified in local space");
 
-    // Invalid host transform is rejected by the legacy bake without touching the local cache.
+    // Invalid host transform is rejected and clears the published local view.
     ta1.SetLocalScale(glm::vec3(2.0f, 1.0f, 2.0f));
     bake->Update(0.0f);
-    Check(single->status_reason == SplineMeshStatusReason::UnsupportedTransform,
-          "legacy path reports unsupported host transform");
-    Check(bake->GetLocalSnapshot(e1->GetEntityID()) == local1
-          && bake->GetLocalBakeCount() == 1u,
-          "invalid host transform does not invalidate or rebake local cache");
+    Check(single->status_reason == SplineMeshStatusReason::UnsupportedTransform
+          && bake->GetLocalSnapshot(e1->GetEntityID()) == nullptr,
+          "unsupported host transform rejects presentation");
     ta1.SetLocalScale(glm::vec3(1.0f));
     ta1.SetLocalPosition(glm::vec3(0.0f));
     bake->Update(0.0f);
+    const SplineLocalCacheSnapshot *local1_restored_after_invalid = bake->GetLocalSnapshot(e1->GetEntityID());
+    Check(local1_restored_after_invalid && local1_restored_after_invalid->bindings[0].curve == curve1
+          && bake->GetLocalBakeCount() == 1u,
+          "restored host transform reuses cached curve without rebake");
+    local1 = local1_restored_after_invalid;
 
     // Same curve/params/source bounds share one cache entry across entities.
     Entity *e2 = world.CreateEntity<Entity>("SingleShared");
@@ -216,7 +210,6 @@ int main()
     Check(bake->GetLocalBakeCount() == 2u && bake->GetLocalCacheEntryCount() == 2u,
           "instanced cache references perform zero new local bakes");
 
-    const uint64_t inst_bakes_before_move = bake->GetBakeCount();
     inst_accessor.SetLocalPosition(glm::vec3(4.0f, 5.0f, 6.0f));
     inst_accessor.SetLocalRotation(glm::quat(glm::vec3(0.2f, 0.3f, 0.4f)));
     bake->Update(0.0f);
@@ -224,8 +217,6 @@ int main()
           && inst_local->bindings[0].curve == curve1
           && bake->GetLocalBakeCount() == 2u,
           "instanced host transform change performs zero local rebakes");
-    Check(bake->GetBakeCount() > inst_bakes_before_move,
-          "legacy instanced snapshot still rebakes for transform changes");
 
     // A third distinct instance curve adds one entry while shared refs stay valid.
     instanced->AddInstance(MakeLine(3.0f));

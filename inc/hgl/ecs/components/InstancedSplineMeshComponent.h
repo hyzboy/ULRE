@@ -2,12 +2,14 @@
 
 #include <hgl/ecs/components/SplineMeshComponent.h>
 #include <hgl/type/ManagedArray.h>
+#include <glm/glm.hpp>
 
 namespace hgl::ecs
 {
     struct SplineInstanceItem
     {
         hgl::curve::CurveData curve;
+        glm::mat4 local_transform{1.0f};
     };
 
     struct InstancedSplineMeshComponent : public ComponentRow
@@ -74,10 +76,17 @@ namespace hgl::ecs
 
         SplineInstanceItem *AddInstance(const hgl::curve::CurveData &curve)
         {
+            return AddInstance(curve, glm::mat4(1.0f));
+        }
+
+        SplineInstanceItem *AddInstance(const hgl::curve::CurveData &curve,
+                                        const glm::mat4 &local_transform)
+        {
             SplineInstanceItem *item = instances.Create();
             if (item)
             {
                 item->curve = curve;
+                item->local_transform = local_transform;
                 MarkDirty();
             }
             return item;

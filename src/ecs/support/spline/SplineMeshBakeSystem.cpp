@@ -12,6 +12,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/LogModules.h>
+#include <limits>
 
 namespace hgl::ecs
 {
@@ -330,7 +331,7 @@ namespace hgl::ecs
                 return;
             }
             SplineInstanceBinding binding{};
-            reason = BuildSplineInstanceBinding(curve, mapping, glm::mat4(1.0f), binding);
+            reason = BuildSplineInstanceBinding(curve, mapping, item->local_transform, binding);
             if (reason != SplineMeshStatusReason::None)
             {
                 state.local_last_status = reason;
@@ -340,20 +341,40 @@ namespace hgl::ecs
             view->bindings.Add(binding);
             if (mapping.has_bounds)
             {
+                hgl::math::Vector3f bmin = mapping.bounds_min;
+                hgl::math::Vector3f bmax = mapping.bounds_max;
+                const glm::mat4 &local = item->local_transform;
+                glm::vec3 tmin(std::numeric_limits<float>::infinity());
+                glm::vec3 tmax(-std::numeric_limits<float>::infinity());
+                for (uint32_t corner = 0u; corner < 8u; ++corner)
+                {
+                    const glm::vec3 p((corner & 1u) ? bmax.x : bmin.x,
+                                      (corner & 2u) ? bmax.y : bmin.y,
+                                      (corner & 4u) ? bmax.z : bmin.z);
+                    const glm::vec3 q = glm::vec3(local * glm::vec4(p, 1.0f));
+                    if (q.x < tmin.x) tmin.x = q.x;
+                    if (q.y < tmin.y) tmin.y = q.y;
+                    if (q.z < tmin.z) tmin.z = q.z;
+                    if (q.x > tmax.x) tmax.x = q.x;
+                    if (q.y > tmax.y) tmax.y = q.y;
+                    if (q.z > tmax.z) tmax.z = q.z;
+                }
+                bmin = hgl::math::Vector3f(tmin.x, tmin.y, tmin.z);
+                bmax = hgl::math::Vector3f(tmax.x, tmax.y, tmax.z);
                 if (!bounds_initialized)
                 {
-                    bounds_min = mapping.bounds_min;
-                    bounds_max = mapping.bounds_max;
+                    bounds_min = bmin;
+                    bounds_max = bmax;
                     bounds_initialized = true;
                 }
                 else
                 {
-                    if (mapping.bounds_min.x < bounds_min.x) bounds_min.x = mapping.bounds_min.x;
-                    if (mapping.bounds_min.y < bounds_min.y) bounds_min.y = mapping.bounds_min.y;
-                    if (mapping.bounds_min.z < bounds_min.z) bounds_min.z = mapping.bounds_min.z;
-                    if (mapping.bounds_max.x > bounds_max.x) bounds_max.x = mapping.bounds_max.x;
-                    if (mapping.bounds_max.y > bounds_max.y) bounds_max.y = mapping.bounds_max.y;
-                    if (mapping.bounds_max.z > bounds_max.z) bounds_max.z = mapping.bounds_max.z;
+                    if (bmin.x < bounds_min.x) bounds_min.x = bmin.x;
+                    if (bmin.y < bounds_min.y) bounds_min.y = bmin.y;
+                    if (bmin.z < bounds_min.z) bounds_min.z = bmin.z;
+                    if (bmax.x > bounds_max.x) bounds_max.x = bmax.x;
+                    if (bmax.y > bounds_max.y) bounds_max.y = bmax.y;
+                    if (bmax.z > bounds_max.z) bounds_max.z = bmax.z;
                 }
             }
         }
@@ -373,93 +394,66 @@ namespace hgl::ecs
         if (!world_ || !entity || !component)
             return;
 
-        const EntityID entity_id = entity->GetEntityID();
-        State *state = EnsureState(single_states_, entity_id);
+        State *state = EnsureState(single_states_, entity->GetEntityID());
         if (!state)
             return;
-
-        UpdateSingleLocal(entity, component, *state);
 
         if (!component->enabled)
         {
             component->status_reason = SplineMeshStatusReason::Disabled;
             component->cpu_revision = component->requested_revision;
-            state->snapshot = nullptr;
-            state->attempted = true;
-            state->last_attempt_revision = component->requested_revision;
-            state->retry_resources = false;
+            state->local_snapshot = nullptr;
+            state->local_attempted = true;
+            state->local_last_attempt_revision = component->requested_revision;
+            state->local_retry_resources = false;
+            state->local_last_status = SplineMeshStatusReason::Disabled;
+            state->host_transform_invalid = false;
             return;
         }
 
+        bool has_transform = false;
         glm::mat4 world_matrix(1.0f);
-        uint64_t transform_version = 0u;
         if (ECSContext *render_world = dynamic_cast<ECSContext *>(world_))
         {
-            const TransformAccessor transform = render_world->Spatial().GetTransformByEntity(entity_id);
+            const TransformAccessor transform = render_world->Spatial().GetTransformByEntity(entity->GetEntityID());
             if (transform.IsValid())
             {
+                has_transform = true;
                 world_matrix = transform.GetWorldMatrix();
-                transform_version = transform.GetVersion();
             }
         }
         else if (ECSGameplayContext *gameplay_world = dynamic_cast<ECSGameplayContext *>(world_))
         {
-            const TransformAccessor transform = gameplay_world->Spatial().GetTransformByEntity(entity_id);
+            const TransformAccessor transform = gameplay_world->Spatial().GetTransformByEntity(entity->GetEntityID());
             if (transform.IsValid())
             {
+                has_transform = true;
                 world_matrix = transform.GetWorldMatrix();
-                transform_version = transform.GetVersion();
             }
         }
-
-        const bool revision_changed = !state->attempted
-            || state->last_attempt_revision != component->requested_revision;
-        const bool transform_changed = state->seen_transform_version != transform_version;
-        if (!revision_changed && !transform_changed && !state->retry_resources)
-            return;
-
-        state->attempted = true;
-        state->last_attempt_revision = component->requested_revision;
-        state->seen_transform_version = transform_version;
-        state->retry_resources = false;
-
-        hgl::math::Vector3f source_min{};
-        hgl::math::Vector3f source_max{};
-        if (!ResolveSourceBounds(component->primitive_handle,
-                                 component->use_explicit_source_bounds,
-                                 component->source_bounds_min,
-                                 component->source_bounds_max,
-                                 source_min, source_max))
+        if (has_transform && !ValidateSplineInstanceTransform(world_matrix))
         {
-            component->status_reason = SplineMeshStatusReason::WaitingResources;
-            state->retry_resources = true;
+            component->status_reason = SplineMeshStatusReason::UnsupportedTransform;
+            state->local_snapshot = nullptr;
+            state->local_attempted = false;
+            state->host_transform_invalid = true;
             return;
         }
-
-        SharedPtr<SplineBakedSnapshot> trial(new SplineBakedSnapshot());
-        SplineBakedSnapshot *trial_ptr = trial;
-        if (!trial_ptr)
-            return;
-        const SplineMeshStatusReason reason = BakeSplineSnapshot(*component, world_matrix,
-                                                                 source_min, source_max,
-                                                                 next_serial_, *trial_ptr);
-        ++bake_count_;
-        if (reason == SplineMeshStatusReason::None)
+        if (state->host_transform_invalid)
         {
-            ++next_serial_;
-            state->snapshot = trial;
+            state->host_transform_invalid = false;
+            state->local_attempted = false;
+        }
+
+        UpdateSingleLocal(entity, component, *state);
+        if (state->local_snapshot && state->local_last_status == SplineMeshStatusReason::None)
+        {
             component->cpu_revision = component->requested_revision;
             component->status_reason = SplineMeshStatusReason::None;
-            state->retry_resources = false;
-            return;
         }
-
-        component->status_reason = reason;
-        if (reason == SplineMeshStatusReason::EmptyCurve || reason == SplineMeshStatusReason::Disabled)
+        else
         {
-            state->snapshot = nullptr;
-            component->cpu_revision = component->requested_revision;
-            state->retry_resources = false;
+            component->status_reason = state->local_last_status;
         }
     }
 
@@ -468,93 +462,66 @@ namespace hgl::ecs
         if (!world_ || !entity || !component)
             return;
 
-        const EntityID entity_id = entity->GetEntityID();
-        State *state = EnsureState(instanced_states_, entity_id);
+        State *state = EnsureState(instanced_states_, entity->GetEntityID());
         if (!state)
             return;
-
-        UpdateInstancedLocal(entity, component, *state);
 
         if (!component->enabled)
         {
             component->status_reason = SplineMeshStatusReason::Disabled;
             component->cpu_revision = component->requested_revision;
-            state->snapshot = nullptr;
-            state->attempted = true;
-            state->last_attempt_revision = component->requested_revision;
-            state->retry_resources = false;
+            state->local_snapshot = nullptr;
+            state->local_attempted = true;
+            state->local_last_attempt_revision = component->requested_revision;
+            state->local_retry_resources = false;
+            state->local_last_status = SplineMeshStatusReason::Disabled;
+            state->host_transform_invalid = false;
             return;
         }
 
+        bool has_transform = false;
         glm::mat4 world_matrix(1.0f);
-        uint64_t transform_version = 0u;
         if (ECSContext *render_world = dynamic_cast<ECSContext *>(world_))
         {
-            const TransformAccessor transform = render_world->Spatial().GetTransformByEntity(entity_id);
+            const TransformAccessor transform = render_world->Spatial().GetTransformByEntity(entity->GetEntityID());
             if (transform.IsValid())
             {
+                has_transform = true;
                 world_matrix = transform.GetWorldMatrix();
-                transform_version = transform.GetVersion();
             }
         }
         else if (ECSGameplayContext *gameplay_world = dynamic_cast<ECSGameplayContext *>(world_))
         {
-            const TransformAccessor transform = gameplay_world->Spatial().GetTransformByEntity(entity_id);
+            const TransformAccessor transform = gameplay_world->Spatial().GetTransformByEntity(entity->GetEntityID());
             if (transform.IsValid())
             {
+                has_transform = true;
                 world_matrix = transform.GetWorldMatrix();
-                transform_version = transform.GetVersion();
             }
         }
-
-        const bool revision_changed = !state->attempted
-            || state->last_attempt_revision != component->requested_revision;
-        const bool transform_changed = state->seen_transform_version != transform_version;
-        if (!revision_changed && !transform_changed && !state->retry_resources)
-            return;
-
-        state->attempted = true;
-        state->last_attempt_revision = component->requested_revision;
-        state->seen_transform_version = transform_version;
-        state->retry_resources = false;
-
-        hgl::math::Vector3f source_min{};
-        hgl::math::Vector3f source_max{};
-        if (!ResolveSourceBounds(component->primitive_handle,
-                                 component->use_explicit_source_bounds,
-                                 component->source_bounds_min,
-                                 component->source_bounds_max,
-                                 source_min, source_max))
+        if (has_transform && !ValidateSplineInstanceTransform(world_matrix))
         {
-            component->status_reason = SplineMeshStatusReason::WaitingResources;
-            state->retry_resources = true;
+            component->status_reason = SplineMeshStatusReason::UnsupportedTransform;
+            state->local_snapshot = nullptr;
+            state->local_attempted = false;
+            state->host_transform_invalid = true;
             return;
         }
-
-        SharedPtr<SplineBakedSnapshot> trial(new SplineBakedSnapshot());
-        SplineBakedSnapshot *trial_ptr = trial;
-        if (!trial_ptr)
-            return;
-        const SplineMeshStatusReason reason = BakeSplineSnapshot(*component, world_matrix,
-                                                                 source_min, source_max,
-                                                                 next_serial_, *trial_ptr);
-        ++bake_count_;
-        if (reason == SplineMeshStatusReason::None)
+        if (state->host_transform_invalid)
         {
-            ++next_serial_;
-            state->snapshot = trial;
+            state->host_transform_invalid = false;
+            state->local_attempted = false;
+        }
+
+        UpdateInstancedLocal(entity, component, *state);
+        if (state->local_snapshot && state->local_last_status == SplineMeshStatusReason::None)
+        {
             component->cpu_revision = component->requested_revision;
             component->status_reason = SplineMeshStatusReason::None;
-            state->retry_resources = false;
-            return;
         }
-
-        component->status_reason = reason;
-        if (reason == SplineMeshStatusReason::EmptyCurve || reason == SplineMeshStatusReason::Disabled)
+        else
         {
-            state->snapshot = nullptr;
-            component->cpu_revision = component->requested_revision;
-            state->retry_resources = false;
+            component->status_reason = state->local_last_status;
         }
     }
 
@@ -627,24 +594,6 @@ namespace hgl::ecs
         }
         for (int i = 0; i < dead_instanced.GetCount(); ++i)
             instanced_states_.DeleteByKey(dead_instanced[i]);
-    }
-
-    const SplineBakedSnapshot *SplineMeshBakeSystem::GetSnapshot(const EntityID entity) const
-    {
-        const SharedPtr<State> *state = single_states_.GetValuePointer(entity);
-        if (!state || !*state)
-            return nullptr;
-        const SplineBakedSnapshot *snapshot = (*state)->snapshot;
-        return snapshot;
-    }
-
-    const SplineBakedSnapshot *SplineMeshBakeSystem::GetInstancedSnapshot(const EntityID entity) const
-    {
-        const SharedPtr<State> *state = instanced_states_.GetValuePointer(entity);
-        if (!state || !*state)
-            return nullptr;
-        const SplineBakedSnapshot *snapshot = (*state)->snapshot;
-        return snapshot;
     }
 
     const SplineLocalCacheSnapshot *SplineMeshBakeSystem::GetLocalSnapshot(const EntityID entity) const

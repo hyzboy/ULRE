@@ -3,20 +3,19 @@
 #include<hgl/ecs/components/SplineMeshComponent.h>
 #include<hgl/ecs/components/InstancedSplineMeshComponent.h>
 #include<hgl/ecs/render/vulkan/Context.h>
-#include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
-#include<hgl/ecs/systems/tick/CameraSystem.h>
-#include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
-#include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/RootAddressPush.h>
 #include<hgl/scene/ubo/GlobalAddresses.h>
 #include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/mtl/MeshShaderLimits.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/mtl/ShaderBufferSources.h>
+#include<hgl/shader/contract/GpuCullContract.h>
 #include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
@@ -24,15 +23,17 @@
 #include<hgl/render/vulkan/VKShaderProgram.h>
 #include<hgl/render/vulkan/ResourceUseIndex.h>
 #include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/VertexAttribBuffer.h>
+#include<hgl/render/vulkan/buffer/IndexBuffer.h>
 #include<hgl/render/vulkan/buffer/GPUBuffer.h>
 #include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/math/Vector.h>
-#include<hgl/type/MemoryUtil.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/type/String.h>
-
+#include<glm/glm.hpp>
 #include<cmath>
+#include<limits>
 
 using namespace hgl::scene;
 using namespace hgl::mtl;
@@ -42,78 +43,218 @@ namespace hgl::ecs
 {
     namespace
     {
-        constexpr uint32_t kSplineGPUHeaderBytes = 32u;
-        constexpr uint32_t kSplineGPUSectionBytes = 128u;
-
-        struct SplineGPUHeaderCPU
+        void *MapBuffer(Buffer *buffer, const VkDeviceSize size)
         {
-            uint32_t forward_axis = 1u;
-            uint32_t section_count = 0u;
-            uint32_t instance_stride_sections = 0u;
-            uint32_t flags = 0u;
-            float local_axis_min = -0.5f;
-            float local_axis_max = 0.5f;
-            float range_start = 0.0f;
-            float range_end = 1.0f;
-        };
-        static_assert(sizeof(SplineGPUHeaderCPU) == kSplineGPUHeaderBytes, "spline header GPU layout");
-
-        struct SplineGPUSectionCPU
-        {
-            float start_position[3];
-            float end_position[3];
-            float start_tangent[3];
-            float end_tangent[3];
-            float start_normal[3];
-            float end_normal[3];
-            float start_binormal[3];
-            float end_binormal[3];
-            float start_scale[3];
-            float end_scale[3];
-            float start_width;
-            float end_width;
-        };
-        static_assert(sizeof(SplineGPUSectionCPU) == kSplineGPUSectionBytes, "spline section GPU layout");
-
-        void CopyVec3(float out[3], const math::Vector3f &v)
-        {
-            out[0] = v.x;
-            out[1] = v.y;
-            out[2] = v.z;
+            if (!buffer || !buffer->GetGPUBuffer())
+                return nullptr;
+            return buffer->GetGPUBuffer()->Map(0u, size);
         }
 
-        SplineGPUSectionCPU PackSection(const hgl::curve::SplineMeshSection &s)
+        void UnmapBuffer(Buffer *buffer)
         {
-            SplineGPUSectionCPU out{};
-            CopyVec3(out.start_position, s.start_position);
-            CopyVec3(out.end_position, s.end_position);
-            CopyVec3(out.start_tangent, s.start_tangent);
-            CopyVec3(out.end_tangent, s.end_tangent);
-            CopyVec3(out.start_normal, s.start_normal);
-            CopyVec3(out.end_normal, s.end_normal);
-            CopyVec3(out.start_binormal, s.start_binormal);
-            CopyVec3(out.end_binormal, s.end_binormal);
-            CopyVec3(out.start_scale, s.start_scale);
-            CopyVec3(out.end_scale, s.end_scale);
-            out.start_width = s.start_width;
-            out.end_width = s.end_width;
+            if (buffer && buffer->GetGPUBuffer())
+                buffer->GetGPUBuffer()->Unmap();
+        }
+
+        bool DeclareFullCoverage(Device *device, const ResourceIdentity &identity)
+        {
+            if (!device || !IsUsableResourceIdentity(identity))
+                return false;
+            DeviceRuntimeState *attr = device->GetDevAttr();
+            if (!attr)
+                return false;
+            ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+            ResourceUseIndex *index = access.Get();
+            return index && index->DeclareFullCoverage(identity);
+        }
+
+        void ForgetCoverage(Device *device, const ResourceIdentity &identity)
+        {
+            if (!device || !IsUsableResourceIdentity(identity))
+                return;
+            DeviceRuntimeState *attr = device->GetDevAttr();
+            if (!attr)
+                return;
+            ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+            ResourceUseIndex *index = access.Get();
+            if (index)
+                index->Forget(identity);
+        }
+
+        SplineBatchDrawPassProgram MakeSplinePassProgram(
+            const ShaderProgram *program)
+        {
+            SplineBatchDrawPassProgram out{};
+            uint64_t digest = 0u;
+            if (program)
+            {
+                const hgl::mtl::ShaderProgramKey &key = program->GetProgramKey();
+                digest = key.GetDigest();
+                out.has_task_shader = key.has_task_stage;
+            }
+            out.program_key = static_cast<uint32_t>(digest)
+                            ^ static_cast<uint32_t>(digest >> 32);
+            if (out.program_key == 0u)
+                out.program_key = 0xFFFFFFFFu;
+            out.mesh_workgroup_size[0] = hgl::mtl::kMeshVertexPassthroughMaxInvocations;
+            out.mesh_workgroup_size[1] = 1u;
+            out.mesh_workgroup_size[2] = 1u;
+            if (out.has_task_shader)
+            {
+                out.task_workgroup_size[0] = 1u;
+                out.task_workgroup_size[1] = 1u;
+                out.task_workgroup_size[2] = 1u;
+            }
             return out;
         }
 
-        VkDeviceSize AlignUp(const VkDeviceSize a, const VkDeviceSize align)
+        void SetComponentPublished(Entity *entity, const uint64_t revision)
         {
-            if(align <= 1u)
-                return a;
-            return ((a + align - 1u) / align) * align;
+            if (!entity)
+                return;
+            if (auto *single = entity->GetComponent<SplineMeshComponent>())
+                single->published_revision = revision;
+            if (auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+                instanced->published_revision = revision;
         }
 
-        void *MapBuffer(::hgl::render::vulkan::Buffer *buffer, size_t offset, size_t size)
+        void FillAABBForLocalBounds(const SplineLocalCacheSnapshot &local,
+                                    const bool has_host,
+                                    const glm::mat4 &host,
+                                    hgl::mtl::GeometryAABB &out_aabb)
         {
-            if(!buffer)
-                return nullptr;
-            ::hgl::render::vulkan::GPUBuffer *gpu = buffer->GetGPUBuffer();
-            return gpu ? gpu->Map(offset, size) : nullptr;
+            out_aabb = {};
+            if (!local.has_bounds)
+            {
+                out_aabb.center[3] = GlobalSSBOBufferRegistry::kAlwaysVisibleRadius;
+                return;
+            }
+            glm::vec3 bmin(local.bounds_min.x, local.bounds_min.y, local.bounds_min.z);
+            glm::vec3 bmax(local.bounds_max.x, local.bounds_max.y, local.bounds_max.z);
+            glm::vec3 tmin = bmin;
+            glm::vec3 tmax = bmax;
+            if (has_host)
+            {
+                tmin = glm::vec3(std::numeric_limits<float>::infinity());
+                tmax = glm::vec3(-std::numeric_limits<float>::infinity());
+                for (uint32_t corner = 0u; corner < 8u; ++corner)
+                {
+                    const glm::vec3 p((corner & 1u) ? bmax.x : bmin.x,
+                                      (corner & 2u) ? bmax.y : bmin.y,
+                                      (corner & 4u) ? bmax.z : bmin.z);
+                    const glm::vec3 q = glm::vec3(host * glm::vec4(p, 1.0f));
+                    if (q.x < tmin.x) tmin.x = q.x;
+                    if (q.y < tmin.y) tmin.y = q.y;
+                    if (q.z < tmin.z) tmin.z = q.z;
+                    if (q.x > tmax.x) tmax.x = q.x;
+                    if (q.y > tmax.y) tmax.y = q.y;
+                    if (q.z > tmax.z) tmax.z = q.z;
+                }
+            }
+            const glm::vec3 center = (tmin + tmax) * 0.5f;
+            const glm::vec3 extent = (tmax - tmin) * 0.5f;
+            out_aabb.center[0] = center.x;
+            out_aabb.center[1] = center.y;
+            out_aabb.center[2] = center.z;
+            out_aabb.center[3] = std::sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z);
+            out_aabb.extents[0] = extent.x;
+            out_aabb.extents[1] = extent.y;
+            out_aabb.extents[2] = extent.z;
         }
+
+        struct ProductionDrawSink final : SplineBatchDrawSink
+        {
+            Device *device = nullptr;
+            GraphicsContext *graphics = nullptr;
+            GlobalSSBOBufferRegistry *row_pool = nullptr;
+            MaterialRuntimePipelineTable *pipeline_table = nullptr;
+            RenderPassManager *pass_manager = nullptr;
+            RenderPass *active_pass = nullptr;
+            EntityID entity_id{};
+            PreparedPrimitiveRenderSnapshot *snapshot = nullptr;
+            PreparedPrimitiveRenderSnapshot *geometry_snapshot = nullptr;
+            SplineMeshRenderPipeline::PublishedInstance *instance = nullptr;
+            uint64_t addr_global = 0u;
+            uint64_t addr_world = 0u;
+            uint32_t active_cam_row = 0u;
+            uint64_t texture_reference_base_addr = 0u;
+
+            bool EmitIndirectDraw(const SplineBatchDrawExecutable &executable) override
+            {
+                if (!device || !graphics || !row_pool || !pipeline_table || !pass_manager
+                    || !active_pass || !snapshot || !geometry_snapshot || !instance
+                    || instance->row_id == 0u
+                    || !executable.cmd || !executable.command_buffer || !executable.task_buffer
+                    || !executable.draw_count_buffer)
+                    return false;
+
+                scene::PrimitiveAsset const *asset = snapshot->primitive_asset.Get();
+                scene::Geometry *geometry = asset ? asset->GetGeometry() : nullptr;
+                if (!geometry)
+                    return false;
+
+                MaterialRuntimePipelineTable::PipelineBorrow pipeline_borrow =
+                    pipeline_table->Borrow(entity_id, active_pass, pass_manager);
+                ShaderProgram *material = pipeline_table->GetProgram(entity_id, active_pass);
+                Pipeline *pipeline = pipeline_borrow.Get();
+                if (!pipeline || !material || !pipeline_borrow.GetHandle().IsValid())
+                    return false;
+                if (!detail::RecordPipelineReadUse(executable.cmd, pipeline_borrow.GetHandle(),
+                                                   "spline-mesh-pipeline"))
+                    return false;
+                if (!detail::RecordGeometryReadUses(executable.cmd, geometry))
+                    return false;
+
+                hgl::mtl::MeshDrawParams row = geometry_snapshot->mesh_draw_params;
+                row.addr_instance_transforms = executable.batch_table_address;
+                if (instance->written_spline_addr != executable.batch_table_address)
+                {
+                    if (!row_pool->Write(instance->row_id, row))
+                        return false;
+                    instance->row_params = row;
+                    instance->written_spline_addr = executable.batch_table_address;
+                }
+
+                auto *command = static_cast<hgl::mtl::MeshDrawCommand *>(
+                    MapBuffer(executable.command_buffer, sizeof(hgl::mtl::MeshDrawCommand)));
+                if (!command)
+                    return false;
+                command->geometry_id = instance->row_id;
+                command->first_instance = executable.first_instance;
+                UnmapBuffer(executable.command_buffer);
+
+                executable.cmd->BindPipeline(pipeline);
+                executable.cmd->ApplyPipelineState(
+                    pipeline_table->GetConfig(entity_id, active_pass));
+                graphics->BindGlobalDescriptorSets(executable.cmd, material->GetPipelineLayout());
+
+                const uint64_t command_address = device->GetBufferDeviceAddressAligned16(
+                    executable.command_buffer->GetGPUBuffer()->GetVkDeviceBuffer());
+                if (command_address == 0u)
+                    return false;
+
+                hgl::mtl::RootAddresses ra{};
+                ra.addr_global_addresses = addr_global;
+                ra.addr_world_addresses = addr_world;
+                ra.addr_batch_mesh_draw_params = command_address;
+                ra.addr_l2w = executable.l2w_address;
+                ra.addr_l2w_index = executable.l2w_index_address;
+                ra.addr_mtl_data_addrs = executable.material_instance_rows_address
+                                       + executable.material_instance_rows_offset;
+                ra.addr_texture_references = texture_reference_base_addr;
+                ra.camera_row = active_cam_row;
+                ra.draw_pass_flags = static_cast<uint32_t>(
+                    hgl::shader::contract::DrawPassFlag::EnableMeshletHiz);
+                ra.reference_camera_row = active_cam_row;
+                executable.cmd->PushConstants(material->GetPipelineLayout(), &ra, sizeof(ra));
+
+                executable.cmd->DrawMeshTasksIndirectCount(
+                    executable.task_buffer->GetGPUBuffer()->GetVkDeviceBuffer(), 0u,
+                    executable.draw_count_buffer->GetGPUBuffer()->GetVkDeviceBuffer(), 0u,
+                    executable.draw_count);
+                return true;
+            }
+        };
     }
 
     const AnsiString SplineMeshRenderPipeline::kName{ "SplineMesh" };
@@ -126,20 +267,30 @@ namespace hgl::ecs
     SplineMeshRenderPipeline::~SplineMeshRenderPipeline()
     {
         Shutdown();
-
-        if(shutdown_deferred_)
+        if (shutdown_deferred_)
             MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] destructor: GPU completion not proven; resources retained");
     }
 
     SplineMeshRenderPipeline::SourceMesh *SplineMeshRenderPipeline::FindSource(const uint32_t id) const
     {
-        if(id == 0u)
+        if (id == 0u)
             return nullptr;
-        for(int i = 0; i < sources_.GetCount(); ++i)
+        for (int i = 0; i < sources_.GetCount(); ++i)
         {
             SourceMesh *source = sources_[i];
-            if(source && source->id == id)
+            if (source && source->id == id)
                 return source;
+        }
+        return nullptr;
+    }
+
+    SplineMeshRenderPipeline::Record *SplineMeshRenderPipeline::FindRecord(const EntityID entity) const
+    {
+        for (int i = 0; i < records_.GetCount(); ++i)
+        {
+            Record *record = records_[i];
+            if (record && record->active && record->component_entity == entity)
+                return record;
         }
         return nullptr;
     }
@@ -147,30 +298,29 @@ namespace hgl::ecs
     bool SplineMeshRenderPipeline::GetComponentRecordStats(const EntityID entity, SplineMeshRecordStats &out) const
     {
         const Record *record = nullptr;
-        for(int i = 0; i < records_.GetCount(); ++i)
+        for (int i = 0; i < records_.GetCount(); ++i)
         {
             const Record *candidate = records_[i];
-            if(candidate && candidate->active && candidate->component_entity == entity)
+            if (candidate && candidate->active && candidate->component_entity == entity)
             {
                 record = candidate;
                 break;
             }
         }
-        if(!record)
+        if (!record)
             return false;
-
         out = SplineMeshRecordStats{};
         out.exists = true;
         out.active = record->active;
         out.instanced = record->instanced;
-        out.drawable = record->current != nullptr && record->drawable;
+        out.drawable = record->current != nullptr && record->current->version && record->drawable;
         out.dirty = record->dirty;
         out.instance_count = record->instance_count;
-        out.section_count = record->current ? record->current->section_count : 0u;
+        out.section_count = record->current ? record->current->section_count : record->section_count;
         out.revision = record->revision;
         out.published_revision = record->published_revision;
-        for(int i = 0; i < retired_.GetCount(); ++i)
-            if(retired_[i] && retired_[i]->owner_record_id == record->id)
+        for (int i = 0; i < retired_.GetCount(); ++i)
+            if (retired_[i] && retired_[i]->owner_record_id == record->id)
                 ++out.retirement_pending;
         return true;
     }
@@ -183,45 +333,121 @@ namespace hgl::ecs
         out.pending_retirement = static_cast<uint32_t>(retired_.GetCount());
         out.owned_rows = static_cast<uint32_t>(owned_rows_.GetCount());
         out.free_rows = static_cast<uint32_t>(free_rows_.GetCount());
-        out.pooled_command_buffers = static_cast<uint32_t>(free_command_buffers_.GetCount());
-        out.pooled_task_buffers = static_cast<uint32_t>(free_task_buffers_.GetCount());
-        out.range_stats = range_pool_.GetStats();
-        for(int i = 0; i < records_.GetCount(); ++i)
+        out.range_stats = transform_index_pool_.GetStats();
+        for (int i = 0; i < records_.GetCount(); ++i)
         {
             const Record *r = records_[i];
-            if(!r)
+            if (!r)
                 continue;
-            if(r->active)
+            if (r->active)
                 ++out.active_records;
-            if(r->current)
+            if (r->current && r->current->version)
                 ++out.live_versions;
         }
     }
 
-    bool SplineMeshRenderPipeline::AcquireMaterialInstanceRows(
-        const uint32_t row_count,
-        uint32_t &out_base_row)
+    uint32_t SplineMeshRenderPipeline::GetComponentRecordId(const EntityID entity) const
+    {
+        const Record *record = FindRecord(entity);
+        return record ? record->id : 0u;
+    }
+
+    SplineCurveResidency *SplineMeshRenderPipeline::GetCurveResidency()
+    {
+        if (candidate_world_.IsReady())
+            return candidate_world_.GetResidency();
+        if (!context_)
+            return nullptr;
+        GraphicsContext *gc = context_->Environment().GetGraphicsContext();
+        Device *device = context_->Environment().GetGPUDevice();
+        if (!device && gc)
+            device = gc->GetDevice();
+        if (!gc || !device)
+            return nullptr;
+        GlobalSSBOBufferRegistry *registry = gc->GetGlobalSSBOBufferRegistry();
+        if (!registry)
+            return nullptr;
+        if (!candidate_world_.Init(device,
+                                   gc->GetSharedRangeLeaseManager(),
+                                   registry->GetRangePool(GlobalSSBOType::SplineCurvePool),
+                                   registry->GetRangePool(GlobalSSBOType::SplineSectionPool)))
+            return nullptr;
+        return candidate_world_.GetResidency();
+    }
+
+    bool SplineMeshRenderPipeline::Initialize()
+    {
+        if (initialized_)
+            return true;
+        if (!context_ || !GetCurveResidency())
+            return false;
+        GraphicsContext *gc = context_->Environment().GetGraphicsContext();
+        Device *device = context_->Environment().GetGPUDevice();
+        if (!device && gc)
+            device = gc->GetDevice();
+        if (!gc || !device)
+            return false;
+        device_ = device;
+
+        BufferRangePoolConfig index_cfg;
+        index_cfg.initial_block_bytes = 64ull * 1024ull;
+        index_cfg.max_total_bytes = 4ull * 1024ull * 1024ull;
+        index_cfg.max_ranges = 4096u;
+        index_cfg.alignment = 16u;
+        if (!transform_index_pool_.Init(device_, index_cfg, "ECS:SplineMesh:TransformIndexPool"))
+        {
+            Shutdown();
+            return false;
+        }
+
+        const VkDeviceSize instance_rows_bytes =
+            sizeof(hgl::mtl::MaterialInstanceAddresses) * static_cast<VkDeviceSize>(kMaxMaterialInstanceRows);
+        material_instance_rows_ = device_->CreateSSBO(
+            "ECS:SplineMesh:MaterialInstanceAddresses", instance_rows_bytes, nullptr,
+            BufferAllocPolicy::CPUVisible, SharingMode::Exclusive, BufferUpdateClass::Default);
+        if (!material_instance_rows_
+            || !DeclareFullCoverage(device_, material_instance_rows_->GetResourceIdentity()))
+        {
+            Shutdown();
+            return false;
+        }
+        auto *rows = static_cast<hgl::mtl::MaterialInstanceAddresses *>(
+            MapBuffer(material_instance_rows_, instance_rows_bytes));
+        if (!rows)
+        {
+            Shutdown();
+            return false;
+        }
+        for (uint32_t i = 0u; i < kMaxMaterialInstanceRows; ++i)
+        {
+            rows[i] = hgl::mtl::MaterialInstanceAddresses{};
+            rows[i].payload_index = 0u;
+            rows[i].texture_reference_index = 0u;
+            rows[i].shadow_bias_multiplier = 1.0f;
+        }
+        UnmapBuffer(material_instance_rows_);
+        initialized_ = true;
+        return true;
+    }
+
+    bool SplineMeshRenderPipeline::AcquireMaterialInstanceRows(const uint32_t row_count, uint32_t &out_base_row)
     {
         out_base_row = UINT32_MAX;
-        if(row_count == 0u || row_count > kMaxMaterialInstanceRows)
+        if (row_count == 0u || row_count > kMaxMaterialInstanceRows)
             return false;
-
         const uint32_t last_base = kMaxMaterialInstanceRows - row_count;
-        for(uint32_t base = 0u; base <= last_base; ++base)
+        for (uint32_t base = 0u; base <= last_base; ++base)
         {
             bool available = true;
-            for(uint32_t i = 0u; i < row_count; ++i)
-            {
-                if(material_instance_rows_in_use_[base + i])
+            for (uint32_t i = 0u; i < row_count; ++i)
+                if (material_instance_rows_in_use_[base + i])
                 {
                     available = false;
                     break;
                 }
-            }
-            if(!available)
+            if (!available)
                 continue;
-
-            for(uint32_t i = 0u; i < row_count; ++i)
+            for (uint32_t i = 0u; i < row_count; ++i)
                 material_instance_rows_in_use_[base + i] = true;
             out_base_row = base;
             return true;
@@ -229,253 +455,34 @@ namespace hgl::ecs
         return false;
     }
 
-    void SplineMeshRenderPipeline::ReturnMaterialInstanceRows(
-        const uint32_t base_row,
-        const uint32_t row_count)
+    void SplineMeshRenderPipeline::ReturnMaterialInstanceRows(const uint32_t base_row, const uint32_t row_count)
     {
-        if(base_row == UINT32_MAX || row_count == 0u
-         || base_row > kMaxMaterialInstanceRows
-         || row_count > kMaxMaterialInstanceRows - base_row)
+        if (base_row == UINT32_MAX || row_count == 0u
+            || base_row > kMaxMaterialInstanceRows
+            || row_count > kMaxMaterialInstanceRows - base_row)
             return;
-        for(uint32_t i = 0u; i < row_count; ++i)
+        for (uint32_t i = 0u; i < row_count; ++i)
             material_instance_rows_in_use_[base_row + i] = false;
-    }
-
-    bool SplineMeshRenderPipeline::EnsureSourceSnapshot(
-        SourceMesh &source,
-        ::hgl::render::vulkan::RenderPass *forward_render_pass)
-    {
-        if(source.snapshot.valid)
-            return true;
-        RenderCollectSystem *collect = context_
-            ? context_->GetSystem<RenderCollectSystem>().get() : nullptr;
-        if(!collect || !forward_render_pass)
-            return false;
-        const OrientationMode orientation = source.instanced
-            ? OrientationMode::SplineInstanced
-            : OrientationMode::SplineMesh;
-        if(!collect->PreparePrimitiveSnapshot(source.entity_id, &orientation,
-                                              forward_render_pass, nullptr,
-                                              source.snapshot))
-            return false;
-
-        source.draw_groups =
-            (source.snapshot.mesh_draw_params.data_index_count + 191u) / 192u;
-        return source.draw_groups != 0u;
-    }
-
-    bool SplineMeshRenderPipeline::EnsureSourceSnapshotPass(
-        SourceMesh &source,
-        const bool shadow_pass,
-        ::hgl::render::vulkan::RenderPass *render_pass)
-    {
-        if(!source.snapshot.valid || !render_pass)
-            return false;
-        RenderCollectSystem *collect = context_
-            ? context_->GetSystem<RenderCollectSystem>().get() : nullptr;
-        if(!collect)
-            return false;
-        const OrientationMode orientation = source.instanced
-            ? OrientationMode::SplineInstanced
-            : OrientationMode::SplineMesh;
-        return collect->EnsurePrimitiveSnapshotPass(
-            source.snapshot, &orientation, shadow_pass, render_pass);
-    }
-
-    void SplineMeshRenderPipeline::ReleaseSourceSnapshot(SourceMesh &source)
-    {
-        if(context_)
-            if(RenderCollectSystem *collect = context_->GetSystem<RenderCollectSystem>().get())
-                collect->ReleasePrimitiveSnapshot(source.snapshot);
-        source.draw_groups = 0u;
-    }
-
-    bool SplineMeshRenderPipeline::DeclareIdentityCoverage(const ::hgl::render::vulkan::ResourceIdentity &identity)
-    {
-        if(!device_ || !::hgl::render::vulkan::IsUsableResourceIdentity(identity))
-            return false;
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
-        if(!attr)
-            return false;
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
-        return index && index->DeclareFullCoverage(identity);
-    }
-
-    void SplineMeshRenderPipeline::ForgetIdentity(const ::hgl::render::vulkan::ResourceIdentity &identity)
-    {
-        if(!device_ || !::hgl::render::vulkan::IsUsableResourceIdentity(identity))
-            return;
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
-        if(!attr)
-            return;
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
-        if(index)
-            index->Forget(identity);
-    }
-
-    bool SplineMeshRenderPipeline::UseIsRetired(const ::hgl::render::vulkan::ResourceIdentity &identity) const
-    {
-        if(!device_ || !::hgl::render::vulkan::IsUsableResourceIdentity(identity))
-            return false;
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
-        if(!attr)
-            return false;
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
-        if(!index)
-            return false;
-        ::hgl::render::vulkan::UseIndexReport report{};
-        const ::hgl::render::vulkan::UseIndexVerdict verdict = index->Query(identity, report);
-        return (verdict == ::hgl::render::vulkan::UseIndexVerdict::Empty || verdict == ::hgl::render::vulkan::UseIndexVerdict::Complete)
-            && report.fully_covered;
-    }
-
-    bool SplineMeshRenderPipeline::RangeUseIsRetired(const ::hgl::render::vulkan::BufferRangeHandle &range) const
-    {
-        return UseIsRetired(range.GetResourceIdentity());
-    }
-
-    SplineCurveResidency *SplineMeshRenderPipeline::GetCurveResidency()
-    {
-        if(curve_residency_.IsReady())
-            return &curve_residency_;
-        if(!context_)
-            return nullptr;
-        GraphicsContext *gc = context_->Environment().GetGraphicsContext();
-        if(!gc)
-            return nullptr;
-        GlobalSSBOBufferRegistry *registry = gc->GetGlobalSSBOBufferRegistry();
-        if(!registry)
-            return nullptr;
-        if(!curve_residency_.Init(
-               gc->GetSharedRangeLeaseManager(),
-               registry->GetRangePool(GlobalSSBOType::SplineCurvePool),
-               registry->GetRangePool(GlobalSSBOType::SplineSectionPool)))
-            return nullptr;
-        return &curve_residency_;
-    }
-
-    bool SplineMeshRenderPipeline::Initialize()
-    {
-        if(initialized_)
-            return true;
-        if(!context_)
-            return false;
-
-        GraphicsContext *gc = context_->Environment().GetGraphicsContext();
-        if(!gc)
-            return false;
-
-        device_ = context_->Environment().GetGPUDevice();
-        if(!device_)
-            device_ = gc->GetDevice();
-        if(!device_)
-            return false;
-
-        const math::Matrix4f identity = math::Identity4f;
-        uint32_t one_draw = 1u;
-        identity_l2w_ = device_->CreateSSBO("ECS:SplineMesh:IdentityL2W", sizeof(math::Matrix4f));
-        // Instanced draws address the index table with gl_InstanceIndex up to the material-row cap.
-        // Every entry maps to identity L2W row 0; a single-row table would be read out of bounds.
-        constexpr VkDeviceSize identity_index_bytes =
-            static_cast<VkDeviceSize>(kMaxMaterialInstanceRows) * sizeof(uint32_t);
-        identity_l2w_index_ = device_->CreateSSBO("ECS:SplineMesh:IdentityL2WIndex", identity_index_bytes);
-        draw_count_buffer_ = device_->CreateINBO("ECS:SplineMesh:DrawCount", sizeof(uint32_t), &one_draw);
-        if(!identity_l2w_ || !identity_l2w_index_ || !draw_count_buffer_)
-        {
-            Shutdown();
-            return false;
-        }
-
-        void *p = MapBuffer(identity_l2w_, 0, sizeof(math::Matrix4f));
-        if(!p)
-        {
-            Shutdown();
-            return false;
-        }
-        hgl::mem_copy(static_cast<math::Matrix4f *>(p), &identity, 1u);
-        identity_l2w_->GetGPUBuffer()->Unmap();
-
-        p = MapBuffer(identity_l2w_index_, 0, identity_index_bytes);
-        if(!p)
-        {
-            Shutdown();
-            return false;
-        }
-        hgl::mem_zero(static_cast<uint32_t *>(p), static_cast<size_t>(kMaxMaterialInstanceRows));
-        identity_l2w_index_->GetGPUBuffer()->Unmap();
-
-
-        DeclareIdentityCoverage(identity_l2w_->GetResourceIdentity());
-        DeclareIdentityCoverage(identity_l2w_index_->GetResourceIdentity());
-        DeclareIdentityCoverage(draw_count_buffer_->GetResourceIdentity());
-
-        const VkDeviceSize instance_rows_bytes =
-            sizeof(::hgl::mtl::MaterialInstanceAddresses) * static_cast<VkDeviceSize>(kMaxMaterialInstanceRows);
-        material_instance_rows_ = device_->CreateSSBO(
-            "ECS:SplineMesh:MaterialInstanceAddresses", instance_rows_bytes, nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible, ::hgl::render::vulkan::SharingMode::Exclusive, ::hgl::render::vulkan::BufferUpdateClass::Default);
-        if(!material_instance_rows_)
-        {
-            Shutdown();
-            return false;
-        }
-
-        p = MapBuffer(material_instance_rows_, 0, instance_rows_bytes);
-        if(!p)
-        {
-            Shutdown();
-            return false;
-        }
-        auto *instance_rows = static_cast<::hgl::mtl::MaterialInstanceAddresses *>(p);
-        for(uint32_t i = 0u; i < kMaxMaterialInstanceRows; ++i)
-        {
-            instance_rows[i] = ::hgl::mtl::MaterialInstanceAddresses{};
-            instance_rows[i].payload_index = 0u;
-            instance_rows[i].texture_reference_index = 0u;
-            instance_rows[i].shadow_bias_multiplier = 1.0f;
-        }
-        material_instance_rows_->GetGPUBuffer()->Unmap();
-
-        DeclareIdentityCoverage(material_instance_rows_->GetResourceIdentity());
-
-        ::hgl::render::vulkan::BufferRangePoolConfig pool_cfg;
-        pool_cfg.initial_block_bytes = 1024ull * 1024ull;
-        pool_cfg.max_total_bytes = 16ull * 1024ull * 1024ull;
-        pool_cfg.max_ranges = 4096;
-        pool_cfg.alignment = 16;
-        if(!range_pool_.Init(device_, pool_cfg, "ECS:SplineMesh"))
-        {
-            MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] BufferRangePool 初始化失败");
-            Shutdown();
-            return false;
-        }
-
-        initialized_ = true;
-        return true;
     }
 
     bool SplineMeshRenderPipeline::AcquireRow(uint32_t &out_row_id)
     {
         out_row_id = 0u;
-        if(!free_rows_.IsEmpty())
+        if (!free_rows_.IsEmpty())
         {
             const int last = free_rows_.GetCount() - 1;
             out_row_id = free_rows_[last];
             free_rows_.Delete(last);
-            if(out_row_id != 0u)
+            if (out_row_id != 0u)
                 return true;
         }
-
         GraphicsContext *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         GlobalSSBOBufferRegistry *pool = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
-        if(!pool)
+        if (!pool)
             return false;
-        ::hgl::mtl::MeshDrawParams empty{};
+        hgl::mtl::MeshDrawParams empty{};
         const uint32_t id = pool->Acquire(empty);
-        if(id == 0u)
+        if (id == 0u)
             return false;
         owned_rows_.Add(id);
         out_row_id = id;
@@ -484,1020 +491,749 @@ namespace hgl::ecs
 
     void SplineMeshRenderPipeline::ReturnRowToFreeList(const uint32_t row_id)
     {
-        if(row_id == 0u)
+        if (row_id == 0u)
             return;
-        for(int i = 0; i < free_rows_.GetCount(); ++i)
-            if(free_rows_[i] == row_id)
+        for (int i = 0; i < free_rows_.GetCount(); ++i)
+            if (free_rows_[i] == row_id)
                 return;
         free_rows_.Add(row_id);
     }
 
-    ::hgl::render::vulkan::Buffer *SplineMeshRenderPipeline::TakeCommandBuffer()
+    bool SplineMeshRenderPipeline::EnsureSourceSnapshot(
+        SourceMesh &source, RenderPass *forward_render_pass)
     {
-        if(!free_command_buffers_.IsEmpty())
-        {
-            const int last = free_command_buffers_.GetCount() - 1;
-            ::hgl::render::vulkan::Buffer *b = free_command_buffers_[last];
-            free_command_buffers_.Delete(last);
-            return b;
-        }
-        if(!device_)
-            return nullptr;
-        ::hgl::render::vulkan::Buffer *b = device_->CreateSSBO("SplineMesh:DrawCommand",
-                                            sizeof(::hgl::mtl::MeshDrawCommand), nullptr,
-                                            ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible,
-                                            ::hgl::render::vulkan::SharingMode::Exclusive,
-                                            ::hgl::render::vulkan::BufferUpdateClass::Default);
-        if(b)
-            DeclareIdentityCoverage(b->GetResourceIdentity());
-        return b;
+        if (source.snapshot.valid)
+            return true;
+        RenderCollectSystem *collect = context_ ? context_->GetSystem<RenderCollectSystem>().get() : nullptr;
+        if (!collect || !forward_render_pass)
+            return false;
+        const OrientationMode orientation = source.instanced
+            ? OrientationMode::SplineInstanced : OrientationMode::SplineMesh;
+        return collect->PreparePrimitiveSnapshot(source.entity_id, &orientation,
+                                                 forward_render_pass, nullptr, source.snapshot)
+            && source.snapshot.valid;
     }
 
-    ::hgl::render::vulkan::Buffer *SplineMeshRenderPipeline::TakeTaskBuffer()
+    bool SplineMeshRenderPipeline::EnsureSourceSnapshotPass(
+        SourceMesh &source, const bool shadow_pass, RenderPass *render_pass)
     {
-        if(!free_task_buffers_.IsEmpty())
-        {
-            const int last = free_task_buffers_.GetCount() - 1;
-            ::hgl::render::vulkan::Buffer *b = free_task_buffers_[last];
-            free_task_buffers_.Delete(last);
-            return b;
-        }
-        if(!device_)
-            return nullptr;
-        ::hgl::render::vulkan::Buffer *b = device_->CreateINBO("SplineMesh:TaskIndirect",
-                                            sizeof(VkDrawMeshTasksIndirectCommandEXT), nullptr,
-                                            ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible,
-                                            ::hgl::render::vulkan::SharingMode::Exclusive,
-                                            ::hgl::render::vulkan::BufferUpdateClass::Default);
-        if(b)
-            DeclareIdentityCoverage(b->GetResourceIdentity());
-        return b;
+        if (!source.snapshot.valid || !render_pass)
+            return false;
+        RenderCollectSystem *collect = context_ ? context_->GetSystem<RenderCollectSystem>().get() : nullptr;
+        if (!collect)
+            return false;
+        const OrientationMode orientation = source.instanced
+            ? OrientationMode::SplineInstanced : OrientationMode::SplineMesh;
+        return collect->EnsurePrimitiveSnapshotPass(source.snapshot, &orientation, shadow_pass, render_pass);
     }
 
-    void SplineMeshRenderPipeline::ReturnCommandBuffer(::hgl::render::vulkan::Buffer *b)
+    void SplineMeshRenderPipeline::ReleaseSourceSnapshot(SourceMesh &source)
     {
-        if(b)
-            free_command_buffers_.Add(b);
+        if (context_)
+            if (RenderCollectSystem *collect = context_->GetSystem<RenderCollectSystem>().get())
+                collect->ReleasePrimitiveSnapshot(source.snapshot);
+        source.snapshot = PreparedPrimitiveRenderSnapshot{};
     }
 
-    void SplineMeshRenderPipeline::ReturnTaskBuffer(::hgl::render::vulkan::Buffer *b)
+    void SplineMeshRenderPipeline::ScheduleInstanceRetirement(PublishedInstance *instance)
     {
-        if(b)
-            free_task_buffers_.Add(b);
-    }
-
-    void SplineMeshRenderPipeline::ScheduleVersionRetirement(Version *version)
-    {
-        if(!version)
+        if (!instance)
             return;
-        version->retire_requested = version->range.Retire();
-        retired_.Add(version);
+        if (!instance->retire_requested)
+        {
+            instance->retire_requested = true;
+            retired_.Add(instance);
+        }
     }
 
-    void SplineMeshRenderPipeline::PumpRetiredVersions()
+    void SplineMeshRenderPipeline::PumpRetiredInstances()
     {
-        if(!device_)
+        if (!device_)
             return;
-
-        for(int i = retired_.GetCount() - 1; i >= 0; --i)
+        const bool proof_all = device_->IsQuiesceProven() || device_->IsDeviceLost();
+        for (int i = retired_.GetCount() - 1; i >= 0; --i)
         {
-            Version *v = retired_[i];
-            if(!v)
+            PublishedInstance *inst = retired_[i];
+            if (!inst)
             {
                 retired_.DeleteSwap(i);
                 continue;
             }
-
-            if(!v->retire_requested)
-                v->retire_requested = v->range.Retire();
-            if(!v->retire_requested)
+            if (!proof_all && (!inst->version || !inst->version->draw.CanRelease()))
                 continue;
-            if(!RangeUseIsRetired(v->range))
+            if (inst->version && !inst->version->Shutdown(true))
                 continue;
-
             retired_.DeleteSwap(i);
-            v->range = ::hgl::render::vulkan::BufferRangeHandle();
-            ReturnRowToFreeList(v->row_id);
-            ReturnMaterialInstanceRows(v->material_row_base, v->material_row_count);
-            ReturnCommandBuffer(v->command_buffer);
-            ReturnTaskBuffer(v->task_buffer);
-            versions_.Remove(v);
+            ReturnRowToFreeList(inst->row_id);
+            ReturnMaterialInstanceRows(inst->material_row_base, inst->material_row_count);
+            instances_.Remove(inst);
             ReapRetiredRecords();
         }
-
-        if(range_pool_.IsReady())
-            range_pool_.Collect();
+        if (transform_index_pool_.IsReady())
+            transform_index_pool_.Collect();
+        if (candidate_world_.GetResidency())
+            candidate_world_.GetResidency()->PruneExpired();
     }
 
     void SplineMeshRenderPipeline::ReapRetiredRecords()
     {
-        for(int i = records_.GetCount() - 1; i >= 0; --i)
+        for (int i = records_.GetCount() - 1; i >= 0; --i)
         {
             Record *record = records_[i];
-            if(!record || record->active || record->current)
+            if (!record || record->active || record->current)
                 continue;
-
-            // Retired versions are detached from record.current; record can be released safely.
             records_.DeleteAt(i);
         }
-
-        for(int i = sources_.GetCount() - 1; i >= 0; --i)
+        for (int i = sources_.GetCount() - 1; i >= 0; --i)
         {
             SourceMesh *source = sources_[i];
-            if(!source)
+            if (!source)
                 continue;
             bool referenced = false;
-            for(int ri = 0; ri < records_.GetCount(); ++ri)
+            for (int ri = 0; ri < records_.GetCount(); ++ri)
             {
                 const Record *record = records_[ri];
-                if(record && record->source_id == source->id)
+                if (record && record->source_id == source->id)
                 {
                     referenced = true;
                     break;
                 }
             }
-            if(referenced)
+            if (referenced)
                 continue;
             ReleaseSourceSnapshot(*source);
             sources_.DeleteAt(i);
         }
     }
 
+    void SplineMeshRenderPipeline::RevokeRecord(Record &record)
+    {
+        if (record.current)
+        {
+            hgl::SharedPtr<SplineCandidateVersion> old_version;
+            const char *reason = nullptr;
+            if (candidate_world_.Revoke(record.component_entity, record.mount_generation,
+                                        old_version, &reason))
+            {
+                ScheduleInstanceRetirement(record.current);
+                record.current = nullptr;
+            }
+        }
+        record.drawable = false;
+        record.published_revision = 0u;
+        Entity *entity = context_ ? context_->GetEntity(record.component_entity) : nullptr;
+        SetComponentPublished(entity, 0u);
+    }
+
     void SplineMeshRenderPipeline::DeactivateComponentRecord(Record &record)
     {
+        RevokeRecord(record);
         record.active = false;
         record.dirty = false;
-        record.drawable = false;
-        record.pending_sections.Clear();
-        if(record.current)
-        {
-            ScheduleVersionRetirement(record.current);
-            record.current = nullptr;
-        }
+        record.last_sync_ok = true;
     }
 
     void SplineMeshRenderPipeline::SyncComponents()
     {
-        if(!context_)
+        if (!context_)
             return;
         SplineMeshBakeSystem *bake = context_->GetSystem<SplineMeshBakeSystem>().get();
-        if(!bake)
+        if (!bake)
             return;
 
-        for(int i = 0; i < records_.GetCount(); ++i)
+        for (int i = 0; i < records_.GetCount(); ++i)
         {
             Record *record = records_[i];
-            if(!record || !record->active)
+            if (!record || !record->active)
                 continue;
             Entity *entity = context_->GetEntity(record->component_entity);
-            const SplineBakedSnapshot *snapshot = nullptr;
-            if(entity)
+            const SplineLocalCacheSnapshot *local = nullptr;
+            if (entity)
             {
-                if(entity->HasComponent<SplineMeshComponent>())
-                    snapshot = bake->GetSnapshot(record->component_entity);
-                else if(entity->HasComponent<InstancedSplineMeshComponent>())
-                    snapshot = bake->GetInstancedSnapshot(record->component_entity);
+                if (entity->HasComponent<SplineMeshComponent>())
+                    local = bake->GetLocalSnapshot(record->component_entity);
+                else if (entity->HasComponent<InstancedSplineMeshComponent>())
+                    local = bake->GetInstancedLocalSnapshot(record->component_entity);
             }
-            if(snapshot && snapshot->valid && snapshot->drawable && !snapshot->sections.IsEmpty())
-                continue;
-
-            if(entity)
-            {
-                if(auto *single = entity->GetComponent<SplineMeshComponent>())
-                    single->published_revision = 0u;
-                if(auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
-                    instanced->published_revision = 0u;
-            }
-            DeactivateComponentRecord(*record);
+            if (!entity || !local || !local->valid || !local->drawable || local->bindings.IsEmpty())
+                DeactivateComponentRecord(*record);
         }
 
-        const auto attach = [this, bake](Entity *entity, const SplineBakedSnapshot &snapshot, const bool instanced)
+        const auto attach = [this](Entity *entity, const SplineLocalCacheSnapshot &local, const bool instanced)
         {
-            if(!entity || !snapshot.valid || !snapshot.drawable || snapshot.sections.IsEmpty()
-             || snapshot.instance_count == 0u)
+            if (!entity || !local.valid || !local.drawable || local.bindings.IsEmpty()
+                || local.instance_count == 0u)
                 return;
             const EntityID entity_id = entity->GetEntityID();
-
             SourceMesh *source = nullptr;
-            for(int i = 0; i < sources_.GetCount(); ++i)
+            for (int i = 0; i < sources_.GetCount(); ++i)
             {
                 SourceMesh *candidate = sources_[i];
-                if(candidate && candidate->entity_id == entity_id
-                 && candidate->instanced == instanced)
+                if (candidate && candidate->entity_id == entity_id && candidate->instanced == instanced)
                 {
                     source = candidate;
                     break;
                 }
             }
-            if(!source)
+            if (!source)
             {
                 source = sources_.Create();
-                if(!source)
+                if (!source)
                     return;
                 source->id = next_id_++;
                 source->entity_id = entity_id;
                 source->instanced = instanced;
             }
-
             hgl::PrimitiveHandle current_handle;
-            if(const auto *single = entity->GetComponent<SplineMeshComponent>())
+            uint64_t mount_generation = 0u;
+            if (const auto *single = entity->GetComponent<SplineMeshComponent>())
+            {
                 current_handle = single->primitive_handle;
-            else if(const auto *instance = entity->GetComponent<InstancedSplineMeshComponent>())
+                mount_generation = single->mount_generation;
+            }
+            else if (const auto *instance = entity->GetComponent<InstancedSplineMeshComponent>())
+            {
                 current_handle = instance->primitive_handle;
-            if(!(source->source_handle == current_handle))
+                mount_generation = instance->mount_generation;
+            }
+            if (!(source->source_handle == current_handle))
             {
                 ReleaseSourceSnapshot(*source);
-                source->snapshot = PreparedPrimitiveRenderSnapshot{};
-                source->draw_groups = 0u;
                 source->source_handle = current_handle;
             }
 
             Record *record = nullptr;
-            for(int i = 0; i < records_.GetCount(); ++i)
+            for (int i = 0; i < records_.GetCount(); ++i)
             {
                 Record *candidate = records_[i];
-                if(candidate && candidate->active
-                 && candidate->component_entity == entity_id
-                 && candidate->instanced == instanced)
+                if (candidate && candidate->active
+                    && candidate->component_entity == entity_id
+                    && candidate->instanced == instanced)
                 {
                     record = candidate;
                     break;
                 }
             }
-            if(!record)
+            if (!record)
             {
                 record = records_.Create();
-                if(!record)
+                if (!record)
                     return;
                 record->id = next_id_++;
                 record->name = instanced ? AnsiString("InstancedSplineMesh") : AnsiString("SplineMesh");
                 record->component_entity = entity_id;
+                record->instanced = instanced;
                 record->active = true;
             }
-
-            if(record->current && !record->dirty && record->synced_serial == snapshot.serial)
+            if (record->current && !record->dirty && record->synced_serial == local.serial
+                && record->mount_generation == mount_generation)
                 return;
-
             record->source_id = source->id;
             record->instanced = instanced;
-            record->instance_count = snapshot.instance_count;
-            record->revision = snapshot.serial;
-            record->synced_serial = snapshot.serial;
-            record->pending_sections = snapshot.sections;
-            record->pending_params = snapshot.deform_params;
-            record->has_component_bounds = snapshot.has_bounds;
-            record->component_bounds_min = snapshot.bounds_min;
-            record->component_bounds_max = snapshot.bounds_max;
+            record->mount_generation = mount_generation != 0u ? mount_generation : 1u;
+            record->instance_count = local.instance_count;
+            record->section_count = local.section_count;
+            record->revision = local.cpu_revision != 0u ? local.cpu_revision : 1u;
+            record->synced_serial = local.serial;
             record->dirty = true;
         };
 
-        ValueArray<SplineMeshComponent *> single_components;
-        context_->GetComponents<SplineMeshComponent>(single_components);
-        for(int i = 0; i < single_components.GetCount(); ++i)
+        ValueArray<SplineMeshComponent *> singles;
+        context_->GetComponents<SplineMeshComponent>(singles);
+        for (int i = 0; i < singles.GetCount(); ++i)
         {
-            SplineMeshComponent *component = single_components[i];
-            if(!component || !component->GetOwner())
+            SplineMeshComponent *component = singles[i];
+            if (!component || !component->GetOwner())
                 continue;
-            const EntityID entity_id = component->GetOwnerID();
-            const SplineBakedSnapshot *snapshot = bake->GetSnapshot(entity_id);
-            if(snapshot)
-                attach(component->GetOwner(), *snapshot, false);
+            const SplineLocalCacheSnapshot *local = bake->GetLocalSnapshot(component->GetOwnerID());
+            if (local)
+                attach(component->GetOwner(), *local, false);
         }
-
-        ValueArray<InstancedSplineMeshComponent *> instanced_components;
-        context_->GetComponents<InstancedSplineMeshComponent>(instanced_components);
-        for(int i = 0; i < instanced_components.GetCount(); ++i)
+        ValueArray<InstancedSplineMeshComponent *> instanceds;
+        context_->GetComponents<InstancedSplineMeshComponent>(instanceds);
+        for (int i = 0; i < instanceds.GetCount(); ++i)
         {
-            InstancedSplineMeshComponent *component = instanced_components[i];
-            if(!component || !component->GetOwner())
+            InstancedSplineMeshComponent *component = instanceds[i];
+            if (!component || !component->GetOwner())
                 continue;
-            const EntityID entity_id = component->GetOwnerID();
-            const SplineBakedSnapshot *snapshot = bake->GetInstancedSnapshot(entity_id);
-            if(snapshot)
-                attach(component->GetOwner(), *snapshot, true);
+            const SplineLocalCacheSnapshot *local = bake->GetInstancedLocalSnapshot(component->GetOwnerID());
+            if (local)
+                attach(component->GetOwner(), *local, true);
         }
-
         ReapRetiredRecords();
     }
 
-    uint32_t SplineMeshRenderPipeline::GetComponentRecordId(const EntityID entity) const
+    bool SplineMeshRenderPipeline::PublishRecord(Record &record, SourceMesh &source,
+                                                  const SplineLocalCacheSnapshot &local)
     {
-        for(int i = 0; i < records_.GetCount(); ++i)
-        {
-            const Record *record = records_[i];
-            if(record && record->active
-             && record->component_entity == entity)
-                return record->id;
-        }
-        return 0u;
-    }
-
-    bool SplineMeshRenderPipeline::CreateVersion(Record &record,
-                                                 ValueArray<hgl::curve::SplineMeshSection> &flat_sections,
-                                                 const hgl::curve::SplineDeformParams &params,
-                                                 Version *&out_version,
-                                                 uint32_t &out_section_count,
-                                                 uint32_t &out_instance_count)
-    {
-        out_version = nullptr;
-        if(!device_ || !initialized_ || flat_sections.IsEmpty())
+        if (!initialized_ || !source.snapshot.valid || local.bindings.IsEmpty())
+            return false;
+        const SplineInstanceBinding &first = local.bindings[0];
+        if (!first.mapping.valid || !first.curve)
+            return false;
+        scene::PrimitiveAsset const *asset = source.snapshot.primitive_asset.Get();
+        scene::Geometry *geometry = asset ? asset->GetGeometry() : nullptr;
+        if (!geometry)
+            return false;
+        const VertexAttribBuffer *position_buffer = geometry->GetVertexAttribBuffer(VertexSemantic::Position);
+        if (!position_buffer)
+            position_buffer = geometry->GetVertexAttribBuffer(0);
+        const IndexBuffer *index_buffer = geometry->GetIBO();
+        if (!position_buffer || !index_buffer)
             return false;
 
-        SourceMesh *source = FindSource(record.source_id);
-        if(!source || !source->snapshot.valid)
-            return false;
-
-        const uint32_t instance_count = record.instanced ? record.instance_count : 1u;
-        if(instance_count == 0u)
-            return false;
-        const int total_sections = flat_sections.GetCount();
-        if(total_sections % static_cast<int>(instance_count) != 0)
-            return false;
-        const uint32_t section_count = static_cast<uint32_t>(total_sections) / instance_count;
-        if(section_count == 0u)
-            return false;
-
-        SplineGPUHeaderCPU header{};
-        header.forward_axis = static_cast<uint32_t>(params.forward_axis);
-        header.section_count = section_count;
-        header.instance_stride_sections = record.instanced ? section_count : 0u;
-        header.local_axis_min = params.local_axis_min;
-        header.local_axis_max = params.local_axis_max;
-        header.range_start = params.range_start;
-        header.range_end = params.range_end;
-
-        const VkDeviceSize raw_bytes = kSplineGPUHeaderBytes
-            + static_cast<VkDeviceSize>(section_count)
-            * static_cast<VkDeviceSize>(instance_count)
-            * kSplineGPUSectionBytes;
-        const VkDeviceSize align = range_pool_.GetAlignment() > 1u ? range_pool_.GetAlignment() : 16u;
-        const VkDeviceSize bytes = AlignUp(raw_bytes, align);
-
-        ::hgl::render::vulkan::BufferRangeWriteLease lease = range_pool_.Acquire(bytes, record.name + ":SplineSections");
-        if(!lease.IsValid())
-            return false;
-
-        ValueArray<SplineGPUSectionCPU> gpu_sections;
-        gpu_sections.Resize(total_sections);
-        SplineGPUSectionCPU *dst = gpu_sections.GetData();
-        for(int i = 0; i < total_sections; ++i)
-            dst[i] = PackSection(flat_sections[i]);
-        bool written = lease.Write(0, &header, sizeof(header))
-            && lease.Write(kSplineGPUHeaderBytes, dst,
-                           static_cast<VkDeviceSize>(total_sections) * kSplineGPUSectionBytes);
-        if(written && (raw_bytes < bytes))
-        {
-            uint8_t zero[16] = {};
-            written = lease.Zero(raw_bytes, bytes - raw_bytes);
-            (void)zero;
-        }
-        ::hgl::render::vulkan::BufferRangeHandle range;
-        if(!written || !lease.Commit(range) || !range.IsValid())
+        const uint32_t instance_count = local.instance_count;
+        if (instance_count == 0u || instance_count > kMaxMaterialInstanceRows)
             return false;
 
         uint32_t row_id = 0u;
-        if(!AcquireRow(row_id))
+        if (!AcquireRow(row_id))
             return false;
-
-        GraphicsContext *gc = context_->Environment().GetGraphicsContext();
-        GlobalSSBOBufferRegistry *row_pool = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
-        if(!row_pool)
-        {
-            ReturnRowToFreeList(row_id);
-            return false;
-        }
-
-        ::hgl::mtl::MeshDrawParams row = source->snapshot.mesh_draw_params;
+        hgl::mtl::MeshDrawParams row = source.snapshot.mesh_draw_params;
         row.addr_instance_transforms = 0u;
-        if(!row_pool->Write(row_id, row))
+        GlobalSSBOBufferRegistry *row_pool = context_->Environment().GetGraphicsContext()->GetGlobalSSBOBufferRegistry();
+        if (!row_pool || !row_pool->Write(row_id, row))
+        {
+            ReturnRowToFreeList(row_id);
+            return false;
+        }
+        bool host_valid = false;
+        glm::mat4 host_matrix(1.0f);
+        const TransformAccessor ta = context_->Spatial().GetTransformByEntity(record.component_entity);
+        if (ta.IsValid())
+        {
+            host_matrix = ta.GetWorldMatrix();
+            host_valid = ValidateSplineInstanceTransform(host_matrix);
+        }
+        hgl::mtl::GeometryAABB aabb{};
+        FillAABBForLocalBounds(local, host_valid, host_matrix, aabb);
+        if (!row_pool->WriteGeometryAABB(row_id, aabb))
         {
             ReturnRowToFreeList(row_id);
             return false;
         }
 
-        ::hgl::mtl::GeometryAABB aabb{};
-        if(record.has_component_bounds)
-        {
-            const math::Vector3f center = (record.component_bounds_min + record.component_bounds_max) * 0.5f;
-            const math::Vector3f extent = (record.component_bounds_max - record.component_bounds_min) * 0.5f;
-            aabb.center[0] = center.x;
-            aabb.center[1] = center.y;
-            aabb.center[2] = center.z;
-            aabb.center[3] = std::sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z);
-            aabb.extents[0] = extent.x;
-            aabb.extents[1] = extent.y;
-            aabb.extents[2] = extent.z;
-        }
-        else if(source->snapshot.has_local_bounds)
-        {
-            const math::Vector3f center = source->snapshot.local_bounds.GetCenter();
-            const math::Vector3f extent = source->snapshot.local_bounds.GetExtent();
-            aabb.center[0] = center.x;
-            aabb.center[1] = center.y;
-            aabb.center[2] = center.z;
-            aabb.center[3] = source->snapshot.local_bounds.GetDiagonal() * 0.5f;
-            aabb.extents[0] = extent.x;
-            aabb.extents[1] = extent.y;
-            aabb.extents[2] = extent.z;
-        }
-        else
-            aabb.center[3] = GlobalSSBOBufferRegistry::kAlwaysVisibleRadius;
-        if(!row_pool->WriteGeometryAABB(row_id, aabb))
+        uint32_t material_base = UINT32_MAX;
+        if (!AcquireMaterialInstanceRows(instance_count, material_base))
         {
             ReturnRowToFreeList(row_id);
             return false;
         }
-
-        ::hgl::render::vulkan::Buffer *command_buffer = TakeCommandBuffer();
-        ::hgl::render::vulkan::Buffer *task_buffer = TakeTaskBuffer();
-        if(!command_buffer || !task_buffer)
+        const VkDeviceSize material_row_bytes = sizeof(hgl::mtl::MaterialInstanceAddresses);
+        auto *material_addresses = static_cast<hgl::mtl::MaterialInstanceAddresses *>(
+            MapBuffer(material_instance_rows_,
+                      static_cast<VkDeviceSize>(material_base) * material_row_bytes
+                          + static_cast<VkDeviceSize>(instance_count) * material_row_bytes));
+        if (!material_addresses)
         {
-            ReturnCommandBuffer(command_buffer);
-            ReturnTaskBuffer(task_buffer);
+            ReturnMaterialInstanceRows(material_base, instance_count);
             ReturnRowToFreeList(row_id);
             return false;
         }
-
-        auto *command = static_cast<::hgl::mtl::MeshDrawCommand *>(
-            MapBuffer(command_buffer, 0, sizeof(::hgl::mtl::MeshDrawCommand)));
-        if(!command)
+        material_addresses += material_base;
+        const MaterialRuntimeRow &runtime_row = source.snapshot.material_runtime_row;
+        for (uint32_t i = 0u; i < instance_count; ++i)
         {
-            ReturnCommandBuffer(command_buffer);
-            ReturnTaskBuffer(task_buffer);
-            ReturnRowToFreeList(row_id);
-            return false;
-        }
-        command->geometry_id = row_id;
-        command->first_instance = 0u;
-        command_buffer->GetGPUBuffer()->Unmap();
-
-        auto *task = static_cast<VkDrawMeshTasksIndirectCommandEXT *>(
-            MapBuffer(task_buffer, 0, sizeof(VkDrawMeshTasksIndirectCommandEXT)));
-        if(!task)
-        {
-            ReturnCommandBuffer(command_buffer);
-            ReturnTaskBuffer(task_buffer);
-            ReturnRowToFreeList(row_id);
-            return false;
-        }
-        task->groupCountX = source->draw_groups;
-        task->groupCountY = record.instanced ? instance_count : 1u;
-        task->groupCountZ = 1u;
-        task_buffer->GetGPUBuffer()->Unmap();
-
-        uint32_t material_row_base = UINT32_MAX;
-        if(!AcquireMaterialInstanceRows(instance_count, material_row_base))
-        {
-            ReturnCommandBuffer(command_buffer);
-            ReturnTaskBuffer(task_buffer);
-            ReturnRowToFreeList(row_id);
-            return false;
-        }
-
-        const VkDeviceSize material_row_bytes =
-            sizeof(::hgl::mtl::MaterialInstanceAddresses);
-        const VkDeviceSize material_rows_bytes =
-            static_cast<VkDeviceSize>(instance_count) * material_row_bytes;
-        const uint64_t material_rows_offset =
-            static_cast<uint64_t>(material_row_base) * material_row_bytes;
-        auto *material_addresses = static_cast<::hgl::mtl::MaterialInstanceAddresses *>(
-            MapBuffer(material_instance_rows_, material_rows_offset, material_rows_bytes));
-        if(!material_addresses)
-        {
-            ReturnMaterialInstanceRows(material_row_base, instance_count);
-            ReturnCommandBuffer(command_buffer);
-            ReturnTaskBuffer(task_buffer);
-            ReturnRowToFreeList(row_id);
-            return false;
-        }
-        for(uint32_t i = 0u; i < instance_count; ++i)
-        {
-            material_addresses[i].payload_index =
-                source->snapshot.material_runtime_row.data_index_row;
+            material_addresses[i].payload_index = runtime_row.data_index_row;
             material_addresses[i].texture_reference_index =
-                source->snapshot.material_runtime_row.material_texture_configuration.IsValid()
-                    ? source->snapshot.material_runtime_row.material_texture_configuration.row_index
-                    : 0u;
+                runtime_row.material_texture_configuration.IsValid()
+                    ? runtime_row.material_texture_configuration.row_index : 0u;
             material_addresses[i].shadow_bias_multiplier = 1.0f;
         }
-        material_instance_rows_->GetGPUBuffer()->Unmap();
+        UnmapBuffer(material_instance_rows_);
 
-        Version *slot = versions_.Create();
-        if(!slot)
+        SplineBatchDrawSourceContract contract{};
+        contract.geometry_id = source.snapshot.geometry_id;
+        contract.geometry_generation = geometry->GetPublishedGeometryID() != 0u
+            ? geometry->GetPublishedGeometryID() : source.snapshot.geometry_id;
+        contract.vertex_buffer = position_buffer;
+        contract.index_buffer = index_buffer;
+        contract.vertex_count = static_cast<uint32_t>(geometry->GetVertexCount());
+        contract.vertex_stride = position_buffer->GetStride();
+        contract.index_first = geometry->GetFirstIndex();
+        contract.index_count = source.snapshot.mesh_draw_params.index_count != 0u
+            ? source.snapshot.mesh_draw_params.index_count : geometry->GetIndexCount();
+        contract.topology = 1u;
+        contract.vertex_layout = 1u;
+        contract.material_key = runtime_row.data_index_row != 0u ? runtime_row.data_index_row : 1u;
+        contract.forward_axis = first.mapping.forward_axis;
+        contract.range_start = first.mapping.range_start;
+        contract.range_end = first.mapping.range_end;
+        contract.bounds_min = first.mapping.source_bounds_min;
+        contract.bounds_max = first.mapping.source_bounds_max;
+        ShaderProgram *forward_program = nullptr;
+        if (GraphicsContext *gc = context_->Environment().GetGraphicsContext())
         {
-            ReturnMaterialInstanceRows(material_row_base, instance_count);
-            ReturnCommandBuffer(command_buffer);
-            ReturnTaskBuffer(task_buffer);
+            if (IRenderTarget *target = context_->Environment().GetRenderTarget())
+            {
+                forward_program = context_->RenderData().GetMaterialRuntimePipelineTable()
+                    .GetProgram(record.component_entity, target->GetRenderPass());
+            }
+        }
+        for (uint32_t p = 0u; p < kSplineBatchDrawPassCount; ++p)
+            contract.passes[p] = MakeSplinePassProgram(forward_program);
+
+        hgl::SharedPtr<SplineCandidateVersion> new_version;
+        hgl::SharedPtr<SplineCandidateVersion> old_version;
+        const char *reason = nullptr;
+        if (!candidate_world_.Publish(record.component_entity, record.mount_generation,
+                                      record.revision, local, contract,
+                                      new_version, &old_version, &reason)
+            || !new_version)
+        {
+            ReturnMaterialInstanceRows(material_base, instance_count);
             ReturnRowToFreeList(row_id);
-            return false;
-        }
-
-        slot->owner_record_id = record.id;
-        slot->range = range;
-        slot->range_bytes = bytes;
-        slot->row_id = row_id;
-        slot->command_buffer = command_buffer;
-        slot->task_buffer = task_buffer;
-        slot->section_count = section_count;
-        slot->instance_count = instance_count;
-        slot->draw_groups = source->draw_groups;
-        slot->material_row_base = material_row_base;
-        slot->material_row_count = instance_count;
-        slot->written_spline_addr = 0u;
-        slot->row_params = row;
-        slot->retire_requested = false;
-
-        out_version = slot;
-        out_section_count = section_count;
-        out_instance_count = instance_count;
-        return true;
-    }
-
-    bool SplineMeshRenderPipeline::SyncRecord(Record &record)
-    {
-        if(!initialized_)
-            return false;
-
-        SourceMesh *source = FindSource(record.source_id);
-        if(!source || !source->snapshot.valid)
-            return false;
-
-        ValueArray<hgl::curve::SplineMeshSection> flat;
-        flat.Resize(record.pending_sections.GetCount());
-        for(int i = 0; i < record.pending_sections.GetCount(); ++i)
-            flat[i] = record.pending_sections[i];
-
-        if(flat.IsEmpty())
-        {
-            if(record.current)
-            {
-                ScheduleVersionRetirement(record.current);
-                record.current = nullptr;
-            }
-            record.drawable = false;
-            record.dirty = false;
-            record.last_sync_ok = true;
-            record.published_revision = record.revision;
-            if(context_)
-            {
-                Entity *entity = context_->GetEntity(record.component_entity);
-                if(entity)
-                {
-                    if(auto *single = entity->GetComponent<SplineMeshComponent>())
-                        single->published_revision = 0u;
-                    if(auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
-                        instanced->published_revision = 0u;
-                }
-            }
-            return true;
-        }
-
-        hgl::curve::SplineDeformParams effective_params = record.pending_params;
-        if(!source->snapshot.has_local_bounds)
-            return false;
-
-        const math::Vector3f source_min = source->snapshot.local_bounds.GetMin();
-        const math::Vector3f source_max = source->snapshot.local_bounds.GetMax();
-        switch(effective_params.forward_axis)
-        {
-            case hgl::curve::SplineForwardAxis::X:
-                effective_params.local_axis_min = source_min.x;
-                effective_params.local_axis_max = source_max.x;
-                break;
-            case hgl::curve::SplineForwardAxis::Z:
-                effective_params.local_axis_min = source_min.z;
-                effective_params.local_axis_max = source_max.z;
-                break;
-            case hgl::curve::SplineForwardAxis::Y:
-            default:
-                effective_params.local_axis_min = source_min.y;
-                effective_params.local_axis_max = source_max.y;
-                break;
-        }
-        if(!(effective_params.local_axis_max > effective_params.local_axis_min))
-            return false;
-
-        uint32_t section_count = 0u;
-        uint32_t instance_count = 0u;
-        Version *candidate = nullptr;
-        if(!CreateVersion(record, flat, effective_params, candidate, section_count, instance_count))
-        {
             record.last_sync_ok = false;
             record.dirty = true;
             return false;
         }
 
-        if(record.current)
-            ScheduleVersionRetirement(record.current);
-        record.current = candidate;
+        PublishedInstance *inst = instances_.Create();
+        if (!inst)
+        {
+            hgl::SharedPtr<SplineCandidateVersion> rolled_back;
+            candidate_world_.Revoke(record.component_entity, record.mount_generation, rolled_back, nullptr);
+            if (rolled_back)
+                rolled_back->Shutdown(true);
+            ReturnMaterialInstanceRows(material_base, instance_count);
+            ReturnRowToFreeList(row_id);
+            record.last_sync_ok = false;
+            record.dirty = true;
+            return false;
+        }
+        inst->version = new_version;
+        inst->row_id = row_id;
+        inst->material_row_base = material_base;
+        inst->material_row_count = instance_count;
+        inst->section_count = local.section_count;
+        inst->instance_count = instance_count;
+        inst->revision = record.revision;
+        inst->owner_record_id = record.id;
+        inst->row_params = row;
+        inst->source_contract = contract;
+        inst->written_spline_addr = 0u;
+        inst->retire_requested = false;
+
+        if (record.current)
+            ScheduleInstanceRetirement(record.current);
+        record.current = inst;
         record.drawable = true;
         record.dirty = false;
         record.last_sync_ok = true;
         record.published_revision = record.revision;
+        record.section_count = local.section_count;
+        record.instance_count = instance_count;
+        Entity *entity = context_->GetEntity(record.component_entity);
+        SetComponentPublished(entity, record.revision);
+        if (entity)
+        {
+            if (auto *single = entity->GetComponent<SplineMeshComponent>())
+                if (single->status_reason == SplineMeshStatusReason::UnsupportedTransform)
+                    single->status_reason = SplineMeshStatusReason::None;
+            if (auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+                if (instanced->status_reason == SplineMeshStatusReason::UnsupportedTransform)
+                    instanced->status_reason = SplineMeshStatusReason::None;
+        }
         return true;
     }
 
     bool SplineMeshRenderPipeline::PrepareFrame()
     {
-        if(!context_)
+        if (!context_)
             return false;
         const uint32_t frame = context_->Runner().FrameCache().frame_serial;
-        if(prepared_frame_ == frame)
+        if (prepared_frame_ == frame)
             return true;
         prepared_frame_ = frame;
-        PumpRetiredVersions();
+        PumpRetiredInstances();
         return true;
     }
 
     void SplineMeshRenderPipeline::RunBuild()
     {
-        if(!context_ || !PrepareFrame())
+        if (!context_ || !PrepareFrame())
             return;
-
         SyncComponents();
-
         bool any_dirty = false;
-        for(int i = 0; i < records_.GetCount(); ++i)
+        for (int i = 0; i < records_.GetCount(); ++i)
         {
             Record *r = records_[i];
-            if(r && r->active && r->dirty)
+            if (r && r->active && r->dirty)
             {
                 any_dirty = true;
                 break;
             }
         }
-        if(!any_dirty)
+        if (!any_dirty)
             return;
-
-        if(!initialized_ && !Initialize())
+        if (!initialized_ && !Initialize())
         {
-            for(int i = 0; i < records_.GetCount(); ++i)
-            {
-                Record *r = records_[i];
-                if(r && r->active && r->dirty)
-                {
-                    r->last_sync_ok = false;
-                }
-            }
+            for (int i = 0; i < records_.GetCount(); ++i)
+                if (records_[i] && records_[i]->active && records_[i]->dirty)
+                    records_[i]->last_sync_ok = false;
             return;
         }
-
-        for(int i = 0; i < records_.GetCount(); ++i)
+        SplineMeshBakeSystem *bake = context_->GetSystem<SplineMeshBakeSystem>().get();
+        RenderPass *forward_pass = nullptr;
+        if (IRenderTarget *target = context_->Environment().GetRenderTarget())
+            forward_pass = target->GetRenderPass();
+        for (int i = 0; i < records_.GetCount(); ++i)
         {
             Record *r = records_[i];
-            SourceMesh *source = r ? FindSource(r->source_id) : nullptr;
-            ::hgl::render::vulkan::RenderPass *forward_pass = nullptr;
-            if(::hgl::render::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
-                forward_pass = target->GetRenderPass();
-            if(r && r->active && r->dirty && source
-               && EnsureSourceSnapshot(*source, forward_pass))
+            if (!r || !r->active || !r->dirty)
+                continue;
+            SourceMesh *source = FindSource(r->source_id);
+            if (!source || !EnsureSourceSnapshot(*source, forward_pass))
+                continue;
+            const SplineLocalCacheSnapshot *local = nullptr;
+            if (bake)
             {
-                if(SyncRecord(*r) && context_)
-                {
-                    Entity *entity = context_->GetEntity(r->component_entity);
-                    if(entity)
-                    {
-                        if(auto *single = entity->GetComponent<SplineMeshComponent>())
-                            single->published_revision = r->published_revision;
-                        if(auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
-                            instanced->published_revision = r->published_revision;
-                    }
-                }
+                local = r->instanced ? bake->GetInstancedLocalSnapshot(r->component_entity)
+                                     : bake->GetLocalSnapshot(r->component_entity);
             }
+            if (!local || !local->valid || !local->drawable)
+                continue;
+            PublishRecord(*r, *source, *local);
         }
-
-        if(range_pool_.IsReady())
-            range_pool_.Collect();
     }
 
     void SplineMeshRenderPipeline::Render(RenderCmdBuffer *cmd)
     {
-        if(!cmd || !context_ || !initialized_)
+        if (!cmd || !context_ || !initialized_)
             return;
-
-        ::hgl::render::vulkan::RenderPass *active_pass = nullptr;
-        if(::hgl::render::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
+        RenderPass *active_pass = nullptr;
+        if (IRenderTarget *target = context_->Environment().GetRenderTarget())
             active_pass = target->GetRenderPass();
-        if(!active_pass)
+        if (!active_pass)
             return;
-        if(context_->Runner().PassScope().IsCardShadowLayerPass())
+        if (context_->Runner().PassScope().IsCardShadowLayerPass())
             return;
-
         GraphicsContext *gc = context_->Environment().GetGraphicsContext();
-        if(!gc)
+        if (!gc)
             return;
         GlobalSSBOBufferRegistry *row_pool = gc->GetGlobalSSBOBufferRegistry();
-        if(!row_pool)
+        RenderPassManager *pass_manager = gc->GetRenderPassManager();
+        if (!row_pool || !pass_manager)
             return;
-
+        Buffer *mesh_draw_params_buffer = row_pool->GetMeshDrawParamsBuffer();
+        if (!mesh_draw_params_buffer)
+            return;
+        MaterialRuntimePipelineTable &pipeline_table =
+            context_->RenderData().GetMaterialRuntimePipelineTable();
         const uint64_t addr_global = gc->GetGlobalAddressesAddress();
         const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress();
         const uint32_t active_cam_row = context_->GetActiveCameraRow();
-        scene::RenderPassManager *pass_manager = gc->GetRenderPassManager();
-        MaterialRuntimePipelineTable &pipeline_table =
-            context_->RenderData().GetMaterialRuntimePipelineTable();
-        if(!pass_manager)
-            return;
-        ::hgl::render::vulkan::GPUBuffer *l2w_gpu = identity_l2w_ ? identity_l2w_->GetGPUBuffer() : nullptr;
-        ::hgl::render::vulkan::GPUBuffer *l2w_index_gpu = identity_l2w_index_ ? identity_l2w_index_->GetGPUBuffer() : nullptr;
-        ::hgl::render::vulkan::GPUBuffer *count_gpu = draw_count_buffer_ ? draw_count_buffer_->GetGPUBuffer() : nullptr;
-        if(!l2w_gpu || !l2w_index_gpu || !count_gpu)
-            return;
-
-        ::hgl::render::vulkan::Pipeline *bound_pipeline = nullptr;
-        const bool shadow_pass =
-            context_->Runner().PassScope().IsShadowPass()
+        const bool shadow_pass = context_->Runner().PassScope().IsShadowPass()
             || context_->Runner().PassScope().IsShadowMapPass();
+        const uint32_t pass_index = shadow_pass ? kSplineBatchDrawPassShadow : kSplineBatchDrawPassColor;
+        const uint32_t frame_slot = context_->Runner().FrameCache().frame_serial & 1u;
 
-        for(int i = 0; i < records_.GetCount(); ++i)
+        for (int i = 0; i < records_.GetCount(); ++i)
         {
             Record *record = records_[i];
-            if(!record || !record->active || !record->current || !record->drawable)
+            if (!record || !record->active || !record->current || !record->current->version
+                || !record->drawable || !record->current->version->draw.IsPrepared())
                 continue;
-            if(!context_->Spatial().IsEntityVisible(record->component_entity))
+            if (!context_->Spatial().IsEntityVisible(record->component_entity))
+                continue;
+            Entity *entity = context_->GetEntity(record->component_entity);
+            if (!entity)
+                continue;
+            bool enabled = false;
+            if (auto *single = entity->GetComponent<SplineMeshComponent>())
+                enabled = single->enabled;
+            else if (auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+                enabled = instanced->enabled;
+            if (!enabled)
                 continue;
 
-            Version *version = record->current;
+            const TransformAccessor ta = context_->Spatial().GetTransformByEntity(record->component_entity);
+            if (ta.IsValid() && !ValidateSplineInstanceTransform(ta.GetWorldMatrix()))
+            {
+                if (auto *single = entity->GetComponent<SplineMeshComponent>())
+                    single->status_reason = SplineMeshStatusReason::UnsupportedTransform;
+                else if (auto *instanced = entity->GetComponent<InstancedSplineMeshComponent>())
+                    instanced->status_reason = SplineMeshStatusReason::UnsupportedTransform;
+                continue;
+            }
+
             SourceMesh *source = FindSource(record->source_id);
-            if(!source || !source->snapshot.valid
-             || version->material_row_base == UINT32_MAX
-             || version->material_row_count != version->instance_count)
+            if (!source || !EnsureSourceSnapshotPass(*source, shadow_pass, active_pass))
+                continue;
+            scene::PrimitiveAsset const *primitive_asset = source->snapshot.primitive_asset.Get();
+            scene::Geometry *geometry = primitive_asset ? primitive_asset->GetGeometry() : nullptr;
+            if (!geometry)
                 continue;
 
-            if(!EnsureSourceSnapshotPass(*source, shadow_pass, active_pass))
+            PublishedInstance *instance = record->current;
+            SplineBatchDrawSourceContract const &contract = instance->source_contract;
+            MaterialRuntimePipelineTable::PipelineBorrow pass_borrow =
+                pipeline_table.Borrow(record->component_entity, active_pass, pass_manager);
+            ShaderProgram *material_program =
+                pipeline_table.GetProgram(record->component_entity, active_pass);
+            if (!pass_borrow.Get() || !material_program || !pass_borrow.GetHandle().IsValid())
                 continue;
 
-            scene::PrimitiveAsset const *primitive_asset =
-                source->snapshot.primitive_asset.Get();
-            scene::Geometry *geometry =
-                primitive_asset ? primitive_asset->GetGeometry() : nullptr;
-            ::hgl::render::vulkan::Buffer *mesh_draw_params_buffer =
-                row_pool->GetMeshDrawParamsBuffer();
-            if(!geometry || !mesh_draw_params_buffer)
-                continue;
-
-            MaterialRuntimePipelineTable::PipelineBorrow pipeline_borrow =
-                pipeline_table.Borrow(source->entity_id, active_pass, pass_manager);
-            ::hgl::render::vulkan::ShaderProgram *material =
-                pipeline_table.GetProgram(source->entity_id, active_pass);
-            ::hgl::render::vulkan::Pipeline *pipeline = pipeline_borrow.Get();
-            if(!pipeline || !material)
-                continue;
-
-            if(bound_pipeline != pipeline)
-            {
-                if(!detail::RecordPipelineReadUse(
-                       cmd, pipeline_borrow.GetHandle(), "spline-mesh-pipeline"))
-                    continue;
-                cmd->BindPipeline(pipeline);
-                cmd->ApplyPipelineState(
-                    pipeline_table.GetConfig(source->entity_id, active_pass));
-                gc->BindGlobalDescriptorSets(cmd, material->GetPipelineLayout());
-                bound_pipeline = pipeline;
-            }
-
-            uint64_t spline_addr = 0u;
-            if(!version->range.BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read, 0u, version->range_bytes, spline_addr)
-             || spline_addr == 0u)
-                continue;
-
-            if(version->written_spline_addr != spline_addr)
-            {
-                version->row_params.addr_instance_transforms = spline_addr;
-                if(!row_pool->Write(version->row_id, version->row_params))
-                    continue;
-                version->written_spline_addr = spline_addr;
-            }
-
-            ::hgl::render::vulkan::GPUBuffer *command_gpu = version->command_buffer ? version->command_buffer->GetGPUBuffer() : nullptr;
-            ::hgl::render::vulkan::GPUBuffer *task_gpu = version->task_buffer ? version->task_buffer->GetGPUBuffer() : nullptr;
-            if(!command_gpu || !task_gpu || !material_instance_rows_)
-                continue;
-
-            const MaterialRuntimeRow &runtime_row =
-                source->snapshot.material_runtime_row;
-            ::hgl::render::vulkan::Buffer *material_data_buffer = nullptr;
-            const auto &material_binding =
-                runtime_row.material_ssbo_binding;
-            if(material_binding.IsValid())
+            const MaterialRuntimeRow &runtime_row = source->snapshot.material_runtime_row;
+            Buffer *material_data_buffer = nullptr;
+            if (runtime_row.material_ssbo_binding.IsValid())
             {
                 scene::GlobalRowBufferInfo material_buffer{};
-                if(!row_pool->TryGetRowBuffer(
-                       material_binding.ssbo_id, material_buffer)
-                   || !material_buffer.buffer)
+                if (!row_pool->TryGetRowBuffer(runtime_row.material_ssbo_binding.ssbo_id, material_buffer)
+                    || !material_buffer.buffer)
                     continue;
                 material_data_buffer = material_buffer.buffer;
             }
-
-            const bool used =
-                detail::RecordGeometryReadUses(cmd, geometry)
-             && detail::RecordBufferReadUse(
-                    cmd, mesh_draw_params_buffer->GetResourceIdentity(),
-                    "SplineMesh:mesh_draw_params")
-             && detail::RecordBufferReadUse(
-                    cmd, version->command_buffer->GetResourceIdentity(),
-                    "SplineMesh:draw-command")
-             && detail::RecordBufferReadUse(
-                    cmd, version->task_buffer->GetResourceIdentity(),
-                    "SplineMesh:task-indirect")
-             && detail::RecordBufferReadUse(
-                    cmd, draw_count_buffer_->GetResourceIdentity(),
-                    "SplineMesh:draw-count")
-             && detail::RecordBufferReadUse(
-                    cmd, identity_l2w_->GetResourceIdentity(),
-                    "SplineMesh:identity-l2w")
-             && detail::RecordBufferReadUse(
-                    cmd, identity_l2w_index_->GetResourceIdentity(),
-                    "SplineMesh:identity-l2w-index")
-             && detail::RecordBufferReadUse(
-                    cmd, material_instance_rows_->GetResourceIdentity(),
-                    "SplineMesh:material-instance-addresses")
-             && (!material_data_buffer
-              || detail::RecordBufferReadUse(
-                     cmd, material_data_buffer->GetResourceIdentity(),
-                     "SplineMesh:material-data"));
-            if(!used)
+            if (!material_data_buffer)
                 continue;
-
-            uint64_t texture_reference_base_addr =
-                runtime_row.material_texture_zero_row_gpu;
-            if(texture_reference_base_addr == 0u
-               && runtime_row.material_texture_configuration.IsValid())
+            uint64_t texture_base = runtime_row.material_texture_zero_row_gpu;
+            if (texture_base == 0u && runtime_row.material_texture_configuration.IsValid())
             {
-                texture_reference_base_addr =
-                    runtime_row.material_texture_row_gpu
+                texture_base = runtime_row.material_texture_row_gpu
                     - uint64_t(runtime_row.material_texture_configuration.row_index)
                     * uint64_t(runtime_row.material_texture_configuration.row_stride);
             }
 
-            scene::PushRootAddresses(cmd,
-                                     device_,
-                                     material->GetPipelineLayout(),
-                                     addr_global,
-                                     addr_world,
-                                     command_gpu,
-                                     l2w_gpu,
-                                     l2w_index_gpu,
-                                     material_instance_rows_->GetGPUBuffer(),
-                                     texture_reference_base_addr,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr,
-                                     active_cam_row,
-                                     0u,
-                                     0u,
-                                     static_cast<VkDeviceSize>(version->material_row_base)
-                                         * sizeof(::hgl::mtl::MaterialInstanceAddresses));
+            const uint32_t instance_count = instance->instance_count;
+            TransformReadBinding binding;
+            AnsiString bind_reason;
+            bool resolved = false;
+            if (ta.IsValid())
+            {
+                ValueArray<TransformID> handles;
+                handles.Resize(static_cast<int>(instance_count));
+                if (handles.GetCount() == static_cast<int>(instance_count))
+                {
+                    const TransformID id = ta.GetID();
+                    for (uint32_t h = 0u; h < instance_count; ++h)
+                        handles[static_cast<int>(h)] = id;
+                    resolved = ResolveTransformReadBinding(*context_, transform_index_pool_,
+                                                           handles.GetData(), instance_count, 0u,
+                                                           false, binding, bind_reason);
+                }
+            }
+            else
+            {
+                resolved = ResolveIdentityTransformReadBinding(*context_, transform_index_pool_,
+                                                               instance_count, binding, bind_reason);
+            }
+            if (!resolved || !binding.IsValid())
+                continue;
 
-            cmd->DrawMeshTasksIndirectCount(task_gpu->GetVkDeviceBuffer(), 0,
-                                            count_gpu->GetVkDeviceBuffer(), 0, 1u);
+            SplineBatchDrawPassBinding pass{};
+            pass.pass_index = pass_index;
+            pass.frame_slot = frame_slot;
+            pass.geometry_id = contract.geometry_id;
+            pass.geometry_generation = contract.geometry_generation;
+            pass.topology = contract.topology;
+            pass.vertex_layout = contract.vertex_layout;
+            pass.material_key = contract.material_key;
+            pass.program = contract.passes[pass_index];
+            pass.first_instance = 0u;
+            pass.transform_binding = &binding;
+            pass.mesh_draw_params = mesh_draw_params_buffer;
+            Buffer *material_texture_rows = nullptr;
+            if (runtime_row.material_texture_configuration.IsValid())
+            {
+                if (SSBOBufferRegistry *ssbo_registry = gc->GetSSBOBufferRegistry())
+                {
+                    material_texture_rows = ssbo_registry->GetMaterialTextureConfigurationBuffer(
+                        runtime_row.material_texture_configuration);
+                }
+            }
+            if (texture_base != 0u && !material_texture_rows)
+                continue;
+            pass.material_instance_rows = material_instance_rows_;
+            pass.material_data = material_data_buffer;
+            pass.material_texture_rows = material_texture_rows;
+            pass.material_row_base = instance->material_row_base;
+            pass.material_row_count = instance->material_row_count;
+            pass.texture_reference_base_addr = texture_base;
+            pass.program_identity = MakeResourceIdentity(pass_borrow.GetHandle());
+
+            ProductionDrawSink sink;
+            sink.device = device_;
+            sink.graphics = gc;
+            sink.row_pool = row_pool;
+            sink.pipeline_table = &pipeline_table;
+            sink.pass_manager = pass_manager;
+            sink.active_pass = active_pass;
+            sink.entity_id = record->component_entity;
+            sink.snapshot = &source->snapshot;
+            sink.geometry_snapshot = &source->snapshot;
+            sink.instance = instance;
+            sink.addr_global = addr_global;
+            sink.addr_world = addr_world;
+            sink.active_cam_row = active_cam_row;
+            sink.texture_reference_base_addr = texture_base;
+
+            const char *reason = nullptr;
+            instance->version->RecordPass(*context_, cmd, pass, sink, nullptr, &reason);
         }
     }
 
-    void SplineMeshRenderPipeline::DestroyPooledBuffers()
+    void SplineMeshRenderPipeline::DestroyMaterialRows()
     {
-        for(int i = 0; i < free_command_buffers_.GetCount(); ++i)
+        if (material_instance_rows_)
         {
-            ::hgl::render::vulkan::Buffer *b = free_command_buffers_[i];
-            if(b)
-            {
-                ForgetIdentity(b->GetResourceIdentity());
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(b);
-            }
+            ForgetCoverage(device_, material_instance_rows_->GetResourceIdentity());
+            BufferLifecycleAccess::Destroy(material_instance_rows_);
+            material_instance_rows_ = nullptr;
         }
-        free_command_buffers_.Clear();
-
-        for(int i = 0; i < free_task_buffers_.GetCount(); ++i)
-        {
-            ::hgl::render::vulkan::Buffer *b = free_task_buffers_[i];
-            if(b)
-            {
-                ForgetIdentity(b->GetResourceIdentity());
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(b);
-            }
-        }
-        free_task_buffers_.Clear();
+        for (uint32_t i = 0u; i < kMaxMaterialInstanceRows; ++i)
+            material_instance_rows_in_use_[i] = false;
     }
 
     void SplineMeshRenderPipeline::Shutdown()
     {
-        bool has_resources = initialized_
-            || identity_l2w_ || identity_l2w_index_ || draw_count_buffer_
-            || material_instance_rows_
-            || !sources_.IsEmpty()
-            || !records_.IsEmpty()
-            || !versions_.IsEmpty()
-            || !retired_.IsEmpty()
-            || !owned_rows_.IsEmpty()
-            || !free_command_buffers_.IsEmpty()
-            || !free_task_buffers_.IsEmpty()
-            || range_pool_.IsReady();
-        if(!has_resources)
+        bool has_resources = initialized_ || material_instance_rows_ || !sources_.IsEmpty()
+            || !records_.IsEmpty() || !instances_.IsEmpty() || !retired_.IsEmpty()
+            || !owned_rows_.IsEmpty() || transform_index_pool_.IsReady();
+        if (!has_resources)
             return;
-
-        const bool terminal_close_proof = device_ && (device_->IsQuiesceProven() || device_->IsDeviceLost());
-
-        for(int i = 0; i < versions_.GetCount(); ++i)
-        {
-            Version *v = versions_[i];
-            if(v && !v->range.IsRetiring())
-                v->range.Retire();
-        }
-        if(range_pool_.IsReady())
-            range_pool_.BeginClose();
-
-        if(device_ && !terminal_close_proof && !device_->WaitIdle())
+        const bool terminal_proof = device_ && (device_->IsQuiesceProven() || device_->IsDeviceLost());
+        if (device_ && !terminal_proof && !device_->WaitIdle())
         {
             shutdown_deferred_ = true;
             MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] Shutdown 推迟：GPU 完成未被证明");
             return;
         }
-
-        for(int i = 0; i < versions_.GetCount(); ++i)
-            if(versions_[i])
-                versions_[i]->range = ::hgl::render::vulkan::BufferRangeHandle();
-
-        if(range_pool_.IsReady())
+        for (int i = 0; i < instances_.GetCount(); ++i)
         {
-            if(!range_pool_.Shutdown(terminal_close_proof))
-            {
-                shutdown_deferred_ = true;
-                MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] Shutdown 推迟：分段帧 Range 尚未收敛");
-                return;
-            }
+            PublishedInstance *inst = instances_[i];
+            if (inst && inst->version)
+                inst->version->Shutdown(true);
         }
-
-        for(int i = 0; i < versions_.GetCount(); ++i)
-        {
-            Version *v = versions_[i];
-            if(!v)
-                continue;
-            if(v->command_buffer)
-            {
-                ForgetIdentity(v->command_buffer->GetResourceIdentity());
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(v->command_buffer);
-                v->command_buffer = nullptr;
-            }
-            if(v->task_buffer)
-            {
-                ForgetIdentity(v->task_buffer->GetResourceIdentity());
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(v->task_buffer);
-                v->task_buffer = nullptr;
-            }
-        }
-        versions_.ClearAndDeallocate();
         retired_.Clear();
-
-        for(int i = 0; i < sources_.GetCount(); ++i)
-            if(sources_[i])
+        for (int i = 0; i < records_.GetCount(); ++i)
+            if (records_[i])
+                records_[i]->current = nullptr;
+        instances_.ClearAndDeallocate();
+        records_.ClearAndDeallocate();
+        for (int i = 0; i < sources_.GetCount(); ++i)
+            if (sources_[i])
                 ReleaseSourceSnapshot(*sources_[i]);
         sources_.ClearAndDeallocate();
-        DestroyPooledBuffers();
+        candidate_world_.ReleaseAll(true);
 
-        if(!terminal_close_proof)
+        if (transform_index_pool_.IsReady())
         {
-            for(int i = 0; i < records_.GetCount(); ++i)
-                if(records_[i])
-                    records_[i]->current = nullptr;
+            transform_index_pool_.BeginClose();
+            if (!transform_index_pool_.Shutdown(true))
+            {
+                shutdown_deferred_ = true;
+                return;
+            }
+            transform_index_pool_.Release();
         }
-        records_.ClearAndDeallocate();
-        free_rows_.Clear();
-
         GraphicsContext *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         GlobalSSBOBufferRegistry *pool = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
-        if(pool)
-        {
-            for(int i = 0; i < owned_rows_.GetCount(); ++i)
+        if (pool)
+            for (int i = 0; i < owned_rows_.GetCount(); ++i)
                 pool->ReleaseID(owned_rows_[i], UINT64_MAX);
-        }
         owned_rows_.Clear();
-
-        if(identity_l2w_)
-        {
-            ForgetIdentity(identity_l2w_->GetResourceIdentity());
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(identity_l2w_);
-            identity_l2w_ = nullptr;
-        }
-        if(identity_l2w_index_)
-        {
-            ForgetIdentity(identity_l2w_index_->GetResourceIdentity());
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(identity_l2w_index_);
-            identity_l2w_index_ = nullptr;
-        }
-        if(draw_count_buffer_)
-        {
-            ForgetIdentity(draw_count_buffer_->GetResourceIdentity());
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(draw_count_buffer_);
-            draw_count_buffer_ = nullptr;
-        }
-        if(material_instance_rows_)
-        {
-            ForgetIdentity(material_instance_rows_->GetResourceIdentity());
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(material_instance_rows_);
-            material_instance_rows_ = nullptr;
-        }
-        for(uint32_t i = 0u; i < kMaxMaterialInstanceRows; ++i)
-            material_instance_rows_in_use_[i] = false;
+        free_rows_.Clear();
+        DestroyMaterialRows();
         device_ = nullptr;
         initialized_ = false;
         prepared_frame_ = UINT32_MAX;

@@ -231,6 +231,24 @@ uint64_t SSBOBufferRegistry::GetMaterialTextureConfigurationZeroRowAddress(
     return pool ? pool->GetZeroRowAddress() : 0;
 }
 
+::hgl::render::vulkan::Buffer *
+    SSBOBufferRegistry::GetMaterialTextureConfigurationBuffer(
+        const MaterialTextureConfigurationAllocation &allocation) const
+{
+    if (!allocation.IsValid())
+        return nullptr;
+    for (int i = 0;
+         i < material_texture_reference_pools.GetCount();
+         ++i)
+    {
+        MaterialTextureReferencePool *pool =
+            material_texture_reference_pools[i];
+        if (pool && pool->GetPoolKey() == allocation.pool_key)
+            return pool->GetBuffer();
+    }
+    return nullptr;
+}
+
 bool SSBOBufferRegistry::RetireMaterialTextureConfiguration(
     const MaterialTextureConfigurationAllocation &allocation,
     const uint64_t retire_epoch)

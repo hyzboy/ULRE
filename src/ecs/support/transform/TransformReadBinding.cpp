@@ -188,10 +188,15 @@ namespace hgl::ecs
                     return false;
             }
         }
-        else if (first_instance_ != 0u || instance_count_ != 1u || index_table_count_ != 1u
-                 || rows_.GetCount() != 1 || rows_[0] != kIdentityL2WSlot)
+        else
         {
-            return false;
+            if (first_instance_ != 0u || instance_count_ == 0u
+                || index_table_count_ != instance_count_
+                || rows_.GetCount() != static_cast<int>(instance_count_))
+                return false;
+            for (int i = 0; i < rows_.GetCount(); ++i)
+                if (rows_[i] != kIdentityL2WSlot)
+                    return false;
         }
 
         uint64_t index_addr = 0;
@@ -355,6 +360,78 @@ namespace hgl::ecs
         out.index_table_count_ = table_count;
         out.index_range_bytes_ = static_cast<uint32_t>(index_bytes);
         out.identity_ = use_identity;
+        out.valid_ = true;
+        return true;
+    }
+
+    bool ResolveIdentityTransformReadBinding(ECSContext &world,
+                                             ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                             const uint32_t instance_count,
+                                             TransformReadBinding &out,
+                                             AnsiString &out_reason)
+    {
+        out = TransformReadBinding{};
+        out_reason = nullptr;
+        if (instance_count == 0u)
+        {
+            out_reason = "identity-instance-count-zero";
+            return false;
+        }
+        if (!index_pool.IsReady() || (index_pool.GetAlignment() % kIndexRangeAlign) != 0u)
+        {
+            out_reason = "index-range-pool-alignment-invalid";
+            return false;
+        }
+        CurrentMatrixView current;
+        if (!ResolveCurrentMatrixView(world, current, out_reason))
+            return false;
+
+        const uint64_t index_bytes = static_cast<uint64_t>(instance_count) * kIndexEntryBytes;
+        if (index_bytes > (std::numeric_limits<uint32_t>::max)())
+        {
+            out_reason = "index-table-size-invalid";
+            return false;
+        }
+        ValueArray<uint32_t> rows;
+        rows.Resize(static_cast<int>(instance_count));
+        if (rows.GetCount() != static_cast<int>(instance_count))
+        {
+            out_reason = "index-table-allocation-failed";
+            return false;
+        }
+        for (uint32_t i = 0u; i < instance_count; ++i)
+            rows[static_cast<int>(i)] = kIdentityL2WSlot;
+
+        ::hgl::render::vulkan::BufferRangeWriteLease lease =
+            index_pool.Acquire(static_cast<VkDeviceSize>(index_bytes), "TransformReadIdentityRange");
+        if (!lease.IsValid())
+        {
+            out_reason = "index-range-allocation-failed";
+            return false;
+        }
+        if (!lease.Write(0, rows.GetData(), index_bytes))
+        {
+            lease.Abort();
+            out_reason = "index-range-write-failed";
+            return false;
+        }
+        ::hgl::render::vulkan::BufferRangeHandle committed;
+        if (!lease.Commit(committed) || !committed.IsValid())
+        {
+            out_reason = "index-range-commit-failed";
+            return false;
+        }
+        out.index_range_ = committed;
+        out.rows_ = rows;
+        out.matrix_identity_ = current.identity;
+        out.matrix_address_ = current.address;
+        out.matrix_bytes_ = current.bytes;
+        out.frame_epoch_ = current.epoch;
+        out.first_instance_ = 0u;
+        out.instance_count_ = instance_count;
+        out.index_table_count_ = instance_count;
+        out.index_range_bytes_ = static_cast<uint32_t>(index_bytes);
+        out.identity_ = true;
         out.valid_ = true;
         return true;
     }

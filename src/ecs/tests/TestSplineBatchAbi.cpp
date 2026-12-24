@@ -196,9 +196,13 @@ int main()
     AnsiString pipeline_cpp;
     const bool pipeline_read = ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshRenderPipeline.cpp"), pipeline_cpp);
     Check(pipeline_read
-          && Contains(pipeline_cpp, "SplineGPUHeaderCPU")
-          && Contains(pipeline_cpp, "instance_stride_sections"),
-          "production Spline pipeline keeps the old layout until atomic shader switch");
+          && Contains(pipeline_cpp, "candidate_world_")
+          && Contains(pipeline_cpp, "SplineCandidateVersion")
+          && Contains(pipeline_cpp, "SplineBatchDrawPassBinding")
+          && Contains(pipeline_cpp, "DrawMeshTasksIndirectCount")
+          && !Contains(pipeline_cpp, "SplineGPUHeaderCPU")
+          && !Contains(pipeline_cpp, "instance_stride_sections"),
+          "production Spline pipeline consumes the candidate batch ABI");
 
     if (failed == 0)
     {

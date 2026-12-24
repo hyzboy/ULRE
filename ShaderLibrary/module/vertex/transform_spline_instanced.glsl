@@ -5,15 +5,12 @@
 // @ulre require Resource Camera
 // @ulre uses spline_deform_helpers
 // @ulre end
-// Stage 3: instanced SplineMesh deformation.
-// Each instance selects its own contiguous section slice in the shared BDA table
-// via header.instance_stride_sections and gl_InstanceIndex.
-
+// Stage 3: resident curve deformation for instanced SplineMesh (new batch ABI).
 #include "module/vertex/helpers/spline_deform_helpers.glsl"
 
 vec3 GetWorldPos(vec4 local_pos)
 {
-    return SplineDeformPosition(local_pos.xyz, uint(gl_InstanceIndex));
+    return SplineResidentWorldPosition(local_pos.xyz);
 }
 
 vec3 GetPrevWorldPos(vec4 local_pos)
@@ -23,7 +20,7 @@ vec3 GetPrevWorldPos(vec4 local_pos)
 
 vec3 GetWorldNormal(vec3 local_normal)
 {
-    return SplineDeformNormal(Position, local_normal, uint(gl_InstanceIndex));
+    return SplineResidentWorldNormal(Position, local_normal);
 }
 
 vec4 GetClipPos(vec4 local_pos)

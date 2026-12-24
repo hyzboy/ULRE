@@ -6,54 +6,18 @@
 // @ulre end
 // GPU spline mesh deformation helpers shared by single and instanced transform modules.
 //
-// Buffer layout is pointed to by draw_params.addr_instance_transforms:
-//   offset 0:  SplineGPUHeader (32 bytes)
-//   offset 32: SplineGPUSection array (128 bytes per section, scalar layout)
-// When header.instance_stride_sections != 0, section base advances by
-// gl_InstanceIndex * instance_stride_sections.
-// This mirrors CMMath/hgl/curve/CurvePath.h SplineDeformParams and
-// EvaluateSplineMeshVertex.
+// New batch ABI (sc-shader):
+//   draw_params.addr_instance_transforms -> SplineBatchHeader (32 B) + instance rows (80 B)
+//   global_addresses.addr_spline_curve_pool -> SplineCurveRow[] (16 B)
+//   global_addresses.addr_spline_section_pool -> SplineSectionRow[] (128 B)
+// Position order: host L2W * instance local_to_batch * local curve deformation.
+// The L2W index table is addressed by absolute gl_InstanceIndex; the batch
+// instance table is addressed by gl_InstanceIndex - draw_params.first_instance.
 
 #include "module/descriptor/ubo/scene_ubo.glsl"
+#include "contract/spline_batch_contract.glsl"
 
-struct SplineGPUHeader
-{
-    uint forward_axis;
-    uint section_count;
-    uint instance_stride_sections;
-    uint flags;
-    float local_axis_min;
-    float local_axis_max;
-    float range_start;
-    float range_end;
-};
-
-layout(buffer_reference, scalar, buffer_reference_align=16)
-buffer SplineHeaderRef { SplineGPUHeader h; };
-
-struct SplineGPUSection
-{
-    vec3 start_position;
-    vec3 end_position;
-    vec3 start_tangent;
-    vec3 end_tangent;
-    vec3 start_normal;
-    vec3 end_normal;
-    vec3 start_binormal;
-    vec3 end_binormal;
-    vec3 start_scale;
-    vec3 end_scale;
-    float start_width;
-    float end_width;
-};
-
-layout(buffer_reference, scalar, buffer_reference_align=16)
-buffer SplineSectionRef { SplineGPUSection s; };
-
-const uint SPLINE_GPU_HEADER_BYTES = 32u;
-const uint SPLINE_GPU_SECTION_BYTES = 128u;
-
-struct SplineGPUFrame
+struct SplineResidentFrame
 {
     vec3 position;
     vec3 tangent;
@@ -62,23 +26,6 @@ struct SplineGPUFrame
     vec3 scale;
     float width;
 };
-
-SplineGPUHeader SplineLoadHeader()
-{
-    return SplineHeaderRef(draw_params.addr_instance_transforms).h;
-}
-
-SplineGPUSection SplineLoadSection(SplineGPUHeader h, uint section_index, uint instance_index)
-{
-    uint base_section = 0u;
-    if (h.instance_stride_sections != 0u)
-        base_section = instance_index * h.instance_stride_sections;
-
-    uint64_t addr = draw_params.addr_instance_transforms
-        + uint64_t(SPLINE_GPU_HEADER_BYTES)
-        + uint64_t(base_section + section_index) * uint64_t(SPLINE_GPU_SECTION_BYTES);
-    return SplineSectionRef(addr).s;
-}
 
 float SplineAxisCoordinate(vec3 local_position, uint forward_axis)
 {
@@ -89,9 +36,7 @@ float SplineAxisCoordinate(vec3 local_position, uint forward_axis)
     return local_position.y;
 }
 
-// Mirrors CMMath GetSplineDeformDistance: d = mix(range_start, range_end, t).
-// Host validation guarantees finite values and 0 <= range_start < range_end <= 1.
-float SplineDeformDistance(SplineGPUHeader h, float local_axis)
+float SplineDeformDistance(SplineBatchHeader h, float local_axis)
 {
     float span = h.local_axis_max - h.local_axis_min;
     float t = (abs(span) > 1e-8) ? clamp((local_axis - h.local_axis_min) / span, 0.0, 1.0) : 0.0;
@@ -100,17 +45,31 @@ float SplineDeformDistance(SplineGPUHeader h, float local_axis)
     return mix(rs, re, t);
 }
 
-SplineGPUFrame SplineEvaluateFrame(SplineGPUHeader h, float local_axis, uint instance_index)
+uint SplineLocalInstanceIndex()
 {
-    SplineGPUFrame f;
-    float d_norm = SplineDeformDistance(h, local_axis);
+    return SplineBatchInstanceIndex(uint(gl_InstanceIndex), draw_params.first_instance);
+}
 
-    uint count = max(h.section_count, 1u);
+SplineBatchInstanceRow SplineLoadInstanceRow()
+{
+    uint64_t table_addr = draw_params.addr_instance_transforms
+        + uint64_t(HGL_SPLINE_BATCH_INSTANCE_TABLE_OFFSET);
+    return SplineBatchInstanceTableRef(table_addr).rows[SplineLocalInstanceIndex()];
+}
+
+SplineResidentFrame SplineEvaluateResidentFrame(SplineBatchHeader h,
+                                                SplineCurveRow curve,
+                                                float local_axis)
+{
+    SplineResidentFrame f;
+    float d_norm = SplineDeformDistance(h, local_axis);
+    uint count = max(curve.section_count, 1u);
     float section_f = d_norm * float(count);
     uint index = uint(min(floor(section_f), float(count - 1u)));
     float u = clamp(section_f - float(index), 0.0, 1.0);
 
-    SplineGPUSection s = SplineLoadSection(h, index, instance_index);
+    SplineSectionRow s = SplineSectionRowRef(global_addresses.addr_spline_section_pool)
+        .rows[curve.section_offset + index];
     f.position = mix(s.start_position, s.end_position, u);
     f.scale = mix(s.start_scale, s.end_scale, u);
     f.width = mix(s.start_width, s.end_width, u);
@@ -143,18 +102,17 @@ SplineGPUFrame SplineEvaluateFrame(SplineGPUHeader h, float local_axis, uint ins
     return f;
 }
 
-vec3 SplineDeformPosition(vec3 local_position, uint instance_index)
+vec3 SplineDeformResidentLocalPosition(vec3 local_position,
+                                       SplineBatchHeader h,
+                                       SplineCurveRow curve)
 {
-    SplineGPUHeader h = SplineLoadHeader();
     float local_axis = SplineAxisCoordinate(local_position, h.forward_axis);
-    SplineGPUFrame f = SplineEvaluateFrame(h, local_axis, instance_index);
+    SplineResidentFrame f = SplineEvaluateResidentFrame(h, curve, local_axis);
 
     float n_coord;
     float b_coord;
     float n_scale;
     float b_scale;
-    // binormal = normal x tangent; X/Z forward negate the binormal coordinate so the
-    // mapping stays a proper rotation (no mirrored normals / winding). Keep in sync with CurvePath.cpp.
     if (h.forward_axis == 0u)
     {
         n_coord = local_position.y;
@@ -176,15 +134,16 @@ vec3 SplineDeformPosition(vec3 local_position, uint instance_index)
         n_scale = f.scale.x;
         b_scale = f.scale.z;
     }
-
     return f.position + f.normal * (n_coord * n_scale * f.width) + f.binormal * (b_coord * b_scale);
 }
 
-vec3 SplineDeformNormal(vec3 local_position, vec3 local_normal, uint instance_index)
+vec3 SplineDeformResidentLocalNormal(vec3 local_position,
+                                     vec3 local_normal,
+                                     SplineBatchHeader h,
+                                     SplineCurveRow curve)
 {
-    SplineGPUHeader h = SplineLoadHeader();
     float local_axis = SplineAxisCoordinate(local_position, h.forward_axis);
-    SplineGPUFrame f = SplineEvaluateFrame(h, local_axis, instance_index);
+    SplineResidentFrame f = SplineEvaluateResidentFrame(h, curve, local_axis);
 
     float n_forward;
     float n_normal;
@@ -215,7 +174,6 @@ vec3 SplineDeformNormal(vec3 local_position, vec3 local_normal, uint instance_in
         n_scale = f.scale.x;
         b_scale = f.scale.z;
     }
-
     if (abs(n_scale) <= 1e-8)
         n_scale = 1.0;
     if (abs(b_scale) <= 1e-8)
@@ -224,9 +182,40 @@ vec3 SplineDeformNormal(vec3 local_position, vec3 local_normal, uint instance_in
     if (abs(n_scale_width) <= 1e-8)
         n_scale_width = 1.0;
 
-    vec3 world_normal = f.tangent * n_forward
+    vec3 local_out = f.tangent * n_forward
         + f.normal * (n_normal / n_scale_width)
         + f.binormal * (n_binormal / b_scale);
+    float len = length(local_out);
+    return (len > 1e-8) ? local_out / len : f.normal;
+}
+
+mat4 SplineResidentCombinedMatrix()
+{
+    uint transform_id = ResolveTransformID(uint(gl_InstanceIndex));
+    SplineBatchInstanceRow row = SplineLoadInstanceRow();
+    return l2w.mats[transform_id] * row.local_to_batch;
+}
+
+vec3 SplineResidentWorldPosition(vec3 local_position)
+{
+    SplineBatchHeader h = SplineBatchHeaderRef(draw_params.addr_instance_transforms).h;
+    uint curve_row = SplineLoadInstanceRow().curve_row;
+    SplineCurveRow curve = SplineCurveRowRef(global_addresses.addr_spline_curve_pool).rows[curve_row];
+    vec3 local_deformed = SplineDeformResidentLocalPosition(local_position, h, curve);
+    mat4 combined = SplineResidentCombinedMatrix();
+    return (combined * vec4(local_deformed, 1.0)).xyz;
+}
+
+vec3 SplineResidentWorldNormal(vec3 local_position, vec3 local_normal)
+{
+    SplineBatchHeader h = SplineBatchHeaderRef(draw_params.addr_instance_transforms).h;
+    uint curve_row = SplineLoadInstanceRow().curve_row;
+    SplineCurveRow curve = SplineCurveRowRef(global_addresses.addr_spline_curve_pool).rows[curve_row];
+    vec3 local_deformed = SplineDeformResidentLocalNormal(local_position, local_normal, h, curve);
+    mat4 combined = SplineResidentCombinedMatrix();
+    // Host and instance transforms are validated rigid + positive uniform scale;
+    // normalize(mat3(combined) * n) equals normalize(inverse-transpose(combined) * n).
+    vec3 world_normal = mat3(combined) * local_deformed;
     float len = length(world_normal);
-    return (len > 1e-8) ? world_normal / len : f.normal;
+    return (len > 1e-8) ? world_normal / len : local_deformed;
 }

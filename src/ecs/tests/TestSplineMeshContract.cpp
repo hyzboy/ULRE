@@ -296,10 +296,10 @@ namespace
             return;
         }
 
-        Check(Contains(pipeline_cpp, "BufferRangePool") && Contains(pipeline_cpp, "range_pool_.Init")
-           && Contains(pipeline_cpp, "lease.Commit(range)"), "SMC-2 immutable BufferRangePool-backed spline ranges");
-        Check(Contains(pipeline_cpp, "BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read")
-           && Contains(pipeline_cpp, "RangeUseIsRetired"), "SMC-2 GPU use evidence gates range retirement");
+        Check(Contains(pipeline_cpp, "BufferRangePool") && Contains(pipeline_cpp, "transform_index_pool_.Init")
+           && Contains(pipeline_cpp, "CanRelease"), "SMC-2 managed ranges and use evidence gate spline retirement");
+        Check(Contains(pipeline_cpp, "candidate_world_")
+           && Contains(pipeline_cpp, "SplineBatchDraw"), "SMC-2 candidate chain owns immutable pool resources");
         Check(Contains(pipeline_h, "SyncComponents")
            && Contains(pipeline_h, "GetComponentRecordStats")
            && Contains(pipeline_cpp, "SyncComponents")
@@ -328,43 +328,39 @@ namespace
               "SMC-3 legacy low-level SplineMesh API is removed");
         Check(Contains(pipeline_cpp, "OrientationMode::SplineMesh")
            && Contains(pipeline_cpp, "OrientationMode::SplineInstanced"), "SMC-3 single/instanced shader orientations");
-        Check(Contains(pipeline_cpp, "instance_stride_sections")
-           && Contains(pipeline_h, "pooled_command_buffers"), "SMC-3 instanced section table stride and buffer pool stats");
+        Check(Contains(pipeline_h, "SplineBatchDrawSourceContract")
+           && Contains(pipeline_h, "SplineCandidateWorld"), "SMC-3 production pipeline consumes the new batch source contract");
         Check(Contains(collect_h, "GeometryData::PrimitiveAssetView primitive_asset")
            && Contains(collect_cpp, "out_snapshot.primitive_asset = std::move(primitive_asset)")
            && Contains(collect_cpp, "snapshot.primitive_asset = {}"),
               "SMC-4 prepared snapshots retain and release the source primitive asset lease");
-        Check(Contains(pipeline_cpp, "source->snapshot.primitive_asset.Get()")
+        Check(Contains(pipeline_cpp, "primitive_asset.Get()")
            && Contains(pipeline_cpp, "RecordPipelineReadUse")
            && Contains(pipeline_cpp, "RecordGeometryReadUses")
-           && Contains(pipeline_cpp, "SplineMesh:mesh_draw_params")
-           && Contains(pipeline_cpp, "SplineMesh:draw-command")
-           && Contains(pipeline_cpp, "SplineMesh:task-indirect")
-           && Contains(pipeline_cpp, "SplineMesh:draw-count")
-           && Contains(pipeline_cpp, "SplineMesh:identity-l2w")
-           && Contains(pipeline_cpp, "SplineMesh:identity-l2w-index")
-           && Contains(pipeline_cpp, "SplineMesh:material-instance-addresses")
-           && Contains(pipeline_cpp, "SplineMesh:material-data")
+           && Contains(pipeline_cpp, "SplineBatchDrawPassBinding")
+           && Contains(pipeline_cpp, "PushConstants")
+           && !Contains(pipeline_cpp, "identity_l2w_")
            && ContainsInOrder(pipeline_cpp,
                               "RecordGeometryReadUses",
-                              "scene::PushRootAddresses")
-           && ContainsInOrder(pipeline_cpp,
-                              "scene::PushRootAddresses",
                               "DrawMeshTasksIndirectCount"),
               "SMC-4 spline draws register every GPU read resource before root addresses and submit");
 
         Check(Contains(vertex_cfg, "SplineMesh,") && Contains(vertex_cfg, "SplineInstanced,")
            && Contains(resolver, "transform_spline_mesh.glsl")
            && Contains(resolver, "transform_spline_instanced.glsl"), "SMC-5 orientation enum and stage3 resolver");
-        Check(Contains(glsl_helper, "SplineGPUHeader") && Contains(glsl_helper, "SplineGPUSection")
-           && Contains(glsl_helper, "SPLINE_GPU_HEADER_BYTES = 32u")
-           && Contains(glsl_helper, "SPLINE_GPU_SECTION_BYTES = 128u")
-           && Contains(glsl_helper, "start_width") && Contains(glsl_helper, "end_width")
-           && Contains(pipeline_cpp, "out.start_width = s.start_width")
-           && Contains(glsl_helper, "SplineDeformPosition") && Contains(glsl_helper, "SplineDeformNormal"),
-              "SMC-5 GPU layout matches CPU header 32B/section 128B with width");
-        Check(Contains(glsl_mesh, "SplineDeformPosition(local_pos.xyz, 0u)")
-           && Contains(glsl_inst, "gl_InstanceIndex"), "SMC-5 single and instanced transform modules bind correct instance");
+        Check(Contains(glsl_helper, "contract/spline_batch_contract.glsl")
+           && Contains(glsl_helper, "addr_instance_transforms")
+           && Contains(glsl_helper, "addr_spline_curve_pool")
+           && Contains(glsl_helper, "addr_spline_section_pool")
+           && Contains(glsl_helper, "SplineBatchInstanceIndex")
+           && Contains(glsl_helper, "ResolveTransformID")
+           && Contains(glsl_helper, "SplineResidentWorldPosition")
+           && Contains(glsl_helper, "SplineResidentWorldNormal"),
+              "SMC-5 GPU helper consumes resident batch ABI and world L2W");
+        Check(Contains(glsl_mesh, "SplineResidentWorldPosition")
+           && Contains(glsl_inst, "SplineResidentWorldPosition")
+           && !Contains(glsl_helper, "SPLINE_GPU_HEADER_BYTES"),
+              "SMC-5 single and instanced modules share the new resident helper");
 
         Check(Contains(collision_cpp, "ModelCollisionProxyComponent") && Contains(collision_cpp, "AddConvexHull")
            && Contains(collision_cpp, "OnCollisionProxyUpdated")
@@ -431,23 +427,26 @@ namespace
            && !Contains(instanced_component_h, "mesh_id"),
               "SMC-12 formal InstancedSplineMeshComponent carries per-instance curves only");
 
-        Check(Contains(snapshot_cpp, "BakeSplineSnapshot")
-           && Contains(snapshot_cpp, "BuildSplineMeshSections")
+        Check(Contains(snapshot_cpp, "BakeSplineLocalSnapshot")
+           && Contains(snapshot_cpp, "BuildLocalSections")
            && Contains(snapshot_cpp, "BuildSplineRibbon2DSections")
-           && Contains(snapshot_cpp, "ValidateTransform")
+           && Contains(snapshot_cpp, "BuildSplineMappingBinding")
+           && Contains(snapshot_cpp, "BuildSplineInstanceBinding")
+           && Contains(snapshot_cpp, "ValidateSplineInstanceTransform")
            && Contains(snapshot_cpp, "UnsupportedTransform")
-           && Contains(snapshot_cpp, "local_sections")
            && Contains(snapshot_cpp, "source_bounds_min")
+           && !Contains(snapshot_cpp, "BakeSplineSnapshot(")
+           && !Contains(snapshot_cpp, "local_sections")
            && !Contains(snapshot_cpp, "SplineMeshRenderPipeline")
            && !Contains(snapshot_cpp, "Vk")
            && !Contains(snapshot_cpp, "Jolt"),
-              "SMC-13 CPU snapshot baker is Vulkan/physics independent and validates rigid transforms");
+              "SMC-13 CPU local cache baker is Vulkan/physics independent and validates transforms");
         Check(Contains(bake_system_h, "SplineMeshBakeSystem")
            && Contains(bake_system_cpp, "ExecutionPhase::TickTransform")
            && Contains(bake_system_cpp, "requested_revision")
-           && Contains(bake_system_cpp, "retry_resources")
-           && Contains(bake_system_cpp, "GetSnapshot"),
-              "SMC-13 bake system drives component revisions and retries pending resources");
+           && Contains(bake_system_cpp, "local_retry_resources")
+           && Contains(bake_system_cpp, "GetLocalSnapshot"),
+              "SMC-13 bake system drives local component revisions and retries pending resources");
         Check(Contains(group_policy_h, "SplineMesh,")
            && Contains(group_policy_h, "{ ComponentType::SplineMesh,           SystemGroupID::SplineMesh },")
            && Contains(group_policy_h, "{ ComponentType::InstancedSplineMesh,  SystemGroupID::SplineMesh },")
@@ -460,11 +459,11 @@ namespace
         Check(Contains(pipeline_cpp, "SyncComponents")
            && Contains(pipeline_cpp, "GetComponentRecordId")
            && Contains(pipeline_cpp, "GetComponentRecordStats")
-           && Contains(pipeline_cpp, "component_bounds_min")
+           && Contains(pipeline_cpp, "GetLocalSnapshot")
+           && Contains(pipeline_cpp, "PublishRecord")
            && Contains(pipeline_cpp, "IsEntityVisible")
-           && Contains(pipeline_cpp, "SyncRecord")
            && Contains(pipeline_h, "component_entity"),
-              "SMC-15 render pipeline consumes component snapshots, deformed bounds and visibility");
+              "SMC-15 render pipeline consumes local cache snapshots, candidate publication and visibility");
         Check(Contains(collision_h, "SyncWorld")
            && Contains(collision_h, "BuildSplineCollisionCandidate")
            && Contains(collision_cpp, "SyncWorld")

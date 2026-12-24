@@ -5,15 +5,12 @@
 // @ulre require Resource Camera
 // @ulre uses spline_deform_helpers
 // @ulre end
-// Stage 3: real-time SplineMesh deformation.
-// Reads the spline header/section table from draw_params.addr_instance_transforms
-// and deforms the source mesh using section 0 (single SplineMesh path).
-
+// Stage 3: resident curve deformation for single SplineMesh (new batch ABI).
 #include "module/vertex/helpers/spline_deform_helpers.glsl"
 
 vec3 GetWorldPos(vec4 local_pos)
 {
-    return SplineDeformPosition(local_pos.xyz, 0u);
+    return SplineResidentWorldPosition(local_pos.xyz);
 }
 
 vec3 GetPrevWorldPos(vec4 local_pos)
@@ -23,7 +20,7 @@ vec3 GetPrevWorldPos(vec4 local_pos)
 
 vec3 GetWorldNormal(vec3 local_normal)
 {
-    return SplineDeformNormal(Position, local_normal, 0u);
+    return SplineResidentWorldNormal(Position, local_normal);
 }
 
 vec4 GetClipPos(vec4 local_pos)

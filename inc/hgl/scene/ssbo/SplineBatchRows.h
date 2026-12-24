@@ -7,8 +7,8 @@
 
 namespace hgl::scene::ssbo
 {
-    /// New Spline batch ABI (sc-sabi). Production still uses the old flat
-    /// SplineGPUHeader + per-instance section layout until the atomic shader switch.
+    /// Spline batch ABI (sc-sabi). Production uses this layout after the
+    /// atomic component/local-cache/candidate/draw/GLSL switch (sc-shader).
     constexpr uint32_t kSplineBatchVersion = 1u;
     constexpr uint32_t kSplineBatchHeaderBytes = 32u;
     constexpr uint32_t kSplineBatchHeaderAlign = 16u;
