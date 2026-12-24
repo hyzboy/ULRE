@@ -219,7 +219,7 @@ void ResourceUseSet::DropDispatchCensusLocked()
 
 int ResourceUseSet::FindUseLocked(const ResourceIdentity &key) const
 {
-    const uint32_t *slot=key_index.GetValuePointer(key);
+    const uint32_t *slot=key_index.GetValuePointerByKey(key);
     if(!slot || *slot>=uint32_t(uses.GetCount()))
         return -1;
     const Use &u=uses[int(*slot)];
@@ -2259,7 +2259,7 @@ bool ResourceUseSet::HasSecondaryMergeCycleLocked(const hgl::ValueArray<Secondar
             const ResourceIdentity &key=node_key[int(top)];
             const int prim_slot=FindUseLocked(key);
             const uint32_t prim_deps=prim_slot>=0?uses[prim_slot].dep_count:0u;
-            const uint32_t *snap_idx=snap_lookup.GetValuePointer(key);
+            const uint32_t *snap_idx=snap_lookup.GetValuePointerByKey(key);
             const uint32_t snap_deps=snap_idx?snapshot[int(*snap_idx)].dep_count:0u;
             const uint32_t total=prim_deps+snap_deps;
 
@@ -2282,7 +2282,7 @@ bool ResourceUseSet::HasSecondaryMergeCycleLocked(const hgl::ValueArray<Secondar
                 target=int(slot_to_node[dep_slot]);
             else
             {
-                const uint32_t *ni=new_lookup.GetValuePointer(dep);
+                const uint32_t *ni=new_lookup.GetValuePointerByKey(dep);
                 if(ni)
                     target=int(*ni);
             }

@@ -256,7 +256,7 @@ namespace hgl::ecs
             return 0;
 
         const AnsiString key(rid.c_str());
-        if (uint32_t *existing = materialization_resource_handles.GetValuePointer(key))
+        if (uint32_t *existing = materialization_resource_handles.GetValuePointerByKey(key))
             *existing = handle;
         else
             materialization_resource_handles.Add(key, handle);
@@ -269,7 +269,7 @@ namespace hgl::ecs
         if (resource_id.IsEmpty())
             return 0;
 
-        const uint32_t *handle = materialization_resource_handles.GetValuePointer(resource_id);
+        const uint32_t *handle = materialization_resource_handles.GetValuePointerByKey(resource_id);
         return handle ? *handle : 0;
     }
 

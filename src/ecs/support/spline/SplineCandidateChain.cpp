@@ -67,7 +67,7 @@ namespace hgl::ecs
             return false;
         }
 
-        Record *existing = records_.GetValuePointer(entity_id);
+        Record *existing = records_.GetValuePointerByKey(entity_id);
         if (existing)
         {
             if (mount_generation < existing->mount_generation)
@@ -161,7 +161,7 @@ namespace hgl::ecs
             if (out_reason) *out_reason = "entity-invalid";
             return false;
         }
-        Record *record = records_.GetValuePointer(entity_id);
+        Record *record = records_.GetValuePointerByKey(entity_id);
         if (!record)
         {
             if (out_reason) *out_reason = "not-published";
@@ -181,7 +181,7 @@ namespace hgl::ecs
 
     hgl::SharedPtr<SplineCandidateVersion> SplineCandidateWorld::FindCurrent(EntityID entity_id) const
     {
-        const Record *record = records_.GetValuePointer(entity_id);
+        const Record *record = records_.GetValuePointerByKey(entity_id);
         return record ? record->current : hgl::SharedPtr<SplineCandidateVersion>();
     }
 
@@ -191,7 +191,7 @@ namespace hgl::ecs
     {
         out_revision = 0u;
         out_mount_generation = 0u;
-        const Record *record = records_.GetValuePointer(entity_id);
+        const Record *record = records_.GetValuePointerByKey(entity_id);
         if (!record)
             return false;
         out_revision = record->published_revision;

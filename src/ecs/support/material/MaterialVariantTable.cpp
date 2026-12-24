@@ -10,7 +10,7 @@ namespace hgl::ecs
         // 键 = (build context, recipe 身份) **两维全同**才算同变体；索引直接以整个
         // 结构做键（全维度 operator==），哈希碰撞不会让两个不同键共用一条记录。
         MaterialVariantID existing = INVALID_MATERIAL_VARIANT_ID;
-        if (index_by_key.Get(key, existing))
+        if (index_by_key.TryGetValueByKey(key, existing))
             return existing;
 
         if (records.size() >= kMaterialVariantCapacityLimit)

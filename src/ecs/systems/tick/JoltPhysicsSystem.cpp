@@ -806,7 +806,7 @@ namespace hgl::ecs
                 return false;
 
             const AppliedCollisionShapeState *state =
-                impl->applied_shapes.GetValuePointer(EntityIDToU64(entity->GetEntityID()));
+                impl->applied_shapes.GetValuePointerByKey(EntityIDToU64(entity->GetEntityID()));
             if (!state || state->body_id != rb->jolt_body_id)
                 return true;
             if (state->shape_generation != ComputeProxyShapeGeneration(*proxy))
@@ -870,7 +870,7 @@ namespace hgl::ecs
                     ResolveSplineHostTransform(spatial, entity->GetEntityID(), host);
                     if (!host.valid)
                         return;
-                    state = impl->applied_shapes.GetValuePointer(EntityIDToU64(entity->GetEntityID()));
+                    state = impl->applied_shapes.GetValuePointerByKey(EntityIDToU64(entity->GetEntityID()));
                     if (!state || state->body_id != rb->jolt_body_id)
                         return;
                     if (!SameVec3(host.scale, state->applied_scale))
@@ -952,7 +952,7 @@ namespace hgl::ecs
                         if (impl)
                         {
                             AppliedCollisionShapeState *state =
-                                impl->applied_shapes.GetValuePointer(EntityIDToU64(entity->GetEntityID()));
+                                impl->applied_shapes.GetValuePointerByKey(EntityIDToU64(entity->GetEntityID()));
                             if (state && state->body_id == rb->jolt_body_id)
                             {
                                 state->applied_position = FromJPH(jpos);

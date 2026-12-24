@@ -264,7 +264,7 @@ namespace hgl::ecs
         /// 摘除（实体销毁 / 管线失效时调用；未登记则忽略）
         void Clear(EntityID id)
         {
-            auto *passes = entries.GetValuePointer(id);
+            auto *passes = entries.GetValuePointerByKey(id);
             if (passes)
                 for (auto &pass_entry : *passes)
                     for (auto &group_entry : pass_entry.second)
@@ -305,9 +305,9 @@ namespace hgl::ecs
 
         const Entry *FindEntry(EntityID id, ::hgl::vulkan::RenderPass *pass, uint32_t shading_group) const
         {
-            const auto *passes = entries.GetValuePointer(id);
-            const auto *groups = passes ? passes->GetValuePointer(pass) : nullptr;
-            const Entry *entry = groups ? groups->GetValuePointer(shading_group) : nullptr;
+            const auto *passes = entries.GetValuePointerByKey(id);
+            const auto *groups = passes ? passes->GetValuePointerByKey(pass) : nullptr;
+            const Entry *entry = groups ? groups->GetValuePointerByKey(shading_group) : nullptr;
             return entry;
         }
     };

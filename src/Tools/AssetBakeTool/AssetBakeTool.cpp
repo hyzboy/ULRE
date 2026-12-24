@@ -741,7 +741,7 @@ namespace
                 if (spec.name.IsEmpty())
                     continue;
                 const AnsiString uri = MakePackIDURI(mount->name, entry.id);
-                AnsiString *existing = names.GetValuePointer(spec.name);
+                AnsiString *existing = names.GetValuePointerByKey(spec.name);
                 if (existing && *existing != uri)
                 {
                     error = AnsiString("duplicate recipe name is ambiguous: ") + spec.name;
@@ -815,7 +815,7 @@ namespace
                         (!parent_name.IsEmpty() && parent_name[0] == '@')
                             ? parent_name.SubString(1)
                             : parent_name;
-                    AnsiString *found = recipe_names.GetValuePointer(lookup_name);
+                    AnsiString *found = recipe_names.GetValuePointerByKey(lookup_name);
                     if (!found)
                     {
                         error = AnsiString("parent recipe name is not indexed: ") + lookup_name;
@@ -1428,7 +1428,7 @@ namespace
                 collision_refs.Add(ref);
 
                 UnorderedMap<uint64, AnsiString> &owners = CollisionHashOwners();
-                AnsiString *owner = owners.GetValuePointer(hash);
+                AnsiString *owner = owners.GetValuePointerByKey(hash);
                 if (owner && *owner != file_name)
                 {
                     GLogInfo(u8"碰撞哈希去重: %s 与 %s 共享哈希 %016llx",

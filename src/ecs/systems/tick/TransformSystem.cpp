@@ -314,7 +314,7 @@ namespace hgl::ecs
                 // 槽号由 slot_map 反查（`static_slot_map[handle] = slot`，见 RefreshHandleOrder）——与旧写法同值。
                 world->Spatial().ForEachStaticTransform([&](TransformID id)
                 {
-                    const uint32_t *idx = static_slot_map.GetValuePointer(id);
+                    const uint32_t *idx = static_slot_map.GetValuePointerByKey(id);
 
                     if (idx)
                         dirty_static_indices.push_back(*idx);
@@ -324,13 +324,13 @@ namespace hgl::ecs
             {
                 world->Spatial().ForEachStaticTransform([&](TransformID id)
                 {
-                    const uint32_t *idx = static_slot_map.GetValuePointer(id);
+                    const uint32_t *idx = static_slot_map.GetValuePointerByKey(id);
 
                     if (!idx)
                         return;
 
                     const uint64_t version = storage->GetVersion(id);
-                    const uint64_t *last_uploaded = last_uploaded_version.GetValuePointer(id);
+                    const uint64_t *last_uploaded = last_uploaded_version.GetValuePointerByKey(id);
 
                     if (!last_uploaded || *last_uploaded != version)
                     {
@@ -346,7 +346,7 @@ namespace hgl::ecs
                 // 批 1.3 C6：同上，走世界的 `ForEach*`（槽号由 slot_map 反查）。
                 world->Spatial().ForEachMovableTransform([&](TransformID id)
                 {
-                    const uint32_t *idx = dynamic_slot_map.GetValuePointer(id);
+                    const uint32_t *idx = dynamic_slot_map.GetValuePointerByKey(id);
 
                     if (idx)
                         dirty_dynamic_indices.push_back(*idx);
@@ -356,13 +356,13 @@ namespace hgl::ecs
             {
                 world->Spatial().ForEachMovableTransform([&](TransformID id)
                 {
-                    const uint32_t *idx = dynamic_slot_map.GetValuePointer(id);
+                    const uint32_t *idx = dynamic_slot_map.GetValuePointerByKey(id);
 
                     if (!idx)
                         return;
 
                     const uint64_t version = storage->GetVersion(id);
-                    const uint64_t *last_uploaded = last_uploaded_version.GetValuePointer(id);
+                    const uint64_t *last_uploaded = last_uploaded_version.GetValuePointerByKey(id);
 
                     if (!last_uploaded || *last_uploaded != version)
                     {
@@ -518,7 +518,7 @@ namespace hgl::ecs
             if (!IsValidTransformID(id))
                 continue;
             ++live_static;
-            const uint32_t *mapped = static_slot_map.GetValuePointer(id);
+            const uint32_t *mapped = static_slot_map.GetValuePointerByKey(id);
             if (!mapped || *mapped != slot)
                 return true;
         }
@@ -532,7 +532,7 @@ namespace hgl::ecs
             if (!IsValidTransformID(id))
                 continue;
             ++live_movable;
-            const uint32_t *mapped = dynamic_slot_map.GetValuePointer(id);
+            const uint32_t *mapped = dynamic_slot_map.GetValuePointerByKey(id);
             if (!mapped || *mapped != slot)
                 return true;
         }
@@ -546,14 +546,14 @@ namespace hgl::ecs
 
         if (movable)
         {
-            const uint32_t *index = dynamic_slot_map.GetValuePointer(handle);
+            const uint32_t *index = dynamic_slot_map.GetValuePointerByKey(handle);
             if (!index)
                 return false;
             out_slot = *index;
             return true;
         }
 
-        const uint32_t *index = static_slot_map.GetValuePointer(handle);
+        const uint32_t *index = static_slot_map.GetValuePointerByKey(handle);
         if (!index)
             return false;
         out_slot = *index;
@@ -630,7 +630,7 @@ namespace hgl::ecs
             return false;
 
         const uint64_t version = storage->GetVersion(id);
-        const uint64_t *last_version = last_seen_version.GetValuePointer(id);
+        const uint64_t *last_version = last_seen_version.GetValuePointerByKey(id);
         if (last_version && *last_version == version)
             return false;
 

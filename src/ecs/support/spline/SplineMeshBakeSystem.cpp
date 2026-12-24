@@ -63,7 +63,7 @@ namespace hgl::ecs
     SplineMeshBakeSystem::State *SplineMeshBakeSystem::EnsureState(
         UnorderedMap<EntityID, SharedPtr<State>> &states, const EntityID entity)
     {
-        SharedPtr<State> *existing = states.GetValuePointer(entity);
+        SharedPtr<State> *existing = states.GetValuePointerByKey(entity);
         if (existing && *existing)
             return *existing;
 
@@ -84,7 +84,7 @@ namespace hgl::ecs
         if (out_reason != SplineMeshStatusReason::None)
             return nullptr;
 
-        if (SharedPtr<LocalCacheBucket> *existing = local_caches_.GetValuePointer(key.hash))
+        if (SharedPtr<LocalCacheBucket> *existing = local_caches_.GetValuePointerByKey(key.hash))
         {
             for (SharedPtr<LocalCacheBucket> bucket = *existing; bucket; bucket = bucket->next)
             {
@@ -117,7 +117,7 @@ namespace hgl::ecs
         }
         created->key = key;
         created->snapshot = entry;
-        if (SharedPtr<LocalCacheBucket> *existing = local_caches_.GetValuePointer(key.hash))
+        if (SharedPtr<LocalCacheBucket> *existing = local_caches_.GetValuePointerByKey(key.hash))
             created->next = *existing;
         local_caches_[key.hash] = created;
         ++local_cache_entry_count_;
@@ -598,7 +598,7 @@ namespace hgl::ecs
 
     const SplineLocalCacheSnapshot *SplineMeshBakeSystem::GetLocalSnapshot(const EntityID entity) const
     {
-        const SharedPtr<State> *state = single_states_.GetValuePointer(entity);
+        const SharedPtr<State> *state = single_states_.GetValuePointerByKey(entity);
         if (!state || !*state)
             return nullptr;
         return (*state)->local_snapshot;
@@ -606,7 +606,7 @@ namespace hgl::ecs
 
     const SplineLocalCacheSnapshot *SplineMeshBakeSystem::GetInstancedLocalSnapshot(const EntityID entity) const
     {
-        const SharedPtr<State> *state = instanced_states_.GetValuePointer(entity);
+        const SharedPtr<State> *state = instanced_states_.GetValuePointerByKey(entity);
         if (!state || !*state)
             return nullptr;
         return (*state)->local_snapshot;

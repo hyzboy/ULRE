@@ -295,7 +295,7 @@ namespace hgl::scene
 
         FontHandle cached;
 
-        if (cache.index.Get(f, cached))
+        if (cache.index.TryGetValueByKey(f, cached))
         {
             // Closing 的身份不再作为缓存命中：新持有者必须拿到新代际，
             // 旧请求由待退休簿负责，不能靠“再命中一次”复活。
@@ -330,7 +330,7 @@ namespace hgl::scene
             FontHandle existing;
             FontDataSource *existing_source = nullptr;
 
-            if (cache.index.Get(f, existing))
+            if (cache.index.TryGetValueByKey(f, existing))
                 existing_source = cache.slots.PeekForDiagnostics(existing);
 
             FontDataSource *handed = nullptr;
@@ -368,7 +368,7 @@ namespace hgl::scene
 
         FontHandle handle;
 
-        if (!cache.index.Get(f, handle))
+        if (!cache.index.TryGetValueByKey(f, handle))
             return FontHandle();
 
         if (!cache.slots.IsAlive(handle) || IsFontSourceClosing(handle))

@@ -21,12 +21,12 @@ namespace hgl::ecs
 
         GroupState *FindState(const SystemGroupKey group)
         {
-            return group.IsNone() ? nullptr : states.GetValuePointer(group.Value());
+            return group.IsNone() ? nullptr : states.GetValuePointerByKey(group.Value());
         }
 
         const GroupState *FindState(const SystemGroupKey group) const
         {
-            return group.IsNone() ? nullptr : states.GetValuePointer(group.Value());
+            return group.IsNone() ? nullptr : states.GetValuePointerByKey(group.Value());
         }
 
     public:

@@ -84,7 +84,7 @@ namespace hgl::ecs
     hgl::SharedPtr<SplineCurveResident> SplineCurveResidency::FindExisting(
         const SplineLocalCurveSnapshot &curve) const
     {
-        if (const hgl::WeakPtr<SplineCurveResident> *weak = entries_.GetValuePointer(&curve))
+        if (const hgl::WeakPtr<SplineCurveResident> *weak = entries_.GetValuePointerByKey(&curve))
             return weak->lock();
         return hgl::SharedPtr<SplineCurveResident>();
     }

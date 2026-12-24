@@ -481,7 +481,7 @@ namespace hgl::ecs
                 && !snapshot->bindings.IsEmpty()
                 && snapshot->section_count != 0u;
 
-            SourceState *state = component_states_.GetValuePointer(entity_id);
+            SourceState *state = component_states_.GetValuePointerByKey(entity_id);
             if (!has_collision)
             {
                 bool changed = false;

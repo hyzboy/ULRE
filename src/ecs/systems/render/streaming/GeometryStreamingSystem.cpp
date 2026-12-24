@@ -126,7 +126,7 @@ namespace hgl::ecs
         /** @brief CN: 取走(并注销)编号对应的 staging；不是直写请求就返回 nullptr。 EN: Take (and unregister) the staging for `id`; nullptr if not a direct request. */
         ::hgl::vulkan::Buffer *TakeDirectBuffer(uint64 id)
         {
-            ::hgl::vulkan::Buffer **p = direct_buffers.GetValuePointer(id);
+            ::hgl::vulkan::Buffer **p = direct_buffers.GetValuePointerByKey(id);
 
             if (!p)
                 return nullptr;

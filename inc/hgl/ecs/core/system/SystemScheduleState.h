@@ -29,7 +29,7 @@ namespace hgl::ecs
         const DependencyMap &Dependencies(const uint32_t domain) const
         {
             static const DependencyMap empty_dependencies;
-            const DomainState *state = domains.GetValuePointer(domain);
+            const DomainState *state = domains.GetValuePointerByKey(domain);
             return state ? state->dependencies : empty_dependencies;
         }
 

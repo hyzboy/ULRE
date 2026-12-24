@@ -446,7 +446,7 @@ namespace hgl
 
             uint32 existing = 0;
 
-            if (index_of.Get(KeyOf(payload), existing))
+            if (index_of.TryGetValueByKey(KeyOf(payload), existing))
             {
                 ++stats.duplicate_adopt_rejected;
                 return Ticket();
@@ -571,7 +571,7 @@ namespace hgl
 
             uint32 index = 0;
 
-            if (!index_of.Get(KeyOf(payload), index))
+            if (!index_of.TryGetValueByKey(KeyOf(payload), index))
                 return Ticket();
 
             const Entry *entry = Slot(index);

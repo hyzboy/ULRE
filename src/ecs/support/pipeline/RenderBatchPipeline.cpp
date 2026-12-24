@@ -116,7 +116,7 @@ namespace hgl::ecs
                 const uint64_t route_key = pass_prepare::MakeTemplateGroupRouteKey(
                     template_id, uses_instance_material, batch_index);
 
-                if (uint32_t *offset_ptr = pass_template_group_offsets.GetValuePointer(route_key))
+                if (uint32_t *offset_ptr = pass_template_group_offsets.GetValuePointerByKey(route_key))
                 {
                     out_offset = *offset_ptr;
                     return true;
@@ -796,7 +796,7 @@ namespace hgl::ecs
                                          depth_prepass_role,
                                          depth_prepass_pipeline && prim_item ? prim_item->GetBorrowedDepthPipelineHandle() : PipelineHandle(),
                                          depth_prepass_pipeline && prim_item ? prim_item->GetDepthPrepassPassHandle(current_render_pass) : RenderPassHandle());
-            auto* batch_ptr = cache.materialBatches.GetValuePointer(key);
+            auto* batch_ptr = cache.materialBatches.GetValuePointerByKey(key);
 
             // 计划批下标（线性查找：批数极少，实测 1~2；仅慢路径执行）
             MaterialBatchPlanCache::CachedBatchPlan plan_entry{};

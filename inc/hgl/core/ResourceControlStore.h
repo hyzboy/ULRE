@@ -1370,7 +1370,7 @@ namespace hgl
                 return Handle();
 
             uint32 indexed = 0;
-            if (payload_index.Get(static_cast<const void *>(payload), indexed)
+            if (payload_index.TryGetValueByKey(static_cast<const void *>(payload), indexed)
                 && static_cast<int>(indexed) < SlotCount())
             {
                 const Slot &slot = At(static_cast<int>(indexed));

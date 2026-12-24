@@ -66,12 +66,12 @@ namespace hgl::ecs
 
         const DomainState *FindDomain(const SystemDomainKey domain) const
         {
-            return domains.GetValuePointer(domain.Value());
+            return domains.GetValuePointerByKey(domain.Value());
         }
 
         SystemGroupKey ElementTypeGroupKey(const AnsiString &element_type) const
         {
-            const SystemGroupKey *slot = element_type_groups.GetValuePointer(element_type);
+            const SystemGroupKey *slot = element_type_groups.GetValuePointerByKey(element_type);
             return slot ? *slot : SystemGroupKey{};
         }
 
@@ -117,7 +117,7 @@ namespace hgl::ecs
         /// 元素类型索引查找（不插入）；不存在返回 nullptr
         const NonTrivialValueArray<std::shared_ptr<System>>* FindByElementType(const AnsiString& element_type) const
         {
-            return systems_by_element_type.GetValuePointer(element_type);
+            return systems_by_element_type.GetValuePointerByKey(element_type);
         }
 
         /// 遍历全部元素类型名（无序；需要有序输出的调用方自行排序）
@@ -136,9 +136,9 @@ namespace hgl::ecs
 
             if (group.IsNone())
             {
-                if (const SystemGroupKey *old = element_type_groups.GetValuePointer(element_type))
+                if (const SystemGroupKey *old = element_type_groups.GetValuePointerByKey(element_type))
                 {
-                    if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(old->Value()))
+                    if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointerByKey(old->Value()))
                         snapshot->Clear();
                 }
                 element_type_groups.DeleteByKey(element_type);
@@ -147,7 +147,7 @@ namespace hgl::ecs
 
             element_type_groups[element_type] = group;
 
-            if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(group.Value()))
+            if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointerByKey(group.Value()))
                 snapshot->Clear();
         }
 

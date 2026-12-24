@@ -596,7 +596,7 @@ bool BindlessTextureManager::RefreshRegisteredTexture(Texture *tex,uint64_t reti
 {
     if (!tex || !IsValid())
         return false;
-    const uint32_t *cached = tex_cache_.GetValuePointer(tex->GetUniqueID());
+    const uint32_t *cached = tex_cache_.GetValuePointerByKey(tex->GetUniqueID());
     if(!cached)
         return false;
     if(use_descriptor_buffer_&&!PrepareDescriptorBufferVersion(retire_after_serial))
@@ -696,7 +696,7 @@ uint32_t BindlessTextureManager::RegisterTexture(Texture *tex)
     if (!tex || !IsValid())
         return 0;
 
-    const uint32_t *cached = tex_cache_.GetValuePointer(tex->GetUniqueID());
+    const uint32_t *cached = tex_cache_.GetValuePointerByKey(tex->GetUniqueID());
     if (cached)
         return *cached;
 
@@ -709,7 +709,7 @@ uint32_t BindlessTextureManager::RegisterTexture(Texture *tex)
 
 void BindlessTextureManager::NotifyTextureDestroyed(uint64_t unique_id)
 {
-    const uint32_t *handle = tex_cache_.GetValuePointer(unique_id);
+    const uint32_t *handle = tex_cache_.GetValuePointerByKey(unique_id);
     if (handle && handle_ownership_.IsOwner(*handle, unique_id))
         handle_ownership_.SetOwner(*handle, 0);
     tex_cache_.DeleteByKey(unique_id);
@@ -717,7 +717,7 @@ void BindlessTextureManager::NotifyTextureDestroyed(uint64_t unique_id)
 
 void BindlessTextureManager::UnregisterTexture(uint64_t unique_id,uint64_t ready_epoch)
 {
-    const uint32_t *handle=tex_cache_.GetValuePointer(unique_id);
+    const uint32_t *handle=tex_cache_.GetValuePointerByKey(unique_id);
     if(!handle)
         return;
 

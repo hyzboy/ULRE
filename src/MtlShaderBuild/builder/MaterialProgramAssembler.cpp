@@ -1005,7 +1005,7 @@ namespace hgl::mtl
                 hgl::MutexLock lock(&s_dependency_hash_mutex);
 
                 uint64 cached_hash = 0;
-                if (s_dependency_hash_cache.Get(document_hash, cached_hash))
+                if (s_dependency_hash_cache.TryGetValueByKey(document_hash, cached_hash))
                     return cached_hash;
 
                 if (s_dependency_hash_cache.GetCount() >= s_dependency_hash_cache_capacity)

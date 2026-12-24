@@ -115,7 +115,7 @@ namespace hgl::ecs
         // 键 = (program 身份, 配方身份, 材质数据行) **三维全同**才算同一行；索引直接以整个
         // 结构做键（全维度 operator==），哈希碰撞不会让两个不同键共用一行。
         MaterialRuntimeRowID existing = INVALID_MATERIAL_RUNTIME_ROW_ID;
-        if (index_by_key.Get(key, existing)
+        if (index_by_key.TryGetValueByKey(key, existing)
          && existing < rows.size()
          && rows[existing].alive)
         {

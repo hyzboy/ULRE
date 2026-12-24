@@ -291,14 +291,14 @@ namespace hgl::ecs
                 continue;
 
             ::hgl::vulkan::SyncResourceHandle handle;
-            if(texture_handles.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture)),handle))
+            if(texture_handles.TryGetValueByKey(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture)),handle))
                 sync_registry.Destroy(handle);
         }
 
         for(int i=0;i<buffer_states.GetCount();++i)
         {
             ::hgl::vulkan::SyncResourceHandle handle;
-            if(buffer_handles.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer_states[i].buffer)),handle))
+            if(buffer_handles.TryGetValueByKey(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer_states[i].buffer)),handle))
                 sync_registry.Destroy(handle);
         }
 
@@ -358,7 +358,7 @@ namespace hgl::ecs
         const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture));
 
         ::hgl::vulkan::SyncResourceHandle handle;
-        if(texture_handles.Get(key,handle))
+        if(texture_handles.TryGetValueByKey(key,handle))
         {
             if(sync_registry.IsValid(handle))
                 return handle;
@@ -396,9 +396,9 @@ namespace hgl::ecs
         ::hgl::vulkan::SyncResourceHandle handle;
         uint64_t known_size = 0;
 
-        if(buffer_handles.Get(key,handle))
+        if(buffer_handles.TryGetValueByKey(key,handle))
         {
-            buffer_sizes.Get(key,known_size);
+            buffer_sizes.TryGetValueByKey(key,known_size);
 
             if(sync_registry.IsValid(handle) && known_size==byte_size)
             {
@@ -459,7 +459,7 @@ namespace hgl::ecs
         const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
 
         ::hgl::vulkan::SyncResourceHandle handle;
-        if(!buffer_handles.Get(key,handle) || !sync_registry.IsValid(handle))
+        if(!buffer_handles.TryGetValueByKey(key,handle) || !sync_registry.IsValid(handle))
             return false;
 
         const ::hgl::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
@@ -1185,7 +1185,7 @@ namespace hgl::ecs
         auto emit_buffer = [&](const BufferUse &use)
         {
             uint64_t byte_size = 0;
-            buffer_sizes.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer)),byte_size);
+            buffer_sizes.TryGetValueByKey(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer)),byte_size);
             const ::hgl::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
             if(!handle.IsValid())
                 return;
@@ -1453,7 +1453,7 @@ namespace hgl::ecs
             for(const auto &pair:pending_buffer_frame_states)
             {
                 BufferFrameState state;
-                if(buffer_frame_states.Get(pair.first,state) && state.has_history)
+                if(buffer_frame_states.TryGetValueByKey(pair.first,state) && state.has_history)
                 {
                     state.has_history = 0u;
                     buffer_frame_states.Update(pair.first,state);
@@ -1633,14 +1633,14 @@ namespace hgl::ecs
         BufferFrameState state;
 
         // 帧内链接优先 pending；跨帧前提只认已发布 committed。
-        if(pending_buffer_frame_states.Get(key,state) && state.has_history)
+        if(pending_buffer_frame_states.TryGetValueByKey(key,state) && state.has_history)
         {
             stage  = state.stage;
             access = state.access;
             return true;
         }
 
-        if(!buffer_frame_states.Get(key,state) || !state.has_history)
+        if(!buffer_frame_states.TryGetValueByKey(key,state) || !state.has_history)
             return false;
 
         stage  = state.stage;
@@ -1760,7 +1760,7 @@ namespace hgl::ecs
             const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
 
             uint64_t byte_size = 0;
-            buffer_sizes.Get(key,byte_size);
+            buffer_sizes.TryGetValueByKey(key,byte_size);
             if(byte_size==0)
                 continue;
 
@@ -1838,7 +1838,7 @@ namespace hgl::ecs
                 const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
 
                 uint64_t byte_size = 0;
-                buffer_sizes.Get(key,byte_size);
+                buffer_sizes.TryGetValueByKey(key,byte_size);
                 if(byte_size==0)
                     continue;
 
@@ -2053,7 +2053,7 @@ namespace hgl::ecs
             const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(native));
 
             uint64_t byte_size = 0;
-            buffer_sizes.Get(key,byte_size);
+            buffer_sizes.TryGetValueByKey(key,byte_size);
 
             if(byte_size==0)
                 continue;
@@ -2101,7 +2101,7 @@ namespace hgl::ecs
                 const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
 
                 uint64_t byte_size = 0;
-                buffer_sizes.Get(key,byte_size);
+                buffer_sizes.TryGetValueByKey(key,byte_size);
 
                 if(byte_size==0)
                     continue;
@@ -2152,7 +2152,7 @@ namespace hgl::ecs
                 const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
 
                 uint64_t byte_size = 0;
-                buffer_sizes.Get(key,byte_size);
+                buffer_sizes.TryGetValueByKey(key,byte_size);
 
                 if(byte_size==0)
                     continue;

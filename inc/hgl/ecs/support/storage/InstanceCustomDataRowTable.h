@@ -128,7 +128,7 @@ namespace hgl::ecs
             if (!id.IsValid())
                 return scene::ssbo::kInstanceCustomDataNone;
 
-            if (Entry *held = rows.GetValuePointer(id))
+            if (Entry *held = rows.GetValuePointerByKey(id))
             {
                 if (held->shared_row.IsValid())
                     return held->shared_row.GetFirstRow();
@@ -144,7 +144,7 @@ namespace hgl::ecs
 
             const uint32_t row = lease.GetFirstRow();
 
-            if (Entry *held = rows.GetValuePointer(id))
+            if (Entry *held = rows.GetValuePointerByKey(id))
             {
                 held->shared_row = std::move(lease);
                 return row;
@@ -181,7 +181,7 @@ namespace hgl::ecs
             if (!NormalizeCustomColor(color, normalized))
                 return false;
 
-            Entry *before = rows.GetValuePointer(id);
+            Entry *before = rows.GetValuePointerByKey(id);
             const bool had_shared = before && before->shared_row.IsValid();
 
             const uint32_t row = Acquire(registry, id);
@@ -196,7 +196,7 @@ namespace hgl::ecs
                 return false;
             }
 
-            Entry *entry = rows.GetValuePointer(id);
+            Entry *entry = rows.GetValuePointerByKey(id);
             if (!entry)
                 return false;
 
@@ -222,7 +222,7 @@ namespace hgl::ecs
         bool ClearSharedRow(scene::GlobalSSBOBufferRegistry *registry, const EntityID &id,
                             const uint64_t submit_serial = 0ull)
         {
-            Entry *entry = rows.GetValuePointer(id);
+            Entry *entry = rows.GetValuePointerByKey(id);
             if (!entry || !entry->shared_row.IsValid())
                 return true;
 
@@ -282,7 +282,7 @@ namespace hgl::ecs
             const math::Vector4f combined(normalized_base.x, normalized_base.y, normalized_base.z,
                                           normalized_base.w * clamped);
 
-            Entry *entry = rows.GetValuePointer(id);
+            Entry *entry = rows.GetValuePointerByKey(id);
             uint32_t row = 0u;
 
             if (entry && entry->private_row.IsValid())
@@ -306,7 +306,7 @@ namespace hgl::ecs
                         return false;
                     }
                 }
-                entry = rows.GetValuePointer(id);
+                entry = rows.GetValuePointerByKey(id);
                 if (!entry)
                     return false;
             }
@@ -327,7 +327,7 @@ namespace hgl::ecs
         bool ClearPrivateRow(scene::GlobalSSBOBufferRegistry *registry, const EntityID &id,
                              const uint64_t submit_serial = 0ull)
         {
-            Entry *entry = rows.GetValuePointer(id);
+            Entry *entry = rows.GetValuePointerByKey(id);
             if (!entry)
                 return true;
 
@@ -382,7 +382,7 @@ namespace hgl::ecs
             if (!registry || !NormalizeCustomColor(color, normalized))
                 return false;
 
-            SharedColorEntry *entry = shared_colors.GetValuePointer(row);
+            SharedColorEntry *entry = shared_colors.GetValuePointerByKey(row);
             if (!entry || !entry->lease.IsValid())
                 return false;
 
@@ -397,7 +397,7 @@ namespace hgl::ecs
         bool ReleaseSharedColor(scene::GlobalSSBOBufferRegistry *registry, const uint32_t row,
                                 const uint64_t submit_serial = 0ull)
         {
-            SharedColorEntry *entry = shared_colors.GetValuePointer(row);
+            SharedColorEntry *entry = shared_colors.GetValuePointerByKey(row);
             if (!entry)
                 return false;
 
@@ -408,7 +408,7 @@ namespace hgl::ecs
 
         bool GetSharedColor(const uint32_t row, math::Vector4f &out) const
         {
-            const SharedColorEntry *entry = shared_colors.GetValuePointer(row);
+            const SharedColorEntry *entry = shared_colors.GetValuePointerByKey(row);
             if (!entry)
                 return false;
             out = entry->color;
@@ -422,7 +422,7 @@ namespace hgl::ecs
         /// 实体当前有效行号（私有淡化活跃时优先私有行，否则共享行）；未持有 ⇒ 0。
         uint32_t RowOf(const EntityID &id) const
         {
-            const Entry *entry = rows.GetValuePointer(id);
+            const Entry *entry = rows.GetValuePointerByKey(id);
             if (!entry)
                 return scene::ssbo::kInstanceCustomDataNone;
             if (entry->private_row.IsValid())
@@ -434,7 +434,7 @@ namespace hgl::ecs
 
         uint32_t SharedRowOf(const EntityID &id) const
         {
-            const Entry *entry = rows.GetValuePointer(id);
+            const Entry *entry = rows.GetValuePointerByKey(id);
             return (entry && entry->shared_row.IsValid())
                 ? entry->shared_row.GetFirstRow()
                 : scene::ssbo::kInstanceCustomDataNone;
@@ -442,7 +442,7 @@ namespace hgl::ecs
 
         uint32_t PrivateRowOf(const EntityID &id) const
         {
-            const Entry *entry = rows.GetValuePointer(id);
+            const Entry *entry = rows.GetValuePointerByKey(id);
             return (entry && entry->private_row.IsValid())
                 ? entry->private_row.GetFirstRow()
                 : scene::ssbo::kInstanceCustomDataNone;
@@ -477,7 +477,7 @@ namespace hgl::ecs
         bool Retire(scene::GlobalSSBOBufferRegistry *registry, const EntityID &id,
                     const uint64_t submit_serial)
         {
-            Entry *entry = rows.GetValuePointer(id);
+            Entry *entry = rows.GetValuePointerByKey(id);
 
             if (!entry)
                 return false;

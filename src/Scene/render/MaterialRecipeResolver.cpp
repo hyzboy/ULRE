@@ -194,7 +194,7 @@ namespace hgl::scene
         const AnsiString key(request);
 
         AnsiString registered;
-        if (const AnsiString *cached = lookup_cache.GetValuePointer(key))
+        if (const AnsiString *cached = lookup_cache.GetValuePointerByKey(key))
         {
             if (cached->IsEmpty())
                 return nullptr;   // 已确认取不到，不再重试取流
@@ -239,7 +239,7 @@ namespace hgl::scene
         {
             MLogErrorF(SceneRender,"[MaterialRecipeResolver] 配方父链过深（疑似成环）: recipe={}",
                       registered.c_str());
-            lookup_cache.GetValueRef(key) = AnsiString();
+            lookup_cache.GetValueRefByKey(key) = AnsiString();
             return nullptr;
         }
 
@@ -248,7 +248,7 @@ namespace hgl::scene
         {
             // 句柄在等待期间被摘除（校验失败 / 父链成环收尾）⇒ 本请求不可满足。
             MLogErrorF(SceneRender,"[MaterialRecipeResolver] 配方句柄已摘除: recipe={}", registered.c_str());
-            lookup_cache.GetValueRef(key) = AnsiString();
+            lookup_cache.GetValueRefByKey(key) = AnsiString();
             return nullptr;
         }
 
@@ -260,7 +260,7 @@ namespace hgl::scene
         {
             MLogErrorF(SceneRender,"[MaterialRecipeResolver] 配方停在等待态但父引用不可解析: recipe={} parent={}",
                       registered.c_str(), parent_text.c_str());
-            lookup_cache.GetValueRef(key) = AnsiString();
+            lookup_cache.GetValueRefByKey(key) = AnsiString();
             return nullptr;
         }
 
@@ -285,7 +285,7 @@ namespace hgl::scene
 
         MLogErrorF(SceneRender,"[MaterialRecipeResolver] 材质配方父链无法解析: recipe={} parent={} parent_loaded={}",
                   registered.c_str(), parent_text.c_str(), parent_loaded ? 1 : 0);
-        lookup_cache.GetValueRef(key) = AnsiString();
+        lookup_cache.GetValueRefByKey(key) = AnsiString();
         return nullptr;
     }
 }

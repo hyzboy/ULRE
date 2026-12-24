@@ -393,7 +393,7 @@ namespace
             const char *step = is_model ? "extract_model_meta" : "extract_texture_meta";
             const char *contract = is_model ? kModelContract : kTextureContract;
 
-            const serialize::Value *const *old_slot = old_by_id.GetValuePointer(id_text);
+            const serialize::Value *const *old_slot = old_by_id.GetValuePointerByKey(id_text);
             const serialize::Value *old_entry = old_slot ? *old_slot : nullptr;
             serialize::Value *new_entry = entries->AddElement();
             new_entry->SetTable();

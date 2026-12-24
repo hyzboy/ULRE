@@ -133,7 +133,7 @@ namespace hgl::ecs
 
         bool DropWorld(ECSContext *world,const ::hgl::vulkan::GpuSubmissionToken *usage_token=nullptr,bool shutdown=false)
         {
-            WorldState *state=Worlds().GetValuePointer(world);
+            WorldState *state=Worlds().GetValuePointerByKey(world);
             if(!state) return true;
             if(state->target && state->manager
                && !state->manager->Destroy(state->target,usage_token))
@@ -649,7 +649,7 @@ namespace hgl::ecs
         {
             if(!DropWorld(world,&main->GetLastQueueSubmission()))
             {
-                WorldState *state=Worlds().GetValuePointer(world);
+                WorldState *state=Worlds().GetValuePointerByKey(world);
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 ::hgl::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
 #endif
@@ -663,14 +663,14 @@ namespace hgl::ecs
         const uint64_t capture_target_id=swapchain->GetDebugCaptureTargetID();
         const bool capture_requested=(frame && capture_target_id);
 
-        WorldState *state=Worlds().GetValuePointer(world);
+        WorldState *state=Worlds().GetValuePointerByKey(world);
         if(mode==render::DebugViewMode::Wireframe && graphics && wire_raster_reason)
         {
             if(!state)
             {
                 WorldState unavailable;
                 Worlds().Add(world,unavailable);
-                state=Worlds().GetValuePointer(world);
+                state=Worlds().GetValuePointerByKey(world);
             }
             if(ShouldLogSkippedReason(state,wire_raster_reason))
                 MLogWarningF(ECSDebug,"[DebugView] Wireframe 不可用：{}",wire_raster_reason);
@@ -719,7 +719,7 @@ namespace hgl::ecs
             else
             {
                 Worlds().Add(world,fresh);
-                state=Worlds().GetValuePointer(world);
+                state=Worlds().GetValuePointerByKey(world);
             }
         }
         state->recorded_frame=0;

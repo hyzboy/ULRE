@@ -191,7 +191,7 @@ static void SyncLogDictionaryLocked(LogDictionaryState &state)
         if(!GetLogThreadByIndex(i,id,name))
             continue;
 
-        const OSString *seen=state.seen_threads.GetValuePointer(id);
+        const OSString *seen=state.seen_threads.GetValuePointerByKey(id);
         if(seen&&*seen==name)
             continue;
 

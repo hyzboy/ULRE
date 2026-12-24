@@ -168,7 +168,7 @@ namespace hgl::scene
         /// 按 id 查任务（不含已完成历史的回收对象）
         GpuUploadTask *Find(uint64_t task_id)
         {
-            GpuUploadTask **slot = all_tasks.GetValuePointer(task_id);
+            GpuUploadTask **slot = all_tasks.GetValuePointerByKey(task_id);
             return (slot && *slot) ? *slot : nullptr;
         }
 

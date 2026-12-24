@@ -300,7 +300,7 @@ namespace hgl::ecs
             return;
 
         UnorderedMap<AnsiString, SystemProfileEntry> & table = SystemTable();
-        SystemProfileEntry * e = table.GetValuePointer(name);
+        SystemProfileEntry * e = table.GetValuePointerByKey(name);
 
         if (!e)
         {
@@ -310,7 +310,7 @@ namespace hgl::ecs
             fresh.phase = phase;
             table.Add(name, fresh);
             // 插入可能触发 rehash ⇒ 指针必须重新取
-            e = table.GetValuePointer(name);
+            e = table.GetValuePointerByKey(name);
             if (!e)
                 return;
         }

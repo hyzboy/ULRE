@@ -401,7 +401,7 @@ namespace hgl::scene
         if (request_id == 0)
             return(TextureHandle());
 
-        const TextureHandle *mapped = async_requests.GetValuePointer(request_id);
+        const TextureHandle *mapped = async_requests.GetValuePointerByKey(request_id);
 
         if (!mapped || !mapped->IsValid())
             return(TextureHandle());
@@ -463,7 +463,7 @@ namespace hgl::scene
         if (task_id == 0)
             return(TextureHandle());
 
-        const TextureHandle *mapped = upload_handles.GetValuePointer(task_id);
+        const TextureHandle *mapped = upload_handles.GetValuePointerByKey(task_id);
 
         if (!mapped)
             return(TextureHandle());
@@ -524,7 +524,7 @@ namespace hgl::scene
             {
                 const AnsiString key(reinterpret_cast<const char *>(resource_id.c_str()),
                                      static_cast<int>(resource_id.Length()));
-                if (handle_by_resource_id.GetValuePointer(key))
+                if (handle_by_resource_id.GetValuePointerByKey(key))
                     handle_by_resource_id.Update(key, handle);
                 else
                     handle_by_resource_id.Add(key, handle);
@@ -557,7 +557,7 @@ namespace hgl::scene
 
         const AnsiString key(reinterpret_cast<const char *>(resource_id.c_str()),
                              static_cast<int>(resource_id.Length()));
-        const TextureHandle *stored = handle_by_resource_id.GetValuePointer(key);
+        const TextureHandle *stored = handle_by_resource_id.GetValuePointerByKey(key);
         if (stored && stored->IsValid())
         {
             const TextureAsset *asset = ResolveAsset(*stored);
@@ -589,7 +589,7 @@ namespace hgl::scene
             if (!ResolveAsset(handle))
                 continue;
 
-            if (handle_by_resource_id.GetValuePointer(key))
+            if (handle_by_resource_id.GetValuePointerByKey(key))
                 handle_by_resource_id.Update(key, handle);
             else
                 handle_by_resource_id.Add(key, handle);

@@ -38,7 +38,7 @@ namespace hgl::ecs
             return nullptr;
         }
 
-        if (Facts *cached = facts.GetValuePointer(template_id))
+        if (Facts *cached = facts.GetValuePointerByKey(template_id))
         {
             ++hits;
             return cached;

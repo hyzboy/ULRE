@@ -593,7 +593,7 @@ namespace hgl::scene::layout
         //为可绘制字符列表中的字符获取UV
         for(CharDrawAttr &cda:draw_chars_list)
         {
-            chars_uv.Get(cda.cla->attr->ch,
+            chars_uv.TryGetValueByKey(cda.cla->attr->ch,
                          cda.uv);
         }
 
@@ -605,7 +605,7 @@ namespace hgl::scene::layout
         const uint64 key=(static_cast<uint64>(variant)<<32)|static_cast<uint32_t>(ch);
 
         uint16_t id;
-        if(char_to_id.Get(key,id))
+        if(char_to_id.TryGetValueByKey(key,id))
             return id;
 
         id=(uint16_t)char_info_table.size();
@@ -916,7 +916,7 @@ namespace hgl::scene::layout
             {
                 TileUVFloat euv;
 
-                chars_uv.Get(ecla->attr->ch,euv);
+                chars_uv.TryGetValueByKey(ecla->attr->ch,euv);
 
                 const uint16_t cid=GetOrRegisterCharId(ecla->attr->ch,ecla->metrics,euv);
 

@@ -95,7 +95,7 @@ namespace hgl
 
                 if (owner.IsValid())
                 {
-                    const HandleID *row = entity_rows.GetValuePointer(owner);
+                    const HandleID *row = entity_rows.GetValuePointerByKey(owner);
 
                     if (row && *row == id)
                         entity_rows.DeleteByKey(owner);
@@ -144,7 +144,7 @@ namespace hgl
 
                 if (old.IsValid() && old != owner)
                 {
-                    const HandleID *row = entity_rows.GetValuePointer(old);
+                    const HandleID *row = entity_rows.GetValuePointerByKey(old);
 
                     if (row && *row == id)
                         entity_rows.DeleteByKey(old);
@@ -162,7 +162,7 @@ namespace hgl
                 if (!owner.IsValid())
                     return INVALID_HANDLE;
 
-                const HandleID *row = entity_rows.GetValuePointer(owner);
+                const HandleID *row = entity_rows.GetValuePointerByKey(owner);
 
                 return row ? *row : INVALID_HANDLE;
             }

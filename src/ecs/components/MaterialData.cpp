@@ -23,7 +23,7 @@ namespace hgl::ecs
             const MaterialTextureAuthoringResource &resource)
         {
             const hgl::AnsiString key(name.c_str());
-            if (resources.GetValuePointer(key))
+            if (resources.GetValuePointerByKey(key))
                 return resources.Update(key, resource);
             return resources.Add(key, resource);
         }
@@ -202,7 +202,7 @@ namespace hgl::ecs
             return nullptr;
 
         const hgl::AnsiString key(name.c_str());
-        if (const auto *entry = named_texture_resources.GetValuePointer(key))
+        if (const auto *entry = named_texture_resources.GetValuePointerByKey(key))
         {
             // 只要求「表达了某个纹理」：只有文件名的句柄也要能被看到（渲染层据 IsReady(...)
             // 判断可否绑定，未就绪的图元由 CanRender 拦截，不会走到绑定路径）。
@@ -370,7 +370,7 @@ namespace hgl::ecs
             {
                 const hgl::AnsiString key(declaration.name.c_str());
                 const auto *resource =
-                    named_texture_resources.GetValuePointer(key);
+                    named_texture_resources.GetValuePointerByKey(key);
                 if (resource
                  && !AppendTextureBinding(
                         out_recipe,

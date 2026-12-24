@@ -1204,7 +1204,7 @@ void ShaderProgramManager::DrainDeferredShaderPrograms()
     const uint64 variant_key)
 {
     ::hgl::mtl::ShaderProgramKey program_key{};
-    if (!variant_program_cache.Get(variant_key, program_key))
+    if (!variant_program_cache.TryGetValueByKey(variant_key, program_key))
         return nullptr;
 
     // 变体键命中后再走一次 program link 查表：program 归还到零时从
@@ -1224,7 +1224,7 @@ void ShaderProgramManager::RecordVariantProgramKey(
     if (!variant_program_cache.Add(variant_key, program_key))
     {
         ::hgl::mtl::ShaderProgramKey *slot =
-            variant_program_cache.GetValuePointer(variant_key);
+            variant_program_cache.GetValuePointerByKey(variant_key);
         if (slot)
             *slot = program_key;
     }

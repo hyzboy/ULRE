@@ -276,7 +276,7 @@ namespace hgl::scene
 
         int index = -1;
 
-        if(node_index_.Get(id, index))
+        if(node_index_.TryGetValueByKey(id, index))
             return index;
 
         index = order_.Add(key);
@@ -293,7 +293,7 @@ namespace hgl::scene
 
         int count = 0;
 
-        if(!refs_.Get(id, count))
+        if(!refs_.TryGetValueByKey(id, count))
             count = 0;
 
         count += delta;
@@ -316,7 +316,7 @@ namespace hgl::scene
 
         // 先撤掉旧边：同一场景重载时必须把旧目标的引用计数减回去，
         // 否则引用计数只增不减，资产永远卸载不掉。
-        if(const ValueArray<AssetDepEdge> *old = edges_.GetValuePointer(node_id))
+        if(const ValueArray<AssetDepEdge> *old = edges_.GetValuePointerByKey(node_id))
         {
             for(int i = 0; i < old->GetCount(); i++)
                 AddRef((*old)[i].target.MakeId(), -1);
@@ -381,7 +381,7 @@ namespace hgl::scene
     const AssetDepEdge *AssetLoadGraph::GetDependencies(const AssetDepKey &node,
                                                               int *out_count) const
     {
-        const ValueArray<AssetDepEdge> *list = edges_.GetValuePointer(node.MakeId());
+        const ValueArray<AssetDepEdge> *list = edges_.GetValuePointerByKey(node.MakeId());
 
         if(list == nullptr || list->GetCount() <= 0)
         {
@@ -413,7 +413,7 @@ namespace hgl::scene
 
         int count = 0;
 
-        refs_.Get(target.MakeId(), count);
+        refs_.TryGetValueByKey(target.MakeId(), count);
 
         return count;
     }
@@ -473,7 +473,7 @@ namespace hgl::scene
 
                 uint8_t st = 0;
 
-                if(!state.Get(target_id, st))
+                if(!state.TryGetValueByKey(target_id, st))
                 {
                     state.Add(target_id, 1);
 

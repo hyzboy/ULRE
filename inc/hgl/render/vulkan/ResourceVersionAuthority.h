@@ -41,14 +41,14 @@ namespace hgl::vulkan
             uint32_t KindOf(const ResourceIdentity &key) const
             {
                 hgl::MutexLock guard(&lock);
-                const VersionSealEntry *entry = seals.GetValuePointer(key);
+                const VersionSealEntry *entry = seals.GetValuePointerByKey(key);
                 return entry ? entry->kind : 0u;
             }
 
             bool TryAdd(const ResourceIdentity &key, const VersionSealEntry &entry)
             {
                 hgl::MutexLock guard(&lock);
-                if (seals.GetValuePointer(key))
+                if (seals.GetValuePointerByKey(key))
                     return false;
                 return seals.Add(key, entry);
             }
@@ -56,7 +56,7 @@ namespace hgl::vulkan
             void RemoveOwned(const ResourceIdentity &key, uint64_t authority_id, uint64_t owner_token)
             {
                 hgl::MutexLock guard(&lock);
-                const VersionSealEntry *entry = seals.GetValuePointer(key);
+                const VersionSealEntry *entry = seals.GetValuePointerByKey(key);
                 if (entry && entry->authority_id == authority_id && entry->owner_token == owner_token)
                     seals.DeleteByKey(key);
             }
@@ -64,14 +64,14 @@ namespace hgl::vulkan
             bool HasActiveUse(const ResourceIdentity &key) const
             {
                 hgl::MutexLock guard(&lock);
-                const uint32_t *count = active_uses.GetValuePointer(key);
+                const uint32_t *count = active_uses.GetValuePointerByKey(key);
                 return count && *count != 0u;
             }
 
             bool TryAddActiveUse(const ResourceIdentity &key)
             {
                 hgl::MutexLock guard(&lock);
-                uint32_t *count = active_uses.GetValuePointer(key);
+                uint32_t *count = active_uses.GetValuePointerByKey(key);
                 if (count)
                 {
                     ++(*count);
@@ -90,7 +90,7 @@ namespace hgl::vulkan
             void RemoveActiveUse(const ResourceIdentity &key)
             {
                 hgl::MutexLock guard(&lock);
-                uint32_t *count = active_uses.GetValuePointer(key);
+                uint32_t *count = active_uses.GetValuePointerByKey(key);
                 if (!count)
                     return;
                 if (*count > 1u)

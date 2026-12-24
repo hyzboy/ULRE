@@ -41,12 +41,12 @@ namespace hgl::scene
     {
         CLA *char_draw_style;
 
-        if(cla_cache.Get(ch,char_draw_style))
+        if(cla_cache.TryGetValueByKey(ch,char_draw_style))
             return char_draw_style;
 
         CharAttributes *attr=nullptr;
 
-        if(!all_char_attrs.Get(ch,attr))
+        if(!all_char_attrs.TryGetValueByKey(ch,attr))
         {
             attr=new CharAttributes;
 

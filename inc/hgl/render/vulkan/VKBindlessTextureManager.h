@@ -229,7 +229,7 @@ namespace hgl::vulkan
          */
         uint32_t GetTextureHandle(uint64_t unique_id) const
         {
-            const uint32_t *found = tex_cache_.GetValuePointer(unique_id);
+            const uint32_t *found = tex_cache_.GetValuePointerByKey(unique_id);
             return found ? *found : 0u;
         }
 

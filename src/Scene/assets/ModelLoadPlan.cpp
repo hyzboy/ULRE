@@ -281,7 +281,7 @@ namespace hgl::scene
 
             int kind = 0;
 
-            if(kind_index.Get(task.key.MakeId(), kind))
+            if(kind_index.TryGetValueByKey(task.key.MakeId(), kind))
                 task.kind = (AssetDepKind)kind;
             else
                 task.kind = KindFromType(task.key.type);

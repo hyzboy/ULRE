@@ -192,7 +192,7 @@ namespace hgl::vulkan
 
         uint64_t QueueToken(ExecutorState &state,Queue *queue)
         {
-            if(uint64_t *found=state.queue_tokens.GetValuePointer(queue))
+            if(uint64_t *found=state.queue_tokens.GetValuePointerByKey(queue))
                 return *found;
             const uint64_t token=state.next_queue_token++;
             state.queue_tokens.Add(queue,token);

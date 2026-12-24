@@ -203,7 +203,7 @@ namespace hgl::scene
 
         FontHandle old;
 
-        const bool replacing = source_map.Get(ub, old);
+        const bool replacing = source_map.TryGetValueByKey(ub, old);
 
         if (replacing && old == fs)
             return;     // 已注册于本块，幂等返回
@@ -253,7 +253,7 @@ namespace hgl::scene
     {
         FontHandle fh;
 
-        if (!source_map.Get(ub, fh))
+        if (!source_map.TryGetValueByKey(ub, fh))
             return;
 
         source_map.DeleteByKey(ub);
@@ -285,7 +285,7 @@ namespace hgl::scene
         for (int i = 0; i < keys.GetCount(); ++i)
         {
             FontHandle val;
-            if (source_map.Get(keys[i], val) && val == fs)
+            if (source_map.TryGetValueByKey(keys[i], val) && val == fs)
                 source_map.DeleteByKey(keys[i]);
         }
 
@@ -346,7 +346,7 @@ namespace hgl::scene
                     continue;
 
                 FontHandle val;
-                if (source_map.Get(key, val) && val.IsValid() &&
+                if (source_map.TryGetValueByKey(key, val) && val.IsValid() &&
                     IsFontSourceHandleAlive(val))
                 {
                     target = val;

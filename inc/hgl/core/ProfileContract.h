@@ -153,7 +153,7 @@ namespace hgl::profile
         // IDs are contiguous from 1, and valid only in this dictionary.
         bool Describe(MetricID id, MetricDefinition &out) const
         {
-            return definitions.Get(id, out);
+            return definitions.TryGetValueByKey(id, out);
         }
     };
 

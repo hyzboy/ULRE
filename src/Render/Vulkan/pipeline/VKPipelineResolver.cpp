@@ -191,7 +191,7 @@ namespace hgl::vulkan
         void UnlinkLookupBucket(const uint64_t lookup_hash, const int slot)
         {
             int head = -1;
-            if(!g_pipeline_cache_lookup_buckets.Get(lookup_hash, head))
+            if(!g_pipeline_cache_lookup_buckets.TryGetValueByKey(lookup_hash, head))
                 return;
 
             int prev = -1;
@@ -223,7 +223,7 @@ namespace hgl::vulkan
         void UnlinkPipelineBucket(const uint64_t pipeline_hash, const int slot)
         {
             int head = -1;
-            if(!g_pipeline_cache_pipeline_buckets.Get(pipeline_hash, head))
+            if(!g_pipeline_cache_pipeline_buckets.TryGetValueByKey(pipeline_hash, head))
                 return;
 
             int prev = -1;
@@ -264,7 +264,7 @@ namespace hgl::vulkan
                 request.device, request.pipeline_layout, key);
 
             int current = -1;
-            if(!g_pipeline_cache_lookup_buckets.Get(lookup_hash, current))
+            if(!g_pipeline_cache_lookup_buckets.TryGetValueByKey(lookup_hash, current))
                 return false;
 
             while(current >= 0 && current < g_pipeline_cache.GetCount())
@@ -320,7 +320,7 @@ namespace hgl::vulkan
                 request.device, request.pipeline_layout, key);
 
             int lookup_head = -1;
-            if(g_pipeline_cache_lookup_buckets.Get(lookup_hash, lookup_head))
+            if(g_pipeline_cache_lookup_buckets.TryGetValueByKey(lookup_hash, lookup_head))
             {
                 entry.next_in_lookup_bucket = lookup_head;
                 g_pipeline_cache_lookup_buckets.Update(lookup_hash, slot);
@@ -335,7 +335,7 @@ namespace hgl::vulkan
                 request.device, pipeline);
 
             int pipeline_head = -1;
-            if(g_pipeline_cache_pipeline_buckets.Get(pipeline_hash, pipeline_head))
+            if(g_pipeline_cache_pipeline_buckets.TryGetValueByKey(pipeline_hash, pipeline_head))
             {
                 entry.next_in_pipeline_bucket = pipeline_head;
                 g_pipeline_cache_pipeline_buckets.Update(pipeline_hash, slot);
@@ -573,7 +573,7 @@ namespace hgl::vulkan
 
         const uint64_t pipeline_hash = HashFinalPipelineInstanceLookup(device, pipeline);
         int current = -1;
-        if(!g_pipeline_cache_pipeline_buckets.Get(pipeline_hash, current))
+        if(!g_pipeline_cache_pipeline_buckets.TryGetValueByKey(pipeline_hash, current))
             return PipelineReleaseResult::NotFound;
 
         while(current >= 0 && current < cache.GetCount())

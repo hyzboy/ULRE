@@ -34,13 +34,13 @@ namespace hgl::scene
 
         const OSString *FindMountRoot(const AnsiString &name)
         {
-            return mount_roots.GetValuePointer(name);
+            return mount_roots.GetValuePointerByKey(name);
         }
 
         void SetMountRoot(const AnsiString &name,const OSString &root)
         {
             if(!mount_roots.Add(name,root))
-                mount_roots.GetValueRef(name)=root;
+                mount_roots.GetValueRefByKey(name)=root;
         }
 
         void RemoveMountRoot(const AnsiString &name)

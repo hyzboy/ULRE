@@ -26,7 +26,7 @@ namespace hgl::scene
         ::hgl::vulkan::ShaderProgram *FindName(const AnsiString &name) const
         {
             ::hgl::vulkan::ShaderProgram *program = nullptr;
-            programs.Get(name, program);
+            programs.TryGetValueByKey(name, program);
             return program;
         }
 

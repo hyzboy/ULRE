@@ -980,10 +980,10 @@ namespace hgl::ecs
     InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::FindOrCreateProgram(
         const InstanceProgramKey &key)
     {
-        if (ModeResources *existing = programs_.GetValuePointer(key))
+        if (ModeResources *existing = programs_.GetValuePointerByKey(key))
             return existing;
         programs_.Add(key, ModeResources{});
-        return programs_.GetValuePointer(key);
+        return programs_.GetValuePointerByKey(key);
     }
 
     InstanceRenderPipeline::PipelineEntry *InstanceRenderPipeline::GetOrCreatePipeline(
@@ -992,10 +992,10 @@ namespace hgl::ecs
         InstancePipelineKey pipeline_key{};
         pipeline_key.program = key;
         pipeline_key.render_pass = active_pass;
-        if (PipelineEntry *existing = pipelines_.GetValuePointer(pipeline_key))
+        if (PipelineEntry *existing = pipelines_.GetValuePointerByKey(pipeline_key))
             return existing;
         pipelines_.Add(pipeline_key, PipelineEntry{});
-        PipelineEntry *entry = pipelines_.GetValuePointer(pipeline_key);
+        PipelineEntry *entry = pipelines_.GetValuePointerByKey(pipeline_key);
         if (!entry || !mode.program || !active_pass)
             return nullptr;
         if (mode.recipe_pipeline)

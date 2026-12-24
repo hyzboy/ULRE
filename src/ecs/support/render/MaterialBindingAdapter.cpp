@@ -21,7 +21,7 @@ namespace hgl::ecs
         if (!entry.binding.IsValid())
             return false;
 
-        if (bindings.GetValuePointer(entity_id))
+        if (bindings.GetValuePointerByKey(entity_id))
             return bindings.Update(entity_id, entry);
         return bindings.Add(entity_id, entry);
     }
@@ -40,7 +40,7 @@ namespace hgl::ecs
     {
         if (!entity_id.IsValid())
             return nullptr;
-        const Entry *entry = bindings.GetValuePointer(entity_id);
+        const Entry *entry = bindings.GetValuePointerByKey(entity_id);
         return entry ? &entry->binding : nullptr;
     }
 

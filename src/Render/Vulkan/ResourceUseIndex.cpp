@@ -15,7 +15,7 @@ namespace hgl::vulkan
 
     int ResourceUseIndex::FindEntry(const ResourceUseSet *set, const ResourceIdentity &key) const noexcept
     {
-        const IdentityRecord *const record = identities.GetValuePointer(key);
+        const IdentityRecord *const record = identities.GetValuePointerByKey(key);
         if (!record)
             return -1;
 
@@ -29,7 +29,7 @@ namespace hgl::vulkan
 
     int ResourceUseIndex::FindCoverage(const ResourceIdentity &key) const noexcept
     {
-        const IdentityRecord *const record = identities.GetValuePointer(key);
+        const IdentityRecord *const record = identities.GetValuePointerByKey(key);
         if (record && record->coverage)
             return 0;
         return -1;
@@ -37,7 +37,7 @@ namespace hgl::vulkan
 
     int ResourceUseIndex::FindUnproven(const ResourceIdentity &key) const noexcept
     {
-        const IdentityRecord *const record = identities.GetValuePointer(key);
+        const IdentityRecord *const record = identities.GetValuePointerByKey(key);
         if (record && record->unproven)
             return 0;
         return -1;
@@ -45,7 +45,7 @@ namespace hgl::vulkan
 
     int ResourceUseIndex::FindClosed(const ResourceIdentity &key) const noexcept
     {
-        const IdentityRecord *const record = identities.GetValuePointer(key);
+        const IdentityRecord *const record = identities.GetValuePointerByKey(key);
         if (record && record->closed)
             return 0;
         return -1;
@@ -120,7 +120,7 @@ namespace hgl::vulkan
         if (index < 0)
             return true;    // 未关闭：目标状态已满足
 
-        IdentityRecord *const record = identities.GetValuePointer(key);
+        IdentityRecord *const record = identities.GetValuePointerByKey(key);
         if (!record)
             return true;
 
@@ -338,7 +338,7 @@ namespace hgl::vulkan
 
         try
         {
-            IdentityRecord *const record = identities.GetValuePointer(key);
+            IdentityRecord *const record = identities.GetValuePointerByKey(key);
             if (!record)
                 throw 0;
             record->holders.Add(entry);
@@ -348,7 +348,7 @@ namespace hgl::vulkan
             if (mark_unproven)
                 MarkUnprovenLocked(key);
 
-            IdentityRecord *const record = identities.GetValuePointer(key);
+            IdentityRecord *const record = identities.GetValuePointerByKey(key);
             if (record && record->holders.GetCount() == 0 &&
                 !record->closed && !record->coverage && !record->unproven)
                 identities.DeleteByKey(key);
@@ -379,7 +379,7 @@ namespace hgl::vulkan
 
         for (int k = 0; k < keys.GetCount(); ++k)
         {
-            IdentityRecord *const record = identities.GetValuePointer(keys[k]);
+            IdentityRecord *const record = identities.GetValuePointerByKey(keys[k]);
             if (!record)
                 continue;
 
@@ -408,7 +408,7 @@ namespace hgl::vulkan
 
         hgl::MutexLock guard(&lock);
 
-        IdentityRecord *const record = identities.GetValuePointer(key);
+        IdentityRecord *const record = identities.GetValuePointerByKey(key);
         if (!record)
             return;
 
@@ -439,7 +439,7 @@ namespace hgl::vulkan
 
         for (int k = 0; k < keys.GetCount(); ++k)
         {
-            IdentityRecord *const record = identities.GetValuePointer(keys[k]);
+            IdentityRecord *const record = identities.GetValuePointerByKey(keys[k]);
             if (!record)
                 continue;
 
@@ -557,7 +557,7 @@ namespace hgl::vulkan
         // 身份「已死」的前提是没有任何集合仍登记该用途。若还有登记项，说明
         // 某个命令单元仍持有它：此时抹掉登记 + 覆盖会让退休侧看到 Unindexed，
         // 从而在静默下放行一个仍被引用的资源。这里直接放弃回收（保守）。
-        IdentityRecord *const record = identities.GetValuePointer(key);
+        IdentityRecord *const record = identities.GetValuePointerByKey(key);
         if (!record)
             return true;
 
@@ -636,7 +636,7 @@ namespace hgl::vulkan
 
             bool snapshot_ref_failed = false;
 
-            const IdentityRecord *const record = identities.GetValuePointer(key);
+            const IdentityRecord *const record = identities.GetValuePointerByKey(key);
             if (record)
             {
                 total_holders = record->holders.GetCount();
@@ -844,7 +844,7 @@ namespace hgl::vulkan
         {
             hgl::MutexLock guard(&lock);
 
-            const IdentityRecord *const record = identities.GetValuePointer(key);
+            const IdentityRecord *const record = identities.GetValuePointerByKey(key);
             if (record)
             {
                 try

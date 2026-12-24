@@ -40,7 +40,7 @@ namespace hgl::scene
 
         FontBitmap *bmp;
 
-        if(chars_bitmap.Get(ch,bmp))
+        if(chars_bitmap.TryGetValueByKey(ch,bmp))
             return bmp;
 
         bmp=new FontBitmap;

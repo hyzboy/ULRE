@@ -23,10 +23,10 @@ namespace hgl::ecs
 
     SystemOrderPlanner::DependencyResult SystemOrderPlanner::AddDependency(size_t dependent, size_t dependency)
     {
-        const int *target = node_indices.GetValuePointer(dependent);
+        const int *target = node_indices.GetValuePointerByKey(dependent);
         if (!target)
             return DependencyResult::MissingDependent;
-        const int *source = node_indices.GetValuePointer(dependency);
+        const int *source = node_indices.GetValuePointerByKey(dependency);
         if (!source)
             return DependencyResult::MissingDependency;
         Node &node = nodes[*source];

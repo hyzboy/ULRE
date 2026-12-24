@@ -139,7 +139,7 @@ namespace hgl::ecs
 
     bool InputSystem::IsKeyDown(io::KeyboardButton key) const
     {
-        auto value = key_states.GetValuePointer((uint32_t)key);
+        auto value = key_states.GetValuePointerByKey((uint32_t)key);
         if (value)
             return *value;
         return false;
@@ -147,13 +147,13 @@ namespace hgl::ecs
 
     bool InputSystem::WasKeyPressedThisFrame(io::KeyboardButton key) const
     {
-        auto value = key_pressed_this_frame.GetValuePointer((uint32_t)key);
+        auto value = key_pressed_this_frame.GetValuePointerByKey((uint32_t)key);
         return value && *value;
     }
 
     bool InputSystem::IsActionActive(io::ActionID action) const
     {
-        auto value = action_active.GetValuePointer(action);
+        auto value = action_active.GetValuePointerByKey(action);
         if (value)
             return *value;
         return false;
@@ -161,13 +161,13 @@ namespace hgl::ecs
 
     bool InputSystem::WasActionStarted(io::ActionID action) const
     {
-        auto value = action_started.GetValuePointer(action);
+        auto value = action_started.GetValuePointerByKey(action);
         return value && *value;
     }
 
     float InputSystem::GetActionAnalog1D(io::ActionID action) const
     {
-        auto value = action_analog_1d.GetValuePointer(action);
+        auto value = action_analog_1d.GetValuePointerByKey(action);
         if (value)
             return *value;
         return 0.0f;
@@ -216,7 +216,7 @@ namespace hgl::ecs
 
         if (evt.value.type == io::ActionValueType::Analog1D)
         {
-            if (auto value = action_analog_1d.GetValuePointer(evt.action))
+            if (auto value = action_analog_1d.GetValuePointerByKey(evt.action))
             {
                 *value += evt.value.analog_1d;
             }

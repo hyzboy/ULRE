@@ -131,7 +131,7 @@ namespace hgl
 
             uint32 existing = kInvalidSource;
 
-            if (name_index.Get(key, existing))
+            if (name_index.TryGetValueByKey(key, existing))
                 return existing;
 
             // id 空间用尽（Reset 太多次）：明确拒绝而不是回绕复用旧 id。

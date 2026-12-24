@@ -481,7 +481,7 @@ namespace hgl::ecs
             return nullptr;
         }
 
-        if (MaterialData *exist = entries.GetValuePointer(entity_id))
+        if (MaterialData *exist = entries.GetValuePointerByKey(entity_id))
             return exist;
 
         MaterialData record{};
@@ -495,19 +495,19 @@ namespace hgl::ecs
             return nullptr;
         }
 
-        return entries.GetValuePointer(entity_id);
+        return entries.GetValuePointerByKey(entity_id);
     }
 
     inline MaterialData *
         MaterialAuthoringSideTable::Find(const EntityID entity_id)
     {
-        return entity_id.IsValid() ? entries.GetValuePointer(entity_id) : nullptr;
+        return entity_id.IsValid() ? entries.GetValuePointerByKey(entity_id) : nullptr;
     }
 
     inline const MaterialData *
         MaterialAuthoringSideTable::Find(const EntityID entity_id) const
     {
-        return entity_id.IsValid() ? entries.GetValuePointer(entity_id) : nullptr;
+        return entity_id.IsValid() ? entries.GetValuePointerByKey(entity_id) : nullptr;
     }
 
     inline bool MaterialAuthoringSideTable::Remove(const EntityID entity_id)

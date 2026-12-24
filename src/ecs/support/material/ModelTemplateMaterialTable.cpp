@@ -172,7 +172,7 @@ namespace hgl::ecs
 
     bool ModelTemplateMaterialTable::UnregisterBinding(uint32_t template_id)
     {
-        TemplateRenderBinding **existing_ptr = bindings.GetValuePointer(template_id);
+        TemplateRenderBinding **existing_ptr = bindings.GetValuePointerByKey(template_id);
         if (!existing_ptr || !*existing_ptr)
             return false;
 
@@ -188,9 +188,9 @@ namespace hgl::ecs
         if (render_data)
             render_data->NotifyModelTemplateChanged();
 
-        if (const SinglePrimitiveTemplateKey *k = template_to_single_key.GetValuePointer(template_id))
+        if (const SinglePrimitiveTemplateKey *k = template_to_single_key.GetValuePointerByKey(template_id))
         {
-            const auto *entry = single_primitive_cache.GetValuePointer(*k);
+            const auto *entry = single_primitive_cache.GetValuePointerByKey(*k);
             if (entry && entry->template_id == template_id)
                 single_primitive_cache.DeleteByKey(*k);
             template_to_single_key.DeleteByKey(template_id);
@@ -201,7 +201,7 @@ namespace hgl::ecs
 
     const TemplateRenderBinding *ModelTemplateMaterialTable::FindBinding(uint32_t template_id) const
     {
-        TemplateRenderBinding *const *ptr = bindings.GetValuePointer(template_id);
+        TemplateRenderBinding *const *ptr = bindings.GetValuePointerByKey(template_id);
         if (!ptr || !*ptr)
             return nullptr;
 
@@ -227,7 +227,7 @@ namespace hgl::ecs
 
     TemplateRenderBinding *ModelTemplateMaterialTable::FindBinding(uint32_t template_id)
     {
-        TemplateRenderBinding **ptr = bindings.GetValuePointer(template_id);
+        TemplateRenderBinding **ptr = bindings.GetValuePointerByKey(template_id);
         if (!ptr || !*ptr)
             return nullptr;
 
@@ -249,7 +249,7 @@ namespace hgl::ecs
 
     TemplateRenderBinding *ModelTemplateMaterialTable::FindBindingRaw(uint32_t template_id) const
     {
-        TemplateRenderBinding *const *ptr = bindings.GetValuePointer(template_id);
+        TemplateRenderBinding *const *ptr = bindings.GetValuePointerByKey(template_id);
         return ptr ? *ptr : nullptr;
     }
 
@@ -341,7 +341,7 @@ namespace hgl::ecs
 
     uint32_t ModelTemplateMaterialTable::FindSinglePrimitiveTemplate(const SinglePrimitiveTemplateKey &key) const
     {
-        const SinglePrimitiveCacheEntry *entry = single_primitive_cache.GetValuePointer(key);
+        const SinglePrimitiveCacheEntry *entry = single_primitive_cache.GetValuePointerByKey(key);
         if (!entry || entry->template_id == 0u)
             return 0u;
         // 缓存命中必须核对身份（模型模板身份 P0）：行号被复用后旧缓存会指向别人的模板
@@ -366,18 +366,18 @@ namespace hgl::ecs
         if (const auto *binding = FindBindingRaw(template_id))
             entry.template_handle = binding->template_handle;
 
-        if (const auto *previous_key = template_to_single_key.GetValuePointer(template_id))
+        if (const auto *previous_key = template_to_single_key.GetValuePointerByKey(template_id))
         {
-            const auto *previous_entry = single_primitive_cache.GetValuePointer(*previous_key);
+            const auto *previous_entry = single_primitive_cache.GetValuePointerByKey(*previous_key);
             if (previous_entry && previous_entry->template_id == template_id)
                 single_primitive_cache.DeleteByKey(*previous_key);
             template_to_single_key.DeleteByKey(template_id);
         }
 
-        if (const auto *previous_entry = single_primitive_cache.GetValuePointer(key))
+        if (const auto *previous_entry = single_primitive_cache.GetValuePointerByKey(key))
         {
             const uint32_t previous_id = previous_entry->template_id;
-            const auto *previous_key = template_to_single_key.GetValuePointer(previous_id);
+            const auto *previous_key = template_to_single_key.GetValuePointerByKey(previous_id);
             if (previous_key && *previous_key == key)
                 template_to_single_key.DeleteByKey(previous_id);
         }

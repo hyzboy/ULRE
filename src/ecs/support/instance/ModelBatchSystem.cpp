@@ -576,7 +576,7 @@ namespace hgl::ecs
             {
                 for (uint32_t k = 0u; k < count; ++k)
                 {
-                    const uint8_t *prev = state.id_states.GetValuePointer(
+                    const uint8_t *prev = state.id_states.GetValuePointerByKey(
                         batch.instance_ids[static_cast<int>(k)]);
                     state.states[static_cast<int>(k)] = prev ? *prev : 0u;
                 }

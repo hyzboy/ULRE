@@ -31,7 +31,7 @@ bool IsManagedCommandBufferPoisoned(VkCommandBuffer cb,const char **out_reason)
 
     hgl::MutexLock lock(&g_managed_cmd_buffers_lock);
     CommandBuffer *obj=nullptr;
-    if(!g_managed_cmd_buffers.Get(uint64_t(reinterpret_cast<uintptr_t>(cb)),obj) || !obj)
+    if(!g_managed_cmd_buffers.TryGetValueByKey(uint64_t(reinterpret_cast<uintptr_t>(cb)),obj) || !obj)
         return false;
     if(!obj->IsRecordingPoisoned())
         return false;

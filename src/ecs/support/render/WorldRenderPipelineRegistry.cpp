@@ -41,7 +41,7 @@ namespace hgl::ecs
 
     RenderPipelineBase *WorldRenderPipelineRegistry::Get(const AnsiString &name)
     {
-        RenderPipelineBase **pipeline = pipelines.GetValuePointer(name);
+        RenderPipelineBase **pipeline = pipelines.GetValuePointerByKey(name);
         return pipeline ? *pipeline : nullptr;
     }
 
@@ -75,7 +75,7 @@ namespace hgl::ecs
         if (!pipeline)
             return;
 
-        RenderPipelineBase **old = pipelines.GetValuePointer(name);
+        RenderPipelineBase **old = pipelines.GetValuePointerByKey(name);
         if (old && *old)
         {
             if (*old == pipeline)

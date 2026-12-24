@@ -33,7 +33,7 @@ namespace hgl::scene
         ::hgl::vulkan::ShaderModule *FindName(const ::hgl::render::ShaderStage stage, const AnsiString &name) const
         {
             ::hgl::vulkan::ShaderModule *module = nullptr;
-            modules.Get(MakeNameKey(stage, name), module);
+            modules.TryGetValueByKey(MakeNameKey(stage, name), module);
             return module;
         }
 

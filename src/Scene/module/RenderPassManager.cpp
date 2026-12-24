@@ -478,7 +478,7 @@ namespace
 
     RenderPassHandle cached_handle;
 
-    if (RenderPassIndex.Get(key, cached_handle))
+    if (RenderPassIndex.TryGetValueByKey(key, cached_handle))
     {
         if (::hgl::vulkan::RenderPass *cached = render_pass_slots.PeekForDiagnostics(cached_handle))
             return cached;
@@ -540,7 +540,7 @@ namespace
         RenderPassHandle existing_handle;
         ::hgl::vulkan::RenderPass     *existing = nullptr;
 
-        if (RenderPassIndex.Get(key, existing_handle))
+        if (RenderPassIndex.TryGetValueByKey(key, existing_handle))
             existing = render_pass_slots.PeekForDiagnostics(existing_handle);
 
         ::hgl::vulkan::RenderPass *handed = nullptr;

@@ -95,7 +95,7 @@ namespace hgl::ecs
         for (auto &pair : domains)
         {
             DomainState &state = pair.second;
-            if (auto* slot = state.systems.GetValuePointer(key))
+            if (auto* slot = state.systems.GetValuePointerByKey(key))
             {
                 old_system = *slot;
                 state.systems.DeleteByKey(key);
@@ -131,7 +131,7 @@ namespace hgl::ecs
 
             if (!group_key.IsNone())
             {
-                if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(group_key.Value()))
+                if (NonTrivialValueArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointerByKey(group_key.Value()))
                     snapshot->Clear();
             }
             // 2026-10-11（§1 S1）：按**键**摘旧实例。原写法 `*it == system` 是"同一实例"比较 ⇒
@@ -194,7 +194,7 @@ namespace hgl::ecs
     {
         for (const auto &pair : domains)
         {
-            if (const auto* slot = pair.second.systems.GetValuePointer(key))
+            if (const auto* slot = pair.second.systems.GetValuePointerByKey(key))
                 return *slot;
         }
         return nullptr;
@@ -205,7 +205,7 @@ namespace hgl::ecs
         if (group.IsNone())
             return;
 
-        NonTrivialValueArray<std::shared_ptr<System>> *existing = group_systems.GetValuePointer(group.Value());
+        NonTrivialValueArray<std::shared_ptr<System>> *existing = group_systems.GetValuePointerByKey(group.Value());
         if (existing && !existing->IsEmpty())
         {
             for (auto& system : *existing)
@@ -251,7 +251,7 @@ namespace hgl::ecs
 
         for (const uint32_t domain_id : domain_keys)
         {
-            DomainState *state = domains.GetValuePointer(domain_id);
+            DomainState *state = domains.GetValuePointerByKey(domain_id);
             if (!state)
                 continue;
 

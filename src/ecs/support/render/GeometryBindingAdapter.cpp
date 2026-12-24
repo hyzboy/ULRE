@@ -94,7 +94,7 @@ namespace hgl::ecs
         if (!entity_id.IsValid() || !handle.IsValid())
             return false;
 
-        const SharedPtr<Entry> *entry = entries.GetValuePointer(entity_id);
+        const SharedPtr<Entry> *entry = entries.GetValuePointerByKey(entity_id);
         return entry && *entry
             && (*entry)->handle == handle
             && (*entry)->share.IsValid();
@@ -104,7 +104,7 @@ namespace hgl::ecs
     {
         if (!entity_id.IsValid())
             return false;
-        const SharedPtr<Entry> *entry = entries.GetValuePointer(entity_id);
+        const SharedPtr<Entry> *entry = entries.GetValuePointerByKey(entity_id);
         return entry && *entry;
     }
 
@@ -131,7 +131,7 @@ namespace hgl::ecs
         if (!registry || !entity_id.IsValid())
             return PrimitiveAssetView();
 
-        const SharedPtr<Entry> *entry = entries.GetValuePointer(entity_id);
+        const SharedPtr<Entry> *entry = entries.GetValuePointerByKey(entity_id);
         if (!entry || !*entry || (*entry)->handle != handle)
             return PrimitiveAssetView();
 

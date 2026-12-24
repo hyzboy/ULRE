@@ -90,7 +90,7 @@ namespace hgl::mtl
         if (!name || !name[0])
             return ~0u;
         const AnsiString key(name);
-        const uint32 *idx = name_to_index_.GetValuePointer(key);
+        const uint32 *idx = name_to_index_.GetValuePointerByKey(key);
         return idx ? *idx : ~0u;
     }
 
