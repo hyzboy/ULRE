@@ -11,7 +11,7 @@
 #include<string.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /// 同步读回的有界等待预算：总预算耗尽仍未证明完成 ⇒ 残局移交共享退休队列。
     constexpr uint64_t kBufferReadbackTimeoutMs = 30000;

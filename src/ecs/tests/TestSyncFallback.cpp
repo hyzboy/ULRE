@@ -17,7 +17,7 @@
 #include<hgl/render/vulkan/SyncShadowContrast.h>
 #include<hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -30,11 +30,11 @@ namespace
     using hgl::ecs::FixedSyncEdge;
     using hgl::ecs::FixedSyncEdgeState;
 
-    using hgl::render::vulkan::SyncBarrierOrigin;
-    using hgl::render::vulkan::SyncPlanBarrier;
-    using hgl::render::vulkan::SyncPlanFailure;
-    using hgl::render::vulkan::SyncPlanStatus;
-    using hgl::render::vulkan::SyncTraceFrame;
+    using hgl::vulkan::SyncBarrierOrigin;
+    using hgl::vulkan::SyncPlanBarrier;
+    using hgl::vulkan::SyncPlanFailure;
+    using hgl::vulkan::SyncPlanStatus;
+    using hgl::vulkan::SyncTraceFrame;
 
     bool Check(const bool condition,const char *message)
     {
@@ -60,12 +60,12 @@ namespace
     }
 
     // 只作为身份使用：校验器只判空，永不解引用。
-    hgl::render::vulkan::Texture2D *FakeTexture(const uintptr_t id)
+    hgl::vulkan::Texture2D *FakeTexture(const uintptr_t id)
     {
-        return reinterpret_cast<hgl::render::vulkan::Texture2D*>(id);
+        return reinterpret_cast<hgl::vulkan::Texture2D*>(id);
     }
 
-    FixedPathStepUse MakeUse(hgl::render::vulkan::Texture2D *texture,
+    FixedPathStepUse MakeUse(hgl::vulkan::Texture2D *texture,
                              uint64_t stage,
                              uint64_t access,
                              uint32_t layout,
@@ -95,7 +95,7 @@ namespace
     {
         SyncPlanBarrier barrier;
         barrier.is_image          = true;
-        barrier.reason            = hgl::render::vulkan::kSyncPlanReasonRAW|hgl::render::vulkan::kSyncPlanReasonLayout;
+        barrier.reason            = hgl::vulkan::kSyncPlanReasonRAW|hgl::vulkan::kSyncPlanReasonLayout;
         barrier.resource.index    = pass_index;
         barrier.resource.generation = 1u;
 
@@ -229,8 +229,8 @@ int main()
         return 8;
 
     // ── 3. 步骤真实使用声明（C1）────────────────────────────────────────────
-    hgl::render::vulkan::Texture2D *tex_a = FakeTexture(static_cast<uintptr_t>(0x2000u));
-    hgl::render::vulkan::Texture2D *tex_b = FakeTexture(static_cast<uintptr_t>(0x2100u));
+    hgl::vulkan::Texture2D *tex_a = FakeTexture(static_cast<uintptr_t>(0x2000u));
+    hgl::vulkan::Texture2D *tex_b = FakeTexture(static_cast<uintptr_t>(0x2100u));
 
     const uint64_t stage_write  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     const uint64_t access_write = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
@@ -492,10 +492,10 @@ int main()
         actual.event_count = 0u;
         actual.use_count   = 0u;
 
-        hgl::render::vulkan::SyncContrastOptions options;
-        hgl::render::vulkan::SyncContrastReport report;
+        hgl::vulkan::SyncContrastOptions options;
+        hgl::vulkan::SyncContrastReport report;
 
-        const bool built = hgl::render::vulkan::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
+        const bool built = hgl::vulkan::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
                                                          &actual,options,report);
 
         if(!Check(built && report.valid,"contrast must be computable against an empty frame"))
@@ -521,8 +521,8 @@ int main()
             return 27;
 
         // 同一输入重复对照得到同一结论（批次 E 的 Bridge 侧要能缓存这个结果）。
-        hgl::render::vulkan::SyncContrastReport repeat;
-        hgl::render::vulkan::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,&actual,options,repeat);
+        hgl::vulkan::SyncContrastReport repeat;
+        hgl::vulkan::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,&actual,options,repeat);
 
         if(!Check(repeat.planned_barriers==report.planned_barriers
                && repeat.planned_missing==report.planned_missing
@@ -534,8 +534,8 @@ int main()
         // 计划本身失败 ⇒ 分类为「计划不完整」（对应整帧回退 PlanIncomplete）。
         failures.Add(SyncPlanFailure{ 2u,SyncPlanStatus::UnsupportedAccess,7u });
 
-        hgl::render::vulkan::SyncContrastReport incomplete;
-        hgl::render::vulkan::BuildSyncContrast(plan,failures,SyncPlanStatus::UnsupportedAccess,
+        hgl::vulkan::SyncContrastReport incomplete;
+        hgl::vulkan::BuildSyncContrast(plan,failures,SyncPlanStatus::UnsupportedAccess,
                                       &actual,options,incomplete);
 
         if(!Check(incomplete.planner_failures==1u
@@ -547,8 +547,8 @@ int main()
             return 29;
 
         // 无采集帧：必须区分「没采到」与「无缺口」，不能把 valid=false 当成 0 缺口。
-        hgl::render::vulkan::SyncContrastReport unavailable;
-        if(!Check(!hgl::render::vulkan::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
+        hgl::vulkan::SyncContrastReport unavailable;
+        if(!Check(!hgl::vulkan::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
                                                  nullptr,options,unavailable)
                && !unavailable.valid
                && unavailable.planned_barriers==3u,

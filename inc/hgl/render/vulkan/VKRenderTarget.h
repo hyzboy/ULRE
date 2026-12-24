@@ -18,7 +18,7 @@
 #include<hgl/render/vulkan/VkContractAliases.h>
 //#include<iostream>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class Device; // Forward declaration
 
@@ -294,6 +294,6 @@ public: // 附件访问窗口（新虚函数一律追加在末尾，避免平移
     virtual uint32_t            GetSwapchainImageIndex() const { return 0u; }
 };//class IRenderTarget
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

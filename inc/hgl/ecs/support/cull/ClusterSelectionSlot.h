@@ -84,10 +84,10 @@ namespace hgl::ecs
         bool MarkRecorded(AnsiString &error);
 
         /// 绑定真实提交凭据（Recorded → Submitted）。token 必须有效且队列身份非 0。
-        bool BindSubmission(const ::hgl::render::vulkan::GpuSubmissionToken &token, AnsiString &error);
+        bool BindSubmission(const ::hgl::vulkan::GpuSubmissionToken &token, AnsiString &error);
 
         /// 只有原 token 被证明完成才允许退役；Invalid 批次退役后仍保持 Invalid。
-        bool TryRetire(::hgl::render::vulkan::Queue &queue, AnsiString &error);
+        bool TryRetire(::hgl::vulkan::Queue &queue, AnsiString &error);
 
         /// 取消未提交批次（Prepared/Recording/Recorded → Idle）。
         bool Cancel(AnsiString &error);
@@ -125,7 +125,7 @@ namespace hgl::ecs
         /// 只读参数块（宿主镜像）。录制方按它填 GPU 参数缓冲；本槽不释放其地址。
         const scene::ssbo::ClusterCutParams &GetParams() const { return params_; }
 
-        const ::hgl::render::vulkan::GpuSubmissionToken &GetSubmissionToken() const { return token_; }
+        const ::hgl::vulkan::GpuSubmissionToken &GetSubmissionToken() const { return token_; }
 
         /// 容量上界的纯函数封装（u32 语义；回绕或 > 0xFFFFFFFF 返回 false）。
         static bool ComputeSelectedCapacity(uint32_t work_item_capacity,
@@ -147,6 +147,6 @@ namespace hgl::ecs
         uint32_t nf_stride_ = 0;
         uint64_t batch_serial_ = 0;
         scene::ssbo::ClusterCutParams params_{};
-        ::hgl::render::vulkan::GpuSubmissionToken token_{};
+        ::hgl::vulkan::GpuSubmissionToken token_{};
     };
 }//namespace hgl::ecs

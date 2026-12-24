@@ -6,7 +6,7 @@
 #include<hgl/log/LogModules.h>
 #include<cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 Texture::~Texture()
 {
     if(owner)
@@ -161,4 +161,4 @@ VkImageView Texture2DArray::GetBindlessArrayView()
         data->array_view_handle=owner->RegisterImageView(data->array_view);
     return data->array_view ? data->array_view->GetImageView() : VK_NULL_HANDLE;
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -72,8 +72,8 @@ namespace hgl::scene
         }
 
         texture=(source_kind==TextureURIKind::CubeFile)
-              ? (::hgl::render::vulkan::Texture *)tex_manager->LoadTextureCube(meta.source_path,auto_mipmaps)
-              : (::hgl::render::vulkan::Texture *)tex_manager->LoadTexture2D(meta.source_path,auto_mipmaps);
+              ? (::hgl::vulkan::Texture *)tex_manager->LoadTextureCube(meta.source_path,auto_mipmaps)
+              : (::hgl::vulkan::Texture *)tex_manager->LoadTexture2D(meta.source_path,auto_mipmaps);
 
         if(!texture)
         {
@@ -178,7 +178,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool TextureAsset::SetupFromTexture(::hgl::render::vulkan::Texture *tex)
+    bool TextureAsset::SetupFromTexture(::hgl::vulkan::Texture *tex)
     {
         if(!tex)
         {
@@ -228,7 +228,7 @@ namespace hgl::scene
         }
 
         // 数组层是一次性上传的：装配完就定死，没有「先给句柄、稍后填内容」的中间态。
-        ::hgl::render::vulkan::Texture2DArray *array=tex_manager->BuildTextureArray(spec);
+        ::hgl::vulkan::Texture2DArray *array=tex_manager->BuildTextureArray(spec);
 
         if(!array)
         {
@@ -297,7 +297,7 @@ namespace hgl::scene
         return count;
     }
 
-    void TextureAsset::BindPendingArrayTexture(::hgl::render::vulkan::Texture2DArray *array)
+    void TextureAsset::BindPendingArrayTexture(::hgl::vulkan::Texture2DArray *array)
     {
         texture=array;
         content_ready=false;
@@ -322,7 +322,7 @@ namespace hgl::scene
             payload_state=PayloadState::MetaOnly;
     }
 
-    bool TextureAsset::CommitAsyncTexture(::hgl::render::vulkan::Texture *tex)
+    bool TextureAsset::CommitAsyncTexture(::hgl::vulkan::Texture *tex)
     {
         if(!tex)
         {
@@ -371,7 +371,7 @@ namespace hgl::scene
         payload_state   =PayloadState::LoadFailed;
     }
 
-    bool TextureAsset::BindRenderTargetTexture(::hgl::render::vulkan::Texture *tex)
+    bool TextureAsset::BindRenderTargetTexture(::hgl::vulkan::Texture *tex)
     {
         if(source_kind!=TextureURIKind::RenderTarget)
         {

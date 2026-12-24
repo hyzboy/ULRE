@@ -2,7 +2,7 @@
 #include<hgl/type/String.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 template<typename T>
 inline hgl::String<T> VkUUID2String(const hgl::uint8 *pipelineCacheUUID)
 {
@@ -16,6 +16,6 @@ inline hgl::String<T> VkUUID2String(const hgl::uint8 *pipelineCacheUUID)
 
     return uuid_string;
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

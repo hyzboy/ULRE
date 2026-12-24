@@ -24,7 +24,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 VkPipelineCache CreatePipelineCache(VkDevice device,const VkPhysicalDeviceProperties &);
 
 #ifdef _DEBUG
@@ -1065,4 +1065,4 @@ Device *DeviceCreator::Create()
 
     return device;
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

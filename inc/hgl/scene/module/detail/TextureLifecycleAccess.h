@@ -28,19 +28,19 @@ namespace hgl::scene
     struct TextureLifecycleAccess
     {
         /// 丢弃一张**从未发布**的上传目标纹理（异步上传回滚专用）。
-        static bool DiscardUnpublished(TextureManager &manager, ::hgl::render::vulkan::Texture *tex)
+        static bool DiscardUnpublished(TextureManager &manager, ::hgl::vulkan::Texture *tex)
         {
             return manager.DiscardUnpublishedTexture(tex);
         }
 
         /// 物理删除一个由本管理器创建的纹理（`TextureOwner` 契约同语义）。
-        static bool DestroyOwned(TextureManager &manager, ::hgl::render::vulkan::Texture *tex)
+        static bool DestroyOwned(TextureManager &manager, ::hgl::vulkan::Texture *tex)
         {
             return manager.DestroyOwnedTexture(tex);
         }
 
         /// 关闭期销毁（调用方必须已证明设备静默；违反即拒绝并记账）。
-        static bool DestroyOwnedOnShutdown(TextureManager &manager, ::hgl::render::vulkan::Texture *tex)
+        static bool DestroyOwnedOnShutdown(TextureManager &manager, ::hgl::vulkan::Texture *tex)
         {
             return manager.DestroyOwnedTextureOnShutdown(tex);
         }

@@ -34,7 +34,7 @@
 #include <hgl/type/String.h>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 

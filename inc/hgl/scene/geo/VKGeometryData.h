@@ -37,17 +37,17 @@ protected:
     uint32_t        vertex_count;
     uint32_t        index_count;
 
-    std::vector<::hgl::render::vulkan::VertexAttribBuffer *> vab_list;
+    std::vector<::hgl::vulkan::VertexAttribBuffer *> vab_list;
 
-    virtual ::hgl::render::vulkan::VertexAttribBuffer * CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name)=0;
+    virtual ::hgl::vulkan::VertexAttribBuffer * CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name)=0;
 
 protected:
 
     /// 索引缓冲的**非拥有观察指针**：真正的所有权由派生类按创建路径持有
     /// （device 直连自持裸指针 / BufferManager 句柄表 / GeometryBufferPool 共享块）。
-    ::hgl::render::vulkan::IndexBuffer *   ibo;
+    ::hgl::vulkan::IndexBuffer *   ibo;
 
-    virtual ::hgl::render::vulkan::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const ::hgl::render::vulkan::IndexType &it,const AnsiString &name)=0;
+    virtual ::hgl::vulkan::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const ::hgl::vulkan::IndexType &it,const AnsiString &name)=0;
 
     /**
      * 交回上一次 `CreateIndexBuffer` 得到的索引缓冲，并把 `ibo` 置空。
@@ -85,17 +85,17 @@ public:
     const   int             GetVertexAttribBufferIndex     (const ::hgl::render::VertexSemantic semantic)const;
     const   GeometryVertexFormat &GetGeometryVertexFormat()const{return geometry_vertex_format;}
             int             DeclareVertexAttribute(const ::hgl::render::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size=0,const uint32_t stride=0);
-            int             DeclareVertexAttribute(const ::hgl::render::vulkan::VertexInputFormat *vif);
+            int             DeclareVertexAttribute(const ::hgl::vulkan::VertexInputFormat *vif);
 
             bool            CreateAllVertexAttribBuffers(const AnsiString &geometry_name="Geometry");     //根据 GeometryVertexFormat 创建所有 VertexAttribBuffer
 
-            ::hgl::render::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const int index)const;
-            ::hgl::render::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const ::hgl::render::VertexSemantic semantic)const;
+            ::hgl::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const int index)const;
+            ::hgl::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const ::hgl::render::VertexSemantic semantic)const;
 
-            ::hgl::render::vulkan::VertexAttribBuffer *           InitVertexAttribBuffer         (const int vab_index,const void *data,const AnsiString &name="VAB");
+            ::hgl::vulkan::VertexAttribBuffer *           InitVertexAttribBuffer         (const int vab_index,const void *data,const AnsiString &name="VAB");
 
-            ::hgl::render::vulkan::IndexBuffer *   InitIBO         (const int index_count,::hgl::render::vulkan::IndexType it,const AnsiString &name="IBO");
-            ::hgl::render::vulkan::IndexBuffer *   GetIBO          (){return ibo;}
+            ::hgl::vulkan::IndexBuffer *   InitIBO         (const int index_count,::hgl::vulkan::IndexType it,const AnsiString &name="IBO");
+            ::hgl::vulkan::IndexBuffer *   GetIBO          (){return ibo;}
             uint32_t        GetIndexCount   ()const{return index_count;}
 
             /**
@@ -117,10 +117,10 @@ public:
 
 };//class GeometryData
 
-GeometryData *CreateGeometryData(::hgl::render::vulkan::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc);
-GeometryData *CreateGeometryData(::hgl::render::vulkan::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,::hgl::render::vulkan::BufferAllocPolicy policy);
+GeometryData *CreateGeometryData(::hgl::vulkan::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc);
+GeometryData *CreateGeometryData(::hgl::vulkan::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,::hgl::vulkan::BufferAllocPolicy policy);
 GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc);
-GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,::hgl::render::vulkan::BufferAllocPolicy policy);
+GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,::hgl::vulkan::BufferAllocPolicy policy);
 GeometryData *CreateGeometryData(GeometryBufferPool *pool,const GeometryVertexFormat &gvf,const uint32_t vc);
 /// L3-3b：带完成证据阈值的 GeometryBufferPool 几何数据。`retire_epoch` 是覆盖本几何子范围的
 /// 最后一条用途的提交序号；销毁时按该阈值推迟归还（见 `GeometryBufferPool::RetireIB/RetireVertexAttribBuffer`）。

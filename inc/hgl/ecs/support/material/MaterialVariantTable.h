@@ -153,7 +153,7 @@ namespace hgl::ecs
     struct MaterialVariantRecord
     {
         MaterialVariantKey key{};
-        hgl::render::vulkan::ShaderProgram *program = nullptr;
+        hgl::vulkan::ShaderProgram *program = nullptr;
     };
 
     class MaterialVariantTable

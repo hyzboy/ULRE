@@ -31,7 +31,7 @@
  * 不声称已经具备完整的 GPU 完成证明。
  */
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * @brief 有界退休的宽限：以「已成功提交」次数计。
@@ -72,6 +72,6 @@ namespace hgl::render::vulkan
             && 0ull!=proven_completed_epoch
             && proven_completed_epoch>=ready_epoch;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

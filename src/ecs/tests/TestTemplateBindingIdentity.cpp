@@ -46,7 +46,7 @@
 #include <stdlib.h>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 #endif
 
 namespace
@@ -491,7 +491,7 @@ namespace
         binding.template_handle = registry->GetModelTemplateHandle(close_id);
         if (!Check(table->RegisterBinding(binding), "TB-7 登记关闭时的绑定"))
             return;
-        Check(context.Close().status == ::hgl::render::vulkan::DeviceCloseStatus::Blocked,
+        Check(context.Close().status == ::hgl::vulkan::DeviceCloseStatus::Blocked,
               "TB-7 无法取得注册表时世界关闭必须阻塞");
         Check(table->GetCount() == 1 && runtime->GetRefCount(material) == refs + 1,
               "TB-7 阻塞后保留模板绑定和材质引用");
@@ -709,7 +709,7 @@ int main(int argc, char **argv)
             hgl::ecs::ECSContext context("BlockedDestructor");
             if (!RegisterBlockedBinding(context.RenderData().TemplateMaterials()))
                 return 72;
-            if (context.Close().status != hgl::render::vulkan::DeviceCloseStatus::Blocked)
+            if (context.Close().status != hgl::vulkan::DeviceCloseStatus::Blocked)
                 return 73;
             return 0;
         }
@@ -733,7 +733,7 @@ int main(int argc, char **argv)
             hgl::ecs::ECSContext context("Dependent");
             hgl::scene::GraphicsContext graphics(nullptr);
             if (!graphics.RegisterCloseDependent(&context)
-             || graphics.Close().status != hgl::render::vulkan::DeviceCloseStatus::Blocked)
+             || graphics.Close().status != hgl::vulkan::DeviceCloseStatus::Blocked)
                 return 72;
             return 0;
         }

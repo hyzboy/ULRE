@@ -15,7 +15,7 @@
 #include<hgl/render/vulkan/VkContractAliases.h>
 #endif//_DEBUG
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 class SubmissionTracker;
 class ResourceUseIndex;
 struct DeviceRuntimeState
@@ -338,6 +338,6 @@ public:
         const DeviceRuntimeState *operator->() const noexcept { return attr; }
         explicit operator bool() const noexcept { return attr != nullptr; }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

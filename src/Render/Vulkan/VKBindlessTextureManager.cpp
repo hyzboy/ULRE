@@ -7,7 +7,7 @@
 #include <cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 
 bool BindlessTextureManager::InitDescriptorBuffer()
@@ -935,4 +935,4 @@ void BindlessTextureManager::BindToCmd(VkCommandBuffer cmd,
     BindOffsetToCmd(cmd, pipeline_layout, set_index, 0, bind_point);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

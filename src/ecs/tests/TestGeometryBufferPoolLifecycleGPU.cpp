@@ -38,7 +38,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -70,7 +70,7 @@ namespace
         Window                                 *win       = nullptr;
         Instance                         *inst      = nullptr;
         Device                           *device    = nullptr;
-        hgl::render::vulkan::Queue                            *obs_queue = nullptr;
+        hgl::vulkan::Queue                            *obs_queue = nullptr;
         vk_validation_test::ValidationCountOut *validation      = nullptr;
         uint32_t                                validation_errors = 0;
 
@@ -137,7 +137,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -221,7 +221,7 @@ namespace
             return;
         }
 
-        hgl::render::vulkan::Queue *queue = p.obs_queue;
+        hgl::vulkan::Queue *queue = p.obs_queue;
 
         // V1：时钟先于池绑定 ⇒ 新池必须继承，不能落在「无证据来源」状态。
         gm->SetRetireClockQueue(queue);
@@ -348,7 +348,7 @@ namespace
 
         // V6c：队列从未提交过 ⇒ 同样没有可证明的覆盖关系。
         {
-            hgl::render::vulkan::Queue *fresh = p.device->CreateQueue(
+            hgl::vulkan::Queue *fresh = p.device->CreateQueue(
                 ObjectNameBuilder("V6FreshQueue"), 2);
             if (Check(fresh != nullptr, "V6c 前置：必须能创建未提交过的新队列"))
             {

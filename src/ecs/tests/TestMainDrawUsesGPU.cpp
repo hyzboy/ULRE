@@ -62,7 +62,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -100,7 +100,7 @@ namespace
         Window          *win    = nullptr;
         Instance  *inst   = nullptr;
         Device    *device = nullptr;
-        hgl::render::vulkan::Queue     *queue  = nullptr;
+        hgl::vulkan::Queue     *queue  = nullptr;
         RenderCmdBuffer *cmd    = nullptr;
 
         vk_validation_test::ValidationCountOut *validation = nullptr;
@@ -172,7 +172,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;

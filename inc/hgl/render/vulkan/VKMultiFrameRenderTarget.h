@@ -5,7 +5,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/log/Log.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * MultiFrameRenderTarget —— RT 私有的在途帧与提交事务管理基类。
@@ -126,4 +126,4 @@ protected:
     friend class ::hgl::scene::SwapchainModule;
 };
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

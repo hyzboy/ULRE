@@ -4,7 +4,7 @@
 #include <cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     bool BufferContentSource::Capture(const void *data, const uint64 byte_size,
                                       const uint64 content_version) noexcept
@@ -79,4 +79,4 @@ namespace hgl::render::vulkan
         out_version = version;
         return true;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

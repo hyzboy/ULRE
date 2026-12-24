@@ -7,7 +7,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {
@@ -194,4 +194,4 @@ namespace hgl::render::vulkan
         hgl::MutexLock lock(&RegistryLock());
         return ObjectSlots().GetStats().live_count;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

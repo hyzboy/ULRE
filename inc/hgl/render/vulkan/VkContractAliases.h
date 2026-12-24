@@ -18,7 +18,7 @@
 #include<hgl/render/contracts/ViewportInfo.h>
 #include<hgl/core/AssetAdmissionGate.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     using hgl::AssetAdmissionGate;
     using hgl::render::DESCRIPTOR_SET_TYPE_COUNT;

@@ -2,7 +2,7 @@
 
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class TextureOwner;
 
@@ -50,6 +50,6 @@ public:
 
     virtual ~Swapchain();
 };//struct Swapchain
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

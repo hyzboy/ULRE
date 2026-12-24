@@ -32,7 +32,7 @@
 #include <hgl/type/ValueArray.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /// 内容可恢复能力。没有能力时不得声称「无损卸载」。
     enum class BufferContentAbility : uint8
@@ -108,6 +108,6 @@ namespace hgl::render::vulkan
         bool CopyLatest(void *out, const uint64 capacity,
                         const uint64 wanted_version, uint64 &out_version) const noexcept;
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

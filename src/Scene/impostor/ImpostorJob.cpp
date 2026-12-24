@@ -103,7 +103,7 @@ namespace hgl::scene::impostor
     struct ImpostorSnapshotStorage
     {
         scene::TextureManager *owner = nullptr;
-        ::hgl::render::vulkan::Texture2DArray *channels[kImpostorChannelCount] = {};
+        ::hgl::vulkan::Texture2DArray *channels[kImpostorChannelCount] = {};
 
         ImpostorSnapshotStorage()
         {
@@ -139,7 +139,7 @@ namespace hgl::scene::impostor
             UnregisterLiveStorage(this);
             if (!owner)
                 return;
-            ::hgl::render::vulkan::TextureOwner *texture_owner = owner;
+            ::hgl::vulkan::TextureOwner *texture_owner = owner;
             for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
                 if (channels[i])
                 {
@@ -153,7 +153,7 @@ namespace hgl::scene::impostor
     {
         if (borrowed_channels)
         {
-            ::hgl::render::vulkan::TextureOwner *texture_owner = owner;
+            ::hgl::vulkan::TextureOwner *texture_owner = owner;
             for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
             {
                 if (owned_channels[i] && channels[i] && texture_owner)
@@ -164,7 +164,7 @@ namespace hgl::scene::impostor
         }
         if (!borrowed_channels && !storage && owner)
         {
-            ::hgl::render::vulkan::TextureOwner *texture_owner = owner;
+            ::hgl::vulkan::TextureOwner *texture_owner = owner;
             for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
                 if (channels[i])
                     texture_owner->DestroyOwnedTexture(channels[i]);
@@ -204,7 +204,7 @@ namespace hgl::scene::impostor
         return count;
     }
 
-    ::hgl::render::vulkan::Texture2DArray *ImpostorSnapshot::GetChannelTexture(const ImpostorChannel channel) const
+    ::hgl::vulkan::Texture2DArray *ImpostorSnapshot::GetChannelTexture(const ImpostorChannel channel) const
     {
         const uint32_t index = static_cast<uint32_t>(channel);
         return index < kImpostorChannelCount ? channels[index] : nullptr;
@@ -316,7 +316,7 @@ namespace hgl::scene::impostor
         const uint32_t required_count = pbr ? 5u : 1u;
         for (uint32_t i = 0u; i < required_count; ++i)
         {
-            ::hgl::render::vulkan::Texture2DArray *tex = channels[static_cast<uint32_t>(required[i])];
+            ::hgl::vulkan::Texture2DArray *tex = channels[static_cast<uint32_t>(required[i])];
             const VkFormat expected = SnapshotOutputFormat(spec.GetChannelFormat(required[i]));
             if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
              || tex->GetLayer() != static_cast<uint32_t>(view_count)
@@ -324,7 +324,7 @@ namespace hgl::scene::impostor
              || (borrowed_channels ? (tex->GetFormat() == VK_FORMAT_UNDEFINED) : (tex->GetFormat() != expected)))
                 return false;
         }
-        ::hgl::render::vulkan::Texture2DArray *depth = channels[static_cast<uint32_t>(ImpostorChannel::Depth)];
+        ::hgl::vulkan::Texture2DArray *depth = channels[static_cast<uint32_t>(ImpostorChannel::Depth)];
         if (spec.depth == ImpostorDepthEncoding::Unorm8)
         {
             const VkFormat expected_depth = SnapshotOutputFormat(spec.GetChannelFormat(ImpostorChannel::Depth));
@@ -902,7 +902,7 @@ namespace hgl::scene::impostor
                 array_name += spec.name;
                 array_name += "_" + AnsiString::numberOf(static_cast<int>(job.id));
                 array_name += "_" + AnsiString(GetImpostorChannelName(channel));
-                AutoDelete<::hgl::render::vulkan::TextureCreateInfo> tci(new ::hgl::render::vulkan::TextureCreateInfo(format));
+                AutoDelete<::hgl::vulkan::TextureCreateInfo> tci(new ::hgl::vulkan::TextureCreateInfo(format));
                 if (!tci)
                     return SharedPtr<ImpostorSnapshot>();
                 tci->extent.width = spec.width;
@@ -911,7 +911,7 @@ namespace hgl::scene::impostor
                 tci->origin_mipmaps = 1u;
                 tci->target_mipmaps = 1u;
                 tci->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-                ::hgl::render::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(tci.Finish());
+                ::hgl::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(tci.Finish());
                 if (!array)
                     return SharedPtr<ImpostorSnapshot>();
                 snapshot->storage->channels[static_cast<uint32_t>(channel)] = array;
@@ -1192,7 +1192,7 @@ namespace hgl::scene::impostor
         if (!impl_->gpu_resources_released)
         {
             if (impl_->gpu_wait_required && impl_->gc)
-                if (::hgl::render::vulkan::Device *device = impl_->gc->GetDevice())
+                if (::hgl::vulkan::Device *device = impl_->gc->GetDevice())
                     device->WaitIdle();
             impl_->gpu_wait_required = false;
             impl_->ReleaseGpuResourcesNoWait();

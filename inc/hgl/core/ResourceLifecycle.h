@@ -301,7 +301,7 @@ namespace hgl
         {
             case ResourceThreadRole::Invalid:    return "Invalid";
             case ResourceThreadRole::RenderMain: return "RenderMain";
-            case ResourceThreadRole::Device:     return "::hgl::render::vulkan::Device";
+            case ResourceThreadRole::Device:     return "::hgl::vulkan::Device";
             case ResourceThreadRole::World:      return "World";
             case ResourceThreadRole::Diagnostic: return "Diagnostic";
         }

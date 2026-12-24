@@ -24,7 +24,7 @@
 #include<hgl/render/vulkan/VKSyncTrace.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
     * 一次队列提交的结构化结果。
@@ -170,6 +170,6 @@ namespace hgl::render::vulkan
 
     static_assert(sizeof(SubmitResult) == 56);
     static_assert(alignof(SubmitResult) == 8);
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

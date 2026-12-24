@@ -3,7 +3,7 @@
 #include <cstring>
 
 using namespace hgl;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 int main()
 {

@@ -515,7 +515,7 @@ namespace hgl::ecs
 
         const uint32_t read_count = (gpu_count < kMaxVisible) ? gpu_count : kMaxVisible;
 
-        ::hgl::render::vulkan::MappedWindow window = bm->MapDeviceBuffer(vi_handle, 0, read_count * sizeof(uint32_t));
+        ::hgl::vulkan::MappedWindow window = bm->MapDeviceBuffer(vi_handle, 0, read_count * sizeof(uint32_t));
         void* mapped = window.Resolve();
         if (mapped)
         {

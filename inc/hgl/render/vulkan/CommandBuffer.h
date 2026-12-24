@@ -18,7 +18,7 @@
 #include<hgl/render/vulkan/ResourceUseIndex.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 class IRenderTarget;
 
 /// R1-D：查询受管 CommandBuffer 的当前录制是否失效；裸 VkCommandBuffer 也不能绕过提交门。
@@ -642,6 +642,6 @@ public:
     template<typename ...ARGS> void CopyImageToBuffer   (ARGS...args){vkCmdCopyImageToBuffer(cmd_buf,args...);}
     template<typename ...ARGS> void BlitImage           (ARGS...args){vkCmdBlitImage        (cmd_buf,args...);}
 };//class TextureCmdBuffer:public CommandBuffer
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

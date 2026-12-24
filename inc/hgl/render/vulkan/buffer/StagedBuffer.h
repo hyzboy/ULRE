@@ -7,7 +7,7 @@
 #include<vector>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class DeviceMemory;
 
@@ -81,5 +81,5 @@ public:
     }
 };//class StagedBuffer
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_STAGED_BUFFER_INCLUDE

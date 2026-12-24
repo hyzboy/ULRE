@@ -184,14 +184,14 @@ bool ImpostorBillboardBatch::IsPipelineBatchShadowProjectionOnly(const uint32_t 
             return false;
 
         TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr;
-        ::hgl::render::vulkan::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
+        ::hgl::vulkan::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
         if (!tm || !device)
         {
             if (out_reason) *out_reason = ImpostorStatusReason::ResourceNotReady;
             return false;
         }
 
-        ::hgl::render::vulkan::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
+        ::hgl::vulkan::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
         if (!shaded)
         {
             if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
@@ -215,7 +215,7 @@ bool ImpostorBillboardBatch::IsPipelineBatchShadowProjectionOnly(const uint32_t 
             };
             for (uint32_t k = 0u; k < 4u; ++k)
             {
-                ::hgl::render::vulkan::Texture2DArray *tex = snapshot->GetChannelTexture(kPbrChannels[k]);
+                ::hgl::vulkan::Texture2DArray *tex = snapshot->GetChannelTexture(kPbrChannels[k]);
                 if (!tex)
                 {
                     RetireResourceSet(out);
@@ -232,7 +232,7 @@ bool ImpostorBillboardBatch::IsPipelineBatchShadowProjectionOnly(const uint32_t 
             }
             if (snapshot->spec.depth == ImpostorDepthEncoding::Unorm8)
             {
-                ::hgl::render::vulkan::Texture2DArray *depth_tex = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+                ::hgl::vulkan::Texture2DArray *depth_tex = snapshot->GetChannelTexture(ImpostorChannel::Depth);
                 if (!depth_tex)
                 {
                     RetireResourceSet(out);
@@ -249,7 +249,7 @@ bool ImpostorBillboardBatch::IsPipelineBatchShadowProjectionOnly(const uint32_t 
             }
 
             const int view_count = snapshot->layout.views.GetCount();
-            ::hgl::render::vulkan::Texture2DArray *depth_arr = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+            ::hgl::vulkan::Texture2DArray *depth_arr = snapshot->GetChannelTexture(ImpostorChannel::Depth);
             const bool depth_has_coverage = depth_arr && depth_arr->GetFormat() != PF_R8UN;
             ValueArray<ImpostorViewMetaGpu> meta;
             meta.Reserve(view_count);
@@ -277,16 +277,16 @@ bool ImpostorBillboardBatch::IsPipelineBatchShadowProjectionOnly(const uint32_t 
             }
             AnsiString buffer_name = "ImpostorViewMeta_";
             buffer_name += snapshot->spec.name;
-            const ::hgl::render::vulkan::BufferUsageFlags usage = ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
-                                             | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
-            const ::hgl::render::vulkan::ObjectNameBuilder name_builder(buffer_name.c_str());
+            const ::hgl::vulkan::BufferUsageFlags usage = ::hgl::vulkan::BufferUsageFlagBits::eStorageBuffer
+                                             | ::hgl::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
+            const ::hgl::vulkan::ObjectNameBuilder name_builder(buffer_name.c_str());
             out.meta_handle = bm->CreateDeviceBuffer(
                 name_builder,
                 usage,
                 static_cast<VkDeviceSize>(meta.GetCount()) * sizeof(ImpostorViewMetaGpu),
                 meta.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto,
-                ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto,
+                ::hgl::vulkan::SharingMode::Exclusive);
             out.meta_addr = out.meta_handle.IsValid()
                 ? bm->GetDeviceBufferAddressAligned16(out.meta_handle).Resolve()
                 : 0u;
@@ -331,7 +331,7 @@ bool ImpostorBillboardBatch::IsPipelineBatchShadowProjectionOnly(const uint32_t 
     {
         TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr;
         BufferManager *bm = graphics_ ? graphics_->GetBufferManager() : nullptr;
-        ::hgl::render::vulkan::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
+        ::hgl::vulkan::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
         CredentialRetireBook *book = graphics_ ? graphics_->GetCredentialRetireBook() : nullptr;
         const bool quiesce_proven = device && device->IsQuiesceProven();
         auto retire = [&](TextureHandle &handle)

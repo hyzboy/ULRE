@@ -9,7 +9,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 struct DeviceRuntimeState;
 
 /**
@@ -244,6 +244,6 @@ public:
                                 const SemaphoreSubmit *waits,uint32_t wait_count,
                                 const SemaphoreSubmit *signals,uint32_t signal_count);
 };//class Queue
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

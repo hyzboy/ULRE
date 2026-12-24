@@ -33,7 +33,7 @@ namespace
 
 namespace hgl::ecs
 {
-    bool InstallLineGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget * /*default_rt*/)
+    bool InstallLineGroup(ECSContext *ctx, ::hgl::vulkan::IRenderTarget * /*default_rt*/)
     {
         if (!ctx)
             return false;

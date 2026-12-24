@@ -45,7 +45,7 @@ namespace hgl::scene
     }
 
     bool TextureLoadCommitter::CommitTexture2DArrayLayer(const LoadedFile *file,
-                                                         ::hgl::render::vulkan::Texture2DArray *array,
+                                                         ::hgl::vulkan::Texture2DArray *array,
                                                          uint32 layer)
     {
         if(!tex_manager||!file||!array)
@@ -65,7 +65,7 @@ namespace hgl::scene
     }
 
     uint64 TextureLoadCommitter::CommitTexture2DDirect(const LoadedFile *file,
-                                                       ::hgl::render::vulkan::Buffer *staging,
+                                                       ::hgl::vulkan::Buffer *staging,
                                                        bool auto_mipmaps,
                                                        UploadPriority priority,
                                                        uint32 bindless_handle,
@@ -144,7 +144,7 @@ namespace hgl::scene
     }
 
     uint64 TextureLoadCommitter::CommitTextureCubeDirect(const LoadedFile *file,
-                                                         ::hgl::render::vulkan::Buffer *staging,
+                                                         ::hgl::vulkan::Buffer *staging,
                                                          bool auto_mipmaps,
                                                          UploadPriority priority,
                                                          uint32 bindless_handle,

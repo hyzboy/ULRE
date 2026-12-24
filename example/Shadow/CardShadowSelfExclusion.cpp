@@ -62,7 +62,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::scene;
 using namespace hgl::scene::render;
 using namespace hgl::ecs;
@@ -717,8 +717,8 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
                 for (uint32_t layer = 1u; layer <= 2u; ++layer)
                 {
                     ++card_targets;
-                    ::hgl::render::vulkan::Texture2D *owner = targets->GetOwnerTexture(layer);
-                    ::hgl::render::vulkan::Texture2D *depth = targets->GetDepthTexture(layer);
+                    ::hgl::vulkan::Texture2D *owner = targets->GetOwnerTexture(layer);
+                    ::hgl::vulkan::Texture2D *depth = targets->GetDepthTexture(layer);
                     if (owner && owner->GetMemory())
                         card_bytes += owner->GetMemory()->GetSize();
                     if (depth && depth->GetMemory())

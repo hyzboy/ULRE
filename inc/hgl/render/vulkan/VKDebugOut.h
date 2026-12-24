@@ -4,7 +4,7 @@
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 const char *GetVkDebugReportObjectTypename(VkDebugReportObjectTypeEXT objType);
 
@@ -38,5 +38,5 @@ public:
     virtual bool Init(VkInstance);
 };//class VKDebugOut
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_DEBUG_OUT_INCLUDE

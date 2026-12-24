@@ -14,7 +14,7 @@ namespace hgl::ecs
     /**
      * RenderBufferUploadSystem
      *
-     * Iterates the ::hgl::render::vulkan::Device's ::hgl::render::vulkan::GPUBuffer registry each frame,
+     * Iterates the ::hgl::vulkan::Device's ::hgl::vulkan::GPUBuffer registry each frame,
      * calls CopyToDevice on dirty buffers, and inserts a memory barrier
      * before the render pass begins.
      *
@@ -25,7 +25,7 @@ namespace hgl::ecs
     private:
 
         ECSContext* world = nullptr;
-        ::hgl::render::vulkan::Device* device = nullptr;
+        ::hgl::vulkan::Device* device = nullptr;
 
     public:
 
@@ -35,7 +35,7 @@ namespace hgl::ecs
     public:
 
         void SetWorld(ECSContext* w) { world = w; }
-        void SetDevice(::hgl::render::vulkan::Device* dev) { device = dev; }
+        void SetDevice(::hgl::vulkan::Device* dev) { device = dev; }
 
         void Update(float deltaTime) override;
     };

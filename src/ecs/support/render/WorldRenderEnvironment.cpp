@@ -24,7 +24,7 @@ namespace hgl::ecs
         return render_context ? render_context->GetGraphicsContext() : nullptr;
     }
 
-    void WorldRenderEnvironment::SetRenderTarget(hgl::render::vulkan::IRenderTarget *target)
+    void WorldRenderEnvironment::SetRenderTarget(hgl::vulkan::IRenderTarget *target)
     {
         render_target = target;
         render_target_handle = hgl::RenderTargetHandle();
@@ -53,7 +53,7 @@ namespace hgl::ecs
         return RenderTargetBorrow();
     }
 
-    hgl::render::vulkan::IRenderTarget *WorldRenderEnvironment::ResolveRenderTargetForDiagnostics()
+    hgl::vulkan::IRenderTarget *WorldRenderEnvironment::ResolveRenderTargetForDiagnostics()
     {
         hgl::scene::GraphicsContext *gc = GetGraphicsContext();
 

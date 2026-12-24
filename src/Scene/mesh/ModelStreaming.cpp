@@ -59,7 +59,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool ModelStreamingRequest::Build(::hgl::render::vulkan::Device *device,
+    bool ModelStreamingRequest::Build(::hgl::vulkan::Device *device,
                                       GeometryAssetRegistry *geo_registry,
                                       const GeometryVertexFormat &geometry_vertex_format,
                                       const ::hgl::mtl::MaterialRecipe *recipe,

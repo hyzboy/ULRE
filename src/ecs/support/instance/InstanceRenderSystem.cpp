@@ -33,7 +33,7 @@ namespace hgl::ecs
         return context ? context->PipelineRegistry().Get(InstanceRenderPipeline::kName) : nullptr;
     }
 
-    void InstanceRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::render::vulkan::RenderCmdBuffer *cmd)
+    void InstanceRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::vulkan::RenderCmdBuffer *cmd)
     {
         if (pipeline && cmd)
             pipeline->RenderChecked(cmd);

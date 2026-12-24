@@ -50,7 +50,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -210,7 +210,7 @@ namespace
     {
 #if ULRE_ENABLE_PROFILING
         GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
-        hgl::render::vulkan::Queue *queue = target ? target->GetQueue() : nullptr;
+        hgl::vulkan::Queue *queue = target ? target->GetQueue() : nullptr;
         const bool profiler_was_enabled = profiler ? profiler->IsEnabled() : false;
         const hgl::profile::ProfilePolicy saved_profile_policy =
             hgl::profile::ProfileControl::Freeze();
@@ -403,7 +403,7 @@ namespace
         const uint32_t capacity_limit = support_limit < matrix_limit ? support_limit : matrix_limit;
         const uint32_t buffer_count = capacity_limit + 1u;
         const VkDeviceSize capacity_bytes = VkDeviceSize(buffer_count) * sizeof(glm::mat4);
-        ::hgl::render::vulkan::Buffer *capacity_matrices = device->CreateBuffer(
+        ::hgl::vulkan::Buffer *capacity_matrices = device->CreateBuffer(
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
             capacity_bytes, capacity_bytes, BufferAllocPolicy::CPUVisible);
         if (!capacity_matrices)
@@ -426,7 +426,7 @@ namespace
             mapped_ok = true;
         }
 
-        ::hgl::render::vulkan::Buffer *saved_matrices = batch->device_matrices;
+        ::hgl::vulkan::Buffer *saved_matrices = batch->device_matrices;
         const uint32_t saved_count = batch->device_instance_count;
         bool ok = Check(mapped_ok, "I42-H2 GPU capacity matrix buffer map");
         if (ok)
@@ -536,7 +536,7 @@ namespace
         if (!world || !camera || !target || !device)
             return Check(false, "I42-H2 diagnostics A/B fixture unavailable");
         GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
-        hgl::render::vulkan::Queue *queue = target ? target->GetQueue() : nullptr;
+        hgl::vulkan::Queue *queue = target ? target->GetQueue() : nullptr;
         if (!profiler || !queue)
             return Check(false, "I42-H2 diagnostics A/B profiler or queue unavailable");
 
@@ -751,7 +751,7 @@ namespace
     {
         if (!world || !camera || !target || !device)
             return Check(false, "I42-H2 normal path audit fixture unavailable");
-        hgl::render::vulkan::Queue *queue = target->GetQueue();
+        hgl::vulkan::Queue *queue = target->GetQueue();
         bool ok = Check(queue != nullptr, "I42-H2 normal path audit queue unavailable");
 #if ULRE_ENABLE_PROFILING
         GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
@@ -859,7 +859,7 @@ int main()
 
     ECSContext *world = host ? host->GetWorld() : nullptr;
     IRenderTarget *target = host ? host->GetRenderTarget() : nullptr;
-    ::hgl::render::vulkan::Buffer *external_matrices = nullptr;
+    ::hgl::vulkan::Buffer *external_matrices = nullptr;
     BufferHandle managed_matrix_handle;
     if (ok && world && target)
     {
@@ -947,14 +947,14 @@ int main()
                     glm::translate(glm::mat4(1.0f), glm::vec3(0.0f,  2.2f, 0.0f)),
                 };
                 const VkDeviceSize bytes = sizeof(matrices);
-                ::hgl::render::vulkan::Device *device = app.GetDevice();
+                ::hgl::vulkan::Device *device = app.GetDevice();
                 external_matrices = device ? device->CreateBuffer(
                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                     bytes, bytes, BufferAllocPolicy::CPUVisible) : nullptr;
                 ok = Check(external_matrices != nullptr, "external matrix buffer creation") && ok;
                 BufferManager *buffer_manager = graphics->GetBufferManager();
-                const ::hgl::render::vulkan::GpuSubmissionToken producer_token = (target && target->HasValidQueueSubmission())
-                    ? target->GetLastQueueSubmission() : ::hgl::render::vulkan::GpuSubmissionToken{};
+                const ::hgl::vulkan::GpuSubmissionToken producer_token = (target && target->HasValidQueueSubmission())
+                    ? target->GetLastQueueSubmission() : ::hgl::vulkan::GpuSubmissionToken{};
                 if (external_matrices)
                 {
                     void *mapped = external_matrices->Map(0u, bytes);
@@ -968,9 +968,9 @@ int main()
                 if (buffer_manager && producer_token.IsValid())
                 {
                     managed_matrix_handle = buffer_manager->CreateDeviceBuffer(
-                        ::hgl::render::vulkan::ObjectNameBuilder("ImpostorGpuBatch.ManagedMatrices"),
-                        ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress,
-                        bytes, matrices, ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                        ::hgl::vulkan::ObjectNameBuilder("ImpostorGpuBatch.ManagedMatrices"),
+                        ::hgl::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::vulkan::BufferUsageFlagBits::eShaderDeviceAddress,
+                        bytes, matrices, ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
                 }
 
                 Entity *batch_entity = world->CreateEntity<Entity>("GpuBatchEntity");
@@ -1408,7 +1408,7 @@ int main()
                                "short managed buffer rejected by byte range") && ok;
 
                         bad = valid_source;
-                        bad.producer_completion = ::hgl::render::vulkan::GpuSubmissionToken{};
+                        bad.producer_completion = ::hgl::vulkan::GpuSubmissionToken{};
                         batch->device_source = bad;
                         ok = ok && RenderAndRead(world, camera, target, bad_rb);
                         ok = Check(CountLit(bad_rb) == 0u
@@ -2165,7 +2165,7 @@ int main()
                                     GPUCullSystem *e1_cull = world->GetSystem<GPUCullSystem>().get();
                                     TextureManager *e1_tm = graphics ? graphics->GetTextureManager() : nullptr;
                                     const uint32_t e1_layers = static_cast<uint32_t>(auto_layer_count);
-                                    ::hgl::render::vulkan::Texture2DArray *e1_array = (e1_tm && e1_layers > 0u)
+                                    ::hgl::vulkan::Texture2DArray *e1_array = (e1_tm && e1_layers > 0u)
                                         ? e1_tm->CreateTexture2DArray("E1ProxyIndirectArray",
                                                                      4u, 4u, e1_layers, PF_RGBA8UN, 1u)
                                         : nullptr;
@@ -2180,11 +2180,11 @@ int main()
                                                 const uint8_t red[4] = { 255u, 0u, 0u, 255u };
                                                 e1_texels.Add(red, 4);
                                             }
-                                        ::hgl::render::vulkan::Buffer *e1_upload = app.GetDevice()->CreateSSBO(
+                                        ::hgl::vulkan::Buffer *e1_upload = app.GetDevice()->CreateSSBO(
                                             AnsiString("E1ProxyIndirectUpload"),
                                             static_cast<VkDeviceSize>(e1_texels.GetCount()),
-                                            e1_texels.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto,
-                                            ::hgl::render::vulkan::SharingMode::Exclusive, ::hgl::render::vulkan::BufferUpdateClass::Default);
+                                            e1_texels.GetData(), ::hgl::vulkan::BufferAllocPolicy::Auto,
+                                            ::hgl::vulkan::SharingMode::Exclusive, ::hgl::vulkan::BufferUpdateClass::Default);
                                         RectScope2ui e1_scope;
                                         e1_scope.Width = 4u;
                                         e1_scope.Height = 4u;
@@ -2194,7 +2194,7 @@ int main()
                                                     | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT),
                                                 "E1 proxy texture array upload") && ok;
                                         if (e1_upload)
-                                            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(e1_upload);
+                                            ::hgl::vulkan::BufferLifecycleAccess::Destroy(e1_upload);
                                         e1_array->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                                     }
                                     scene::ssbo::InstanceTransformBatchConfig e1_cfg{};
@@ -2356,7 +2356,7 @@ int main()
                                                     && sealed.valid
                                                     && e1_cull->GetModelBatchGpuDrawSource(
                                                         0u, static_cast<uint32_t>(batch_eid.index), source_before);
-                                                const ::hgl::render::vulkan::GpuSubmissionToken token_before =
+                                                const ::hgl::vulkan::GpuSubmissionToken token_before =
                                                     target->GetLastQueueSubmission();
                                                 TargetPassRequest e5_req{};
                                                 e5_req.target = target;
@@ -2373,7 +2373,7 @@ int main()
                                                     !e1_cull->GetModelBatchGpuDrawSource(
                                                         0u, static_cast<uint32_t>(batch_eid.index), source_after)
                                                     && !InstanceBatchInternalAccess::GetPreparedProxyDraw(pipeline, e1_batch, cleared);
-                                                const ::hgl::render::vulkan::GpuSubmissionToken token_after =
+                                                const ::hgl::vulkan::GpuSubmissionToken token_after =
                                                     target->GetLastQueueSubmission();
                                                 const bool no_submit =
                                                     token_before.submit_serial == token_after.submit_serial
@@ -2957,7 +2957,7 @@ int main()
                                             glm::vec3(0.0f, 2.2f, 0.0f))
                                             * glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f));
                                         const glm::mat4 bad_matrices[2] = { bad_matrix, mirror_matrix };
-                                        ::hgl::render::vulkan::Buffer *reject_buffer = device ? device->CreateBuffer(
+                                        ::hgl::vulkan::Buffer *reject_buffer = device ? device->CreateBuffer(
                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                 | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                                             bytes, bytes, bad_matrices, BufferAllocPolicy::CPUVisible) : nullptr;
@@ -3013,7 +3013,7 @@ int main()
 
                                             // Mixed valid + invalid: only valid row is compacted, Y=1.
                                             const glm::mat4 mixed_matrices[2] = { matrices[0], bad_matrix };
-                                            ::hgl::render::vulkan::Buffer *mixed_buffer = device ? device->CreateBuffer(
+                                            ::hgl::vulkan::Buffer *mixed_buffer = device ? device->CreateBuffer(
                                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                     | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                                                 bytes, bytes, mixed_matrices, BufferAllocPolicy::CPUVisible) : nullptr;
@@ -3286,7 +3286,7 @@ int main()
                                                     glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 10.5f, 0.0f)),
                                                     glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 10.5f, 0.0f)),
                                                 };
-                                                ::hgl::render::vulkan::Buffer *geo_buffer = device ? device->CreateBuffer(
+                                                ::hgl::vulkan::Buffer *geo_buffer = device ? device->CreateBuffer(
                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                         | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                                                     bytes, bytes, BufferAllocPolicy::CPUVisible) : nullptr;
@@ -3322,7 +3322,7 @@ int main()
                                                     glm::translate(glm::mat4(1.0f), glm::vec3(19.5f, 0.0f, 0.0f)),
                                                     glm::translate(glm::mat4(1.0f), glm::vec3(19.5f, 0.0f, 0.0f)),
                                                 };
-                                                ::hgl::render::vulkan::Buffer *near_buffer = device ? device->CreateBuffer(
+                                                ::hgl::vulkan::Buffer *near_buffer = device ? device->CreateBuffer(
                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                         | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                                                     bytes, bytes, BufferAllocPolicy::CPUVisible) : nullptr;
@@ -4201,7 +4201,7 @@ int main()
             ok = false;
         }
     }
-    if (::hgl::render::vulkan::Device *device = app.GetDevice())
+    if (::hgl::vulkan::Device *device = app.GetDevice())
         device->WaitIdle();
     if (managed_matrix_handle.IsValid())
     {

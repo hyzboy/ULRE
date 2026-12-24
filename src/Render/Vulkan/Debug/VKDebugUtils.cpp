@@ -3,7 +3,7 @@
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 DebugUtils *CreateDebugUtils(VkDevice device)
 {
     DebugUtilsFunction duf;
@@ -89,4 +89,4 @@ void DebugUtils::CmdInsert(VkCommandBuffer cmd_buf,const char *name,const Color4
 
     duf.CmdInsert(cmd_buf,&label);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

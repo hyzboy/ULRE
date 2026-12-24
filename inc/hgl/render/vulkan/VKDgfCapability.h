@@ -22,7 +22,7 @@ typedef struct VkPhysicalDeviceDenseGeometryFormatFeaturesAMDX
 } VkPhysicalDeviceDenseGeometryFormatFeaturesAMDX;
 #endif
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /// 纯数据能力快照：便于在不创建真实设备时做逻辑单测/日志。
 struct DenseGeometryFormatCapability
@@ -33,4 +33,4 @@ struct DenseGeometryFormatCapability
     constexpr bool Usable()const{return extension && feature;}
 };
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

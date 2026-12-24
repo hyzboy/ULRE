@@ -10,7 +10,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * 离屏渲染目标的设备侧资源集合。
@@ -226,6 +226,6 @@ protected: // R3-C 事务推进（只在 BeginRender/EndRender/Submit*/Clear 内
 
 };//struct RenderTargetData
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

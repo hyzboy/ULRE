@@ -8,7 +8,7 @@
 
 
 namespace hgl::scene{
-GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,::hgl::render::vulkan::IndexBuffer *ib,GeometryBufferPool *_pool,
+GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,::hgl::vulkan::IndexBuffer *ib,GeometryBufferPool *_pool,
                                        BufferHandle _ibo_handle)
 {
     vab_count=c;
@@ -54,7 +54,7 @@ void GeometryDrawRange::Set(const Geometry *geometry)
     first_index     = geometry->GetFirstIndex();
 }
 
-Primitive::Primitive(Geometry *r,::hgl::render::vulkan::ShaderProgram *material,::hgl::render::vulkan::Pipeline *p,GeometryDataBuffer *gdb)
+Primitive::Primitive(Geometry *r,::hgl::vulkan::ShaderProgram *material,::hgl::vulkan::Pipeline *p,GeometryDataBuffer *gdb)
 {
     geometry=r;
     pipeline=p;
@@ -78,7 +78,7 @@ bool Primitive::UpdateGeometry()
     return data_buffer->Update(geometry);
 }
 
-Primitive *DirectCreatePrimitive(Geometry *geom,::hgl::render::vulkan::ShaderProgram *material,::hgl::render::vulkan::Pipeline *p)
+Primitive *DirectCreatePrimitive(Geometry *geom,::hgl::vulkan::ShaderProgram *material,::hgl::vulkan::Pipeline *p)
 {
     if(!geom||!material)
         return(nullptr);
@@ -113,7 +113,7 @@ Primitive *DirectCreatePrimitive(Geometry *geom,::hgl::render::vulkan::ShaderPro
     return(new Primitive(geom,material,p,geom_data_buffer));
 }
 
-Primitive *CreatePrimitiveRuntime(Geometry *geom, ::hgl::render::vulkan::ShaderProgram *material, ::hgl::render::vulkan::Pipeline *p)
+Primitive *CreatePrimitiveRuntime(Geometry *geom, ::hgl::vulkan::ShaderProgram *material, ::hgl::vulkan::Pipeline *p)
 {
     return DirectCreatePrimitive(geom, material, p);
 }

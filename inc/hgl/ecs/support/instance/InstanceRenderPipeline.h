@@ -283,7 +283,7 @@ namespace hgl::ecs
         struct InstancePipelineKey
         {
             InstanceProgramKey program{};
-            ::hgl::render::vulkan::RenderPass *render_pass = nullptr;
+            ::hgl::vulkan::RenderPass *render_pass = nullptr;
 
             bool operator==(const InstancePipelineKey &other) const noexcept
             {
@@ -305,7 +305,7 @@ namespace hgl::ecs
 
         struct ModeResources
         {
-            ::hgl::render::vulkan::ShaderProgram *program = nullptr;
+            ::hgl::vulkan::ShaderProgram *program = nullptr;
             ::hgl::mtl::ResolvedMaterialRenderState recipe_state{};
             bool recipe_state_valid = false;
             bool recipe_pipeline = false;
@@ -314,23 +314,23 @@ namespace hgl::ecs
 
         struct PipelineEntry
         {
-            ::hgl::render::vulkan::Pipeline *pipeline = nullptr;
+            ::hgl::vulkan::Pipeline *pipeline = nullptr;
             PipelineHandle pipeline_handle{};
             ::hgl::mtl::MaterialPipelineConfig resolved_config{};
         };
 
         ECSContext *context_ = nullptr;
-        ::hgl::render::vulkan::Device *device_ = nullptr;
+        ::hgl::vulkan::Device *device_ = nullptr;
         scene::BufferManager *buffer_manager_ = nullptr;
         scene::Geometry *geometries_[static_cast<uint32_t>(InstancePrimitiveType::Count)]{};
-        ::hgl::render::vulkan::Buffer *mesh_draw_commands_ = nullptr;
-        ::hgl::render::vulkan::Buffer *texture_bindings_ = nullptr;
+        ::hgl::vulkan::Buffer *mesh_draw_commands_ = nullptr;
+        ::hgl::vulkan::Buffer *texture_bindings_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
 
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         static constexpr uint32_t kMaxGpuSegmentCommands = kMaxInstanceBatches;
-        ::hgl::render::vulkan::Buffer *gpu_segment_commands_ = nullptr;
+        ::hgl::vulkan::Buffer *gpu_segment_commands_ = nullptr;
         GpuIndirectRecordFault diagnostic_gpu_record_fault_ = GpuIndirectRecordFault::None;
         bool FailProxyRecord(BatchRecord &record, uint32_t pass_kind,
                              uint64_t frame_serial, const char *reason);
@@ -338,7 +338,7 @@ namespace hgl::ecs
         UnorderedMap<InstanceProgramKey, ModeResources, InstanceProgramKeyHash> programs_;
         UnorderedMap<InstancePipelineKey, PipelineEntry, InstancePipelineKeyHash> pipelines_;
         uint32_t card_layer_input_owner_handle_ = 0u; // Layer1 owner bindless texture for Layer2 read
-        ::hgl::render::vulkan::Texture2D *card_layer_input_owner_texture_ = nullptr; // read-use evidence for Layer2 sampling
+        ::hgl::vulkan::Texture2D *card_layer_input_owner_texture_ = nullptr; // read-use evidence for Layer2 sampling
         bool card_shadow_partition_enabled_ = false; // Internal CSM partition routing (legacy default false).
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
         ValueArray<scene::ssbo::InstanceTransformRow> compact_rows_;
@@ -406,7 +406,7 @@ namespace hgl::ecs
         bool Initialize();
         ModeResources *FindOrCreateProgram(const InstanceProgramKey &key);
         PipelineEntry *GetOrCreatePipeline(const InstanceProgramKey &key, ModeResources &mode,
-                                           ::hgl::render::vulkan::RenderPass *active_pass);
+                                           ::hgl::vulkan::RenderPass *active_pass);
         void ReleaseModeResources();
         static uint32_t ResolveShaderMode(const scene::ssbo::InstanceTransformBatchConfig &config);
         bool AcquireBatchTextureShare(hgl::TextureHandle handle,
@@ -543,16 +543,16 @@ namespace hgl::ecs
         void RunSort() override {}
         void RunBuild() override;
         void RunSync() override {}
-        void Render(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        void Render(::hgl::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
-        bool RecordGpuIndirectBeforeRendering(::hgl::render::vulkan::RenderCmdBuffer *cmd);
-        bool RenderChecked(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
-        bool RenderManaged(::hgl::render::vulkan::RenderCmdBuffer *cmd);
+        bool RecordGpuIndirectBeforeRendering(::hgl::vulkan::RenderCmdBuffer *cmd);
+        bool RenderChecked(::hgl::vulkan::RenderCmdBuffer *cmd) override;
+        bool RenderManaged(::hgl::vulkan::RenderCmdBuffer *cmd);
         /// Dedicated card-layer pass input: bindless handle and texture of Layer1's
         /// rgba32f owner attachment, consumed by the Layer2 fragment shader.
         /// handle 0 / null texture disables Layer2 output.
-        void SetCardShadowLayerInputOwner(uint32_t handle, ::hgl::render::vulkan::Texture2D *texture)
+        void SetCardShadowLayerInputOwner(uint32_t handle, ::hgl::vulkan::Texture2D *texture)
         {
             card_layer_input_owner_handle_ = handle;
             card_layer_input_owner_texture_ = (handle != 0u) ? texture : nullptr;

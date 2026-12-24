@@ -7,7 +7,7 @@
 
 namespace hgl::ecs
 {
-    std::string BuildTextureResourceId(const ::hgl::render::vulkan::Texture *texture)
+    std::string BuildTextureResourceId(const ::hgl::vulkan::Texture *texture)
     {
         if (!texture)
             return {};

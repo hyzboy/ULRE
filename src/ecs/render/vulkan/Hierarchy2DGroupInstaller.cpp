@@ -22,7 +22,7 @@ namespace
 
 namespace hgl::ecs
 {
-    bool InstallHierarchy2DGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget * /*default_rt*/)
+    bool InstallHierarchy2DGroup(ECSContext *ctx, ::hgl::vulkan::IRenderTarget * /*default_rt*/)
     {
         if (!ctx)
             return false;

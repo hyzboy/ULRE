@@ -28,8 +28,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 using namespace hgl;
 

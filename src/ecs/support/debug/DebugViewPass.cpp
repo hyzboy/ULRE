@@ -52,14 +52,14 @@ namespace hgl::ecs
         struct WorldState
         {
             scene::RenderTargetManager *manager=nullptr;
-            ::hgl::render::vulkan::OffscreenRenderTarget *target=nullptr;
+            ::hgl::vulkan::OffscreenRenderTarget *target=nullptr;
             uint64_t target_id=0;
             uint64_t recorded_frame=0;
-            ::hgl::render::vulkan::IRenderTarget *recorded_main=nullptr;
+            ::hgl::vulkan::IRenderTarget *recorded_main=nullptr;
             render::DebugViewMode recorded_mode=render::DebugViewMode::Off;
             uint32_t recorded_batches=0;
             uint32_t recorded_entities=0;
-            ::hgl::render::vulkan::DebugViewReport recorded_report;
+            ::hgl::vulkan::DebugViewReport recorded_report;
             VkFormat color_format=VK_FORMAT_UNDEFINED;
 
             // 每种跳过原因每个世界只告警一次，避免逐帧刷屏。
@@ -83,16 +83,16 @@ namespace hgl::ecs
         void SetStatus(ECSContext *world,render::DebugViewMode mode,uint64_t target_id,
                        uint32_t batches,const char *error,uint32_t entities=0,
                        const char *error_detail=nullptr,
-                       const ::hgl::render::vulkan::DebugViewReport *report=nullptr)
+                       const ::hgl::vulkan::DebugViewReport *report=nullptr)
         {
             if(mode==render::DebugViewMode::Off && error
-               && ::hgl::render::vulkan::DebugViewState::GetRequestedMode()==render::DebugViewMode::CullIdentity)
-                ::hgl::render::vulkan::DebugViewState::RequestMode(render::DebugViewMode::Off);
-            ::hgl::render::vulkan::DebugViewState::SetStatus(world,mode,target_id,batches,error,entities,
+               && ::hgl::vulkan::DebugViewState::GetRequestedMode()==render::DebugViewMode::CullIdentity)
+                ::hgl::vulkan::DebugViewState::RequestMode(render::DebugViewMode::Off);
+            ::hgl::vulkan::DebugViewState::SetStatus(world,mode,target_id,batches,error,entities,
                                           error_detail,report);
         }
 
-        void AddSkipReason(::hgl::render::vulkan::DebugViewReport &report,const char *reason,uint32_t items)
+        void AddSkipReason(::hgl::vulkan::DebugViewReport &report,const char *reason,uint32_t items)
         {
             if(!reason || !reason[0]) reason="unknown";
             report.complete=false;
@@ -109,10 +109,10 @@ namespace hgl::ecs
                 }
             }
 
-            if(report.skipped_reason_count>=::hgl::render::vulkan::DebugViewReport::kMaxSkipReasons)
+            if(report.skipped_reason_count>=::hgl::vulkan::DebugViewReport::kMaxSkipReasons)
                 return;
 
-            ::hgl::render::vulkan::DebugViewSkipReason &entry=report.skipped_reasons[report.skipped_reason_count++];
+            ::hgl::vulkan::DebugViewSkipReason &entry=report.skipped_reasons[report.skipped_reason_count++];
             snprintf(entry.reason,sizeof(entry.reason),"%s",reason);
             entry.batches=1;
             entry.items=items;
@@ -131,7 +131,7 @@ namespace hgl::ecs
             return true;
         }
 
-        bool DropWorld(ECSContext *world,const ::hgl::render::vulkan::GpuSubmissionToken *usage_token=nullptr,bool shutdown=false)
+        bool DropWorld(ECSContext *world,const ::hgl::vulkan::GpuSubmissionToken *usage_token=nullptr,bool shutdown=false)
         {
             WorldState *state=Worlds().GetValuePointer(world);
             if(!state) return true;
@@ -144,7 +144,7 @@ namespace hgl::ecs
             if(state->target_id)
             {
 #if ULRE_ENABLE_DEBUG_BRIDGE
-                ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(state->target_id);
+                ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(state->target_id);
 #endif
             }
             Worlds().DeleteByKey(world);
@@ -153,10 +153,10 @@ namespace hgl::ecs
 
         void ClearStatus(ECSContext *world,bool shutdown)
         {
-            ::hgl::render::vulkan::DebugViewState::ClearStatus(world,shutdown && Worlds().IsEmpty());
+            ::hgl::vulkan::DebugViewState::ClearStatus(world,shutdown && Worlds().IsEmpty());
         }
 
-        bool CreateTarget(ECSContext *world,::hgl::render::vulkan::IRenderTarget *main,render::DebugViewMode mode,
+        bool CreateTarget(ECSContext *world,::hgl::vulkan::IRenderTarget *main,render::DebugViewMode mode,
                           WorldState &state,const char *&error)
         {
             scene::GraphicsContext *graphics=world->Environment().GetGraphicsContext();
@@ -175,7 +175,7 @@ namespace hgl::ecs
             if(mode==render::DebugViewMode::WorldPosition
                || mode==render::DebugViewMode::CullIdentity)
             {
-                const ::hgl::render::vulkan::PhysicalDevice *physical=graphics->GetPhyDevice();
+                const ::hgl::vulkan::PhysicalDevice *physical=graphics->GetPhyDevice();
                 const VkFormatFeatureFlags required=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
                                                      |VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
                 if(!physical || !physical->OptimalSupport(color_format,required))
@@ -185,7 +185,7 @@ namespace hgl::ecs
                     return false;
                 }
             }
-            ::hgl::render::vulkan::FramebufferInfo info;
+            ::hgl::vulkan::FramebufferInfo info;
             if(!info.AddColor(color_format)
                || !info.SetDepth(main->GetDepthTexture()->GetFormat()))
             {
@@ -199,7 +199,7 @@ namespace hgl::ecs
             info.SetExtent(extent.width,extent.height);
             static uint64_t serial=0;
             const AnsiString name=AnsiString("DebugView_")+AnsiString::numberOf(++serial);
-            ::hgl::render::vulkan::OffscreenRenderTarget *target=manager->CreateOffscreenRT(world,name,&info,1,false);
+            ::hgl::vulkan::OffscreenRenderTarget *target=manager->CreateOffscreenRT(world,name,&info,1,false);
             if(!target)
             {
                 error=mode==render::DebugViewMode::WorldPosition
@@ -209,8 +209,8 @@ namespace hgl::ecs
                 return false;
             }
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            const uint64_t id=::hgl::render::vulkan::DebugCaptureQueue::RegisterTarget(
-                true,true,::hgl::render::vulkan::DebugCaptureQueue::Source::DebugView);
+            const uint64_t id=::hgl::vulkan::DebugCaptureQueue::RegisterTarget(
+                true,true,::hgl::vulkan::DebugCaptureQueue::Source::DebugView);
             if(!id)
             {
                 if(!manager->Destroy(target))
@@ -224,7 +224,7 @@ namespace hgl::ecs
 #endif
             target->SetClearColor(Color4f(0,0,0,0));
             // 批次 F：把真实附件事实（VkImage/格式/尺寸/TRANSFER_SRC）登记到这个 id 上。
-            // 本 pass 自持 id（::hgl::render::vulkan::Source::DebugView）而不走 RegisterDebugCapture，不补齐声明的话
+            // 本 pass 自持 id（::hgl::vulkan::Source::DebugView）而不走 RegisterDebugCapture，不补齐声明的话
             // 多附件同帧捕获组会被判为 attachment_capability_undeclared。
             // DebugView 目标只由本 pass 在图形队列上写入，等价于托管 opt-in。
             target->DeclareDebugCaptureAttachments(id,true);
@@ -238,9 +238,9 @@ namespace hgl::ecs
         struct PreparedBatch
         {
             MaterialBatch *batch=nullptr;
-            ::hgl::render::vulkan::ShaderProgram *program=nullptr;
-            ::hgl::render::vulkan::Pipeline *pipeline=nullptr;
-            // 绘制前要按本体身份登记管线 Read 用途（C03 门），裸 ::hgl::render::vulkan::Pipeline* 不够。
+            ::hgl::vulkan::ShaderProgram *program=nullptr;
+            ::hgl::vulkan::Pipeline *pipeline=nullptr;
+            // 绘制前要按本体身份登记管线 Read 用途（C03 门），裸 ::hgl::vulkan::Pipeline* 不够。
             PipelineHandle pipeline_handle;
             // 调试绘制配置（Wireframe 为 batch 配置副本，不修改作者批次）。
             mtl::MaterialPipelineConfig pipeline_config;
@@ -262,7 +262,7 @@ namespace hgl::ecs
 
         // 返回 nullptr=可绘制；否则为**具体**拒绝原因（D1/U11：把真实错误传到 Bridge，
         // 不再把所有失败压成一个 unsupported_scene_batch）。
-        const char *PrepareBatch(ECSContext *world,scene::GraphicsContext *graphics,::hgl::render::vulkan::RenderPass *pass,
+        const char *PrepareBatch(ECSContext *world,scene::GraphicsContext *graphics,::hgl::vulkan::RenderPass *pass,
                           MaterialBatch *batch,render::DebugViewMode mode,PreparedBatch &prepared)
         {
             if(!batch->gpu_driven_override || !batch->icb_mesh_tasks || !batch->renderer
@@ -278,7 +278,7 @@ namespace hgl::ecs
                 const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(item);
                 const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
                 const scene::GeometryVertexFormat *item_format=nullptr;
-                const ::hgl::render::vulkan::VertexAttribBuffer *color_vab=nullptr;
+                const ::hgl::vulkan::VertexAttribBuffer *color_vab=nullptr;
                 ::hgl::render::PrimitiveType item_type=::hgl::render::PrimitiveType::Triangles;
                 bool item_type_valid=false;
                 const auto *template_item=dynamic_cast<const ModelTemplateRenderItem *>(item);
@@ -377,7 +377,7 @@ namespace hgl::ecs
                || !scene::SelectCurrentScenePassProfileRequest(definition,request,request.render_template_request))
                 return "debug_pass_profile_request_failed";
             scene::ShaderProgramManager *manager=graphics->GetMaterialManager();
-            ::hgl::render::vulkan::ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
+            ::hgl::vulkan::ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
             mtl::MaterialPipelineConfig debug_pipeline_config=batch->pipeline_config;
             if(mode==render::DebugViewMode::Wireframe)
             {
@@ -385,9 +385,9 @@ namespace hgl::ecs
                 debug_pipeline_config.line_width=1.0f;
                 debug_pipeline_config.dynamic_line_width=false;
             }
-            ::hgl::render::vulkan::Pipeline *pipeline=program?pass->CreatePipeline(program,debug_pipeline_config):nullptr;
+            ::hgl::vulkan::Pipeline *pipeline=program?pass->CreatePipeline(program,debug_pipeline_config):nullptr;
             if(!pipeline) return "pipeline_creation_failed";
-            // 管线身份由所属 ::hgl::render::vulkan::RenderPass 分配；没有它，PipelineUseGate 会拒绝本次绘制，
+            // 管线身份由所属 ::hgl::vulkan::RenderPass 分配；没有它，PipelineUseGate 会拒绝本次绘制，
             // 表现为「视图请求成功但屏幕/离屏结果为空」。
             const PipelineHandle pipeline_handle=pass->HandleOfPipeline(pipeline);
             if(!pipeline_handle.IsValid()) return "pipeline_identity_unavailable";
@@ -415,15 +415,15 @@ namespace hgl::ecs
             return true;
         }
 
-        void ReplayAuxiliaryLayers(ECSContext *world,::hgl::render::vulkan::RenderCmdBuffer *cmd,::hgl::render::vulkan::SwapchainRenderTarget *swapchain,
+        void ReplayAuxiliaryLayers(ECSContext *world,::hgl::vulkan::RenderCmdBuffer *cmd,::hgl::vulkan::SwapchainRenderTarget *swapchain,
                                    const ValueArray<MaterialBatch *> *fallback_batches=nullptr)
         {
             if(!world || !cmd || !swapchain) return;
 
-            ::hgl::render::vulkan::Texture2D *color_tex=swapchain->GetColorTexture(0);
+            ::hgl::vulkan::Texture2D *color_tex=swapchain->GetColorTexture(0);
             if(!color_tex) return;
 
-            ::hgl::render::vulkan::RenderPassOptions replay_options;
+            ::hgl::vulkan::RenderPassOptions replay_options;
             replay_options.bind_color=true;
             replay_options.load_color=true;
             replay_options.color_old_layout=color_tex->GetImageLayout();
@@ -435,7 +435,7 @@ namespace hgl::ecs
             replay_options.depth_read_only=replay_options.bind_depth;
             if(replay_options.bind_depth)
             {
-                ::hgl::render::vulkan::Texture2D *depth_tex=swapchain->GetDepthTexture();
+                ::hgl::vulkan::Texture2D *depth_tex=swapchain->GetDepthTexture();
                 if(depth_tex) replay_options.depth_old_layout=depth_tex->GetImageLayout();
             }
             replay_options.pass_name="pass:debug_view_overlay_replay";
@@ -476,10 +476,10 @@ namespace hgl::ecs
             cmd->EndRenderingPresent(swapchain);
         }
 
-        bool BlitToSwapchain(::hgl::render::vulkan::RenderCmdBuffer *cmd,::hgl::render::vulkan::Texture2D *src_tex,::hgl::render::vulkan::SwapchainRenderTarget *swapchain)
+        bool BlitToSwapchain(::hgl::vulkan::RenderCmdBuffer *cmd,::hgl::vulkan::Texture2D *src_tex,::hgl::vulkan::SwapchainRenderTarget *swapchain)
         {
             if(!cmd || !src_tex || !swapchain) return false;
-            ::hgl::render::vulkan::Texture2D *dst_tex=swapchain->GetColorTexture(0);
+            ::hgl::vulkan::Texture2D *dst_tex=swapchain->GetColorTexture(0);
             if(!dst_tex) return false;
 
             const VkExtent2D &extent=swapchain->GetExtent();
@@ -565,27 +565,27 @@ namespace hgl::ecs
 
     bool DebugViewPass::RequestMode(render::DebugViewMode mode)
     {
-        return ::hgl::render::vulkan::DebugViewState::RequestMode(mode);
+        return ::hgl::vulkan::DebugViewState::RequestMode(mode);
     }
 
     render::DebugViewMode DebugViewPass::GetRequestedMode()
     {
-        return ::hgl::render::vulkan::DebugViewState::GetRequestedMode();
+        return ::hgl::vulkan::DebugViewState::GetRequestedMode();
     }
 
     render::DebugViewMode DebugViewPass::GetAppliedMode()
     {
-        return ::hgl::render::vulkan::DebugViewState::GetAppliedMode();
+        return ::hgl::vulkan::DebugViewState::GetAppliedMode();
     }
 
     bool DebugViewPass::SetPolicy(render::DebugViewPolicy policy)
     {
-        return ::hgl::render::vulkan::DebugViewState::SetPolicy(policy);
+        return ::hgl::vulkan::DebugViewState::SetPolicy(policy);
     }
 
     render::DebugViewPolicy DebugViewPass::GetPolicy()
     {
-        return ::hgl::render::vulkan::DebugViewState::GetPolicy();
+        return ::hgl::vulkan::DebugViewState::GetPolicy();
     }
 
     DebugViewPass::BatchRejectClass DebugViewPass::ClassifyBatchReject(const char *reason) noexcept
@@ -617,41 +617,41 @@ namespace hgl::ecs
 
     uint64_t DebugViewPass::GetTargetID()
     {
-        return ::hgl::render::vulkan::DebugViewState::GetTargetID();
+        return ::hgl::vulkan::DebugViewState::GetTargetID();
     }
 
     uint32_t DebugViewPass::GetTrackedCount()
     {
-        return ::hgl::render::vulkan::DebugViewState::GetTrackedCount();
+        return ::hgl::vulkan::DebugViewState::GetTrackedCount();
     }
 
     AnsiString DebugViewPass::GetStatusJSON()
     {
-        return ::hgl::render::vulkan::DebugViewState::GetStatusJSON();
+        return ::hgl::vulkan::DebugViewState::GetStatusJSON();
     }
 
-    void DebugViewPass::Record(ECSContext *world,::hgl::render::vulkan::RenderCmdBuffer *cmd,::hgl::render::vulkan::IRenderTarget *main)
+    void DebugViewPass::Record(ECSContext *world,::hgl::vulkan::RenderCmdBuffer *cmd,::hgl::vulkan::IRenderTarget *main)
     {
         if(!world || !cmd || !main || !main->IsSwapchain()) return;
-        auto *swapchain=dynamic_cast<::hgl::render::vulkan::SwapchainRenderTarget *>(main);
+        auto *swapchain=dynamic_cast<::hgl::vulkan::SwapchainRenderTarget *>(main);
         if(!swapchain) return;
         hgl::MutexLock world_lock(&WorldLock());
         scene::GraphicsContext *graphics=world->Environment().GetGraphicsContext();
-        const ::hgl::render::vulkan::DeviceRuntimeState *dev_attr=graphics?graphics->GetDevAttr():nullptr;
+        const ::hgl::vulkan::DeviceRuntimeState *dev_attr=graphics?graphics->GetDevAttr():nullptr;
         const bool wire_fill_mode=dev_attr?dev_attr->fill_mode_non_solid:false;
         const bool wire_polygon_dynamic=dev_attr?dev_attr->cmd_set_polygon_mode!=nullptr:false;
-        const char *wire_raster_reason=::hgl::render::vulkan::DebugViewState::EvaluateWireframeRaster(wire_fill_mode,wire_polygon_dynamic);
+        const char *wire_raster_reason=::hgl::vulkan::DebugViewState::EvaluateWireframeRaster(wire_fill_mode,wire_polygon_dynamic);
         if(graphics)
-            ::hgl::render::vulkan::DebugViewState::SetWireRasterCapability(wire_raster_reason==nullptr,wire_raster_reason);
+            ::hgl::vulkan::DebugViewState::SetWireRasterCapability(wire_raster_reason==nullptr,wire_raster_reason);
 
-        const render::DebugViewMode mode=::hgl::render::vulkan::DebugViewState::GetRequestedMode();
+        const render::DebugViewMode mode=::hgl::vulkan::DebugViewState::GetRequestedMode();
         if(mode==render::DebugViewMode::Off)
         {
             if(!DropWorld(world,&main->GetLastQueueSubmission()))
             {
                 WorldState *state=Worlds().GetValuePointer(world);
 #if ULRE_ENABLE_DEBUG_BRIDGE
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
 #endif
                 SetStatus(world,render::DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
@@ -676,7 +676,7 @@ namespace hgl::ecs
                 MLogWarningF(ECSDebug,"[DebugView] Wireframe 不可用：{}",wire_raster_reason);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested && state && state->target_id)
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(state->target_id,
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(state->target_id,
                                                   "wireframe_raster_unavailable",
                                                   wire_raster_reason);
 #endif
@@ -697,7 +697,7 @@ namespace hgl::ecs
             {
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 if(capture_requested)
-                    ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+                    ::hgl::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
 #endif
                 SetStatus(world,render::DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
@@ -724,14 +724,14 @@ namespace hgl::ecs
         }
         state->recorded_frame=0;
         state->recorded_main=nullptr;
-        state->recorded_report=::hgl::render::vulkan::DebugViewReport{};
-        ::hgl::render::vulkan::RenderPass *pass=state->target->GetRenderPass();
+        state->recorded_report=::hgl::vulkan::DebugViewReport{};
+        ::hgl::vulkan::RenderPass *pass=state->target->GetRenderPass();
         ValueArray<PreparedBatch> prepared;
         ValueArray<MaterialBatch *> fallback_batches;
         const char *error=nullptr;
         const char *error_detail=nullptr;
-        const render::DebugViewPolicy policy=::hgl::render::vulkan::DebugViewState::GetPolicy();
-        ::hgl::render::vulkan::DebugViewReport report;
+        const render::DebugViewPolicy policy=::hgl::vulkan::DebugViewState::GetPolicy();
+        ::hgl::vulkan::DebugViewReport report;
         if(!graphics || !pass) error="render_context_unavailable";
         const ::hgl::graph::CameraInfo *camera=world->Runner().FrameCache().cameraInfo;
         if(!error && (!camera || camera->use_reversed_z>1
@@ -801,7 +801,7 @@ namespace hgl::ecs
             report.complete=false;
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested)
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(state->target_id,error,error_detail);
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(state->target_id,error,error_detail);
 #endif
             SetStatus(world,render::DebugViewMode::Off,state->target_id,0,error,0,
                       error_detail,policy==render::DebugViewPolicy::Partial?&report:nullptr);
@@ -810,10 +810,10 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if(capture_requested)
         {
-            ::hgl::render::vulkan::DebugCaptureQueue::BeginFrame(state->target_id,frame,static_cast<uint32_t>(mode));
-            if(!::hgl::render::vulkan::DebugCaptureQueue::CopyCamera(capture_target_id,state->target_id,frame))
+            ::hgl::vulkan::DebugCaptureQueue::BeginFrame(state->target_id,frame,static_cast<uint32_t>(mode));
+            if(!::hgl::vulkan::DebugCaptureQueue::CopyCamera(capture_target_id,state->target_id,frame))
             {
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"camera_snapshot_unavailable");
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"camera_snapshot_unavailable");
                 SetStatus(world,render::DebugViewMode::Off,state->target_id,0,"camera_snapshot_unavailable");
                 return;
             }
@@ -822,13 +822,13 @@ namespace hgl::ecs
         cmd->SetClearColor(0,state->target->GetClearColor());
         if(mode==render::DebugViewMode::CullIdentity)
             cmd->SetClearColorUint(0,UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX);
-        ::hgl::render::vulkan::RenderPassOptions render_options;
+        ::hgl::vulkan::RenderPassOptions render_options;
         render_options.clear_depth_value=camera->use_reversed_z?0.0f:1.0f;
         if(!cmd->BeginRendering(state->target,&render_options))
         {
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested)
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
 #endif
             SetStatus(world,render::DebugViewMode::Off,state->target_id,0,"begin_render_failed");
             return;
@@ -881,7 +881,7 @@ namespace hgl::ecs
         }
     }
 
-    void DebugViewPass::ProcessSubmitted(::hgl::render::vulkan::IRenderTarget *main,uint64_t frame_id)
+    void DebugViewPass::ProcessSubmitted(::hgl::vulkan::IRenderTarget *main,uint64_t frame_id)
     {
         hgl::MutexLock world_lock(&WorldLock());
         for(auto &[world,state]:Worlds())
@@ -890,14 +890,14 @@ namespace hgl::ecs
             SetStatus(world,state.recorded_mode,state.target_id,state.recorded_batches,nullptr,
                       state.recorded_entities,nullptr,&state.recorded_report);
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::DebugCaptureQueue::Process(state.target,state.target_id,frame_id);
+            ::hgl::vulkan::DebugCaptureQueue::Process(state.target,state.target_id,frame_id);
 #endif
             state.recorded_frame=0;
             state.recorded_main=nullptr;
         }
     }
 
-    void DebugViewPass::SubmissionFailed(::hgl::render::vulkan::IRenderTarget *main,uint64_t frame_id)
+    void DebugViewPass::SubmissionFailed(::hgl::vulkan::IRenderTarget *main,uint64_t frame_id)
     {
         hgl::MutexLock world_lock(&WorldLock());
         for(auto &[world,state]:Worlds())
@@ -906,7 +906,7 @@ namespace hgl::ecs
             state.recorded_frame=0;
             state.recorded_main=nullptr;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(state.target_id,"submission_failed");
+            ::hgl::vulkan::DebugCaptureQueue::FailQueued(state.target_id,"submission_failed");
 #endif
             SetStatus(world,render::DebugViewMode::Off,state.target_id,0,"submission_failed");
         }
@@ -915,7 +915,7 @@ namespace hgl::ecs
     void DebugViewPass::Reset(ECSContext *world)
     {
         hgl::MutexLock world_lock(&WorldLock());
-        ::hgl::render::vulkan::IRenderTarget *main=world ? world->Environment().GetRenderTarget() : nullptr;
+        ::hgl::vulkan::IRenderTarget *main=world ? world->Environment().GetRenderTarget() : nullptr;
         DropWorld(world,main ? &main->GetLastQueueSubmission() : nullptr,true);
         ClearStatus(world,true);
     }

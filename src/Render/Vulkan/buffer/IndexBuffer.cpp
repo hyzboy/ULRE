@@ -8,7 +8,7 @@
 #include"BufferPolicyResolve.h"
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 const bool Device::IsSupport(const IndexType &type)const
 {
@@ -118,4 +118,4 @@ IndexBuffer *Device::CreateIndexBuffer(IndexType index_type,uint32_t count,const
     return CreateIndexBuffer(ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, update_class, loc);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

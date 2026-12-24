@@ -46,7 +46,7 @@
 
 #include <cstring>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -428,7 +428,7 @@ namespace
         }
     };
 
-    void CheckRetiredFailure(Device *device, hgl::render::vulkan::Queue *queue, uint32_t expected,
+    void CheckRetiredFailure(Device *device, hgl::vulkan::Queue *queue, uint32_t expected,
                              const ResourceIdentity *src_key = nullptr)
     {
         RetiredReadback snapshot[kMaxRetiredReadbacks]{};
@@ -475,7 +475,7 @@ namespace
         ReadbackRetirementReservation overflow;
         Check(!overflow.TryAcquire(device->GetReadbackRetirementBook()), "capacity reservation must reject before any submission");
 
-        hgl::render::vulkan::Queue *queue = device->GetReadbackQueue();
+        hgl::vulkan::Queue *queue = device->GetReadbackQueue();
         const uint64_t submits = queue->GetSubmitCount();
         uint32_t output[16 * 16]{};
         ValueArray<uint8_t> pixels;
@@ -660,7 +660,7 @@ namespace
     void TestReadbackFailureStates(Device *device, Texture *texture,
                                    Buffer *source, const uint32_t *pixels)
     {
-        hgl::render::vulkan::Queue *queue = device->GetReadbackQueue();
+        hgl::vulkan::Queue *queue = device->GetReadbackQueue();
         if (!Check(queue != nullptr, "F readback queue must exist"))
             return;
 

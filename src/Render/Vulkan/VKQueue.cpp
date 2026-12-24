@@ -22,7 +22,7 @@
 #include<cstdlib>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 namespace
 {
@@ -952,4 +952,4 @@ bool Queue::Submit(CommandBuffer *cmd_buf,
 
     return result.IsSubmitted();
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

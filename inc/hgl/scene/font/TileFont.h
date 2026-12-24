@@ -32,7 +32,7 @@ namespace hgl::scene
 
         FontSource *GetFontSource   (){return source;}
         TileData *  GetTileData     (){return tile_data;}
-        ::hgl::render::vulkan::Texture2D * GetTexture      (){return tile_data->GetTexture();}
+        ::hgl::vulkan::Texture2D * GetTexture      (){return tile_data->GetTexture();}
 
         /// 图集是否已生成纯色 Tile
         bool HasSolidTile()const{return solid_tile!=nullptr;}

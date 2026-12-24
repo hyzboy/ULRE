@@ -21,7 +21,7 @@
 #include <cstring>
 
 using namespace hgl;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {

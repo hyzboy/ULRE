@@ -38,7 +38,7 @@ namespace hgl::ecs
             return;
         }
 
-        ::hgl::render::vulkan::RenderCmdBuffer *cmdBuffer = ctx->Runner().GetCurrentRenderCmd();
+        ::hgl::vulkan::RenderCmdBuffer *cmdBuffer = ctx->Runner().GetCurrentRenderCmd();
         if (!cmdBuffer)
         {
             if (ULRE_DEBUG_ON(Upload))
@@ -46,7 +46,7 @@ namespace hgl::ecs
             return;
         }
 
-        ::hgl::render::vulkan::Device* active_device = device;
+        ::hgl::vulkan::Device* active_device = device;
         if (!active_device)
             active_device = ctx->Environment().GetGPUDevice();
 
@@ -60,16 +60,16 @@ namespace hgl::ecs
         const auto &registry = active_device->GetGPUBufferRegistry();
         if (registry.empty())
         {
-            // 空 registry 是常态：设备上没有存活的 ::hgl::render::vulkan::StagedBuffer（当前上传
+            // 空 registry 是常态：设备上没有存活的 ::hgl::vulkan::StagedBuffer（当前上传
             // 路径多为 host-visible 直写 + 上方 SyncToGPU），静默跳过即可，
-            // 不打日志（曾每帧两条刷屏）。首个 ::hgl::render::vulkan::StagedBuffer 创建后本循环
+            // 不打日志（曾每帧两条刷屏）。首个 ::hgl::vulkan::StagedBuffer 创建后本循环
             // 自然开始工作。
             return;
         }
 
         const VkCommandBuffer vk_cmd = static_cast<VkCommandBuffer>(*cmdBuffer);
 
-        // Flush all dirty ::hgl::render::vulkan::GPUBuffer objects
+        // Flush all dirty ::hgl::vulkan::GPUBuffer objects
         bool any_uploads = false;
         uint64 upload_buffer_count = 0;
         uint64 upload_bytes = 0;
@@ -80,7 +80,7 @@ namespace hgl::ecs
             {
                 const VkDeviceSize dirty_bytes = buf->GetSize();
                 buf->CopyToDevice(vk_cmd);
-                // CopyToDevice calls ClearDirty internally for ::hgl::render::vulkan::StagedBuffer
+                // CopyToDevice calls ClearDirty internally for ::hgl::vulkan::StagedBuffer
                 any_uploads = true;
                 ++upload_buffer_count;
                 upload_bytes += static_cast<uint64>(dirty_bytes);

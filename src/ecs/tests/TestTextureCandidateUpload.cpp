@@ -18,9 +18,9 @@
 
 using namespace hgl;
 using namespace hgl::scene;
-using hgl::render::vulkan::GpuSubmissionToken;
-using hgl::render::vulkan::SubmitResult;
-using hgl::render::vulkan::SubmissionQueryResult;
+using hgl::vulkan::GpuSubmissionToken;
+using hgl::vulkan::SubmitResult;
+using hgl::vulkan::SubmissionQueryResult;
 
 namespace
 {

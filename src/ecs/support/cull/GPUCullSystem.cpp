@@ -232,32 +232,32 @@ namespace hgl::ecs
         };
 
         // 派发资源显式释放（T3g 泄漏修复的另一半：与 CreateDispatchResources 一次
-        // new 对应；fence/cmd 的最终归属由 Queue/::hgl::render::vulkan::Buffer 析构链处理）
+        // new 对应；fence/cmd 的最终归属由 Queue/::hgl::vulkan::Buffer 析构链处理）
         // rh6-compute：关闭前收敛在飞提交的用途（阻塞等待证据，最多 1 秒/槽）。
         // 必须在释放 cull_queue_ 之前做——回报完成需要队列的证明链。
         for (uint32_t i = 0; i < kCullSubmissionSlots; ++i)
         {
             if (!cull_cmd_submitted_[i])
                 continue;
-            const ::hgl::render::vulkan::FrameDiag settle = SettleComputeSubmission(cull_cmds_[i],
+            const ::hgl::vulkan::FrameDiag settle = SettleComputeSubmission(cull_cmds_[i],
                                                                     cull_queue_,
                                                                     cull_submit_tokens_[i],
                                                                     true);
-            if(::hgl::render::vulkan::FrameSubmitStatus::Ok!=settle.status
-               && ::hgl::render::vulkan::FrameSubmitStatus::Already!=settle.status)
+            if(::hgl::vulkan::FrameSubmitStatus::Ok!=settle.status
+               && ::hgl::vulkan::FrameSubmitStatus::Already!=settle.status)
             {
                 MLogWarningF(ECSCull,"[GPUCullSystem] shutdown cannot settle cull slot={}: {}",
                             i,settle.reason);
             }
         }
         SAFE_CLEAR(cull_queue_);
-        for (::hgl::render::vulkan::ComputeCmdBuffer *&cmd : cull_cmds_)
+        for (::hgl::vulkan::ComputeCmdBuffer *&cmd : cull_cmds_)
             SAFE_CLEAR(cmd);
         for (uint32_t i = 0; i < kCullSubmissionSlots; ++i)
         {
             cull_cmd_submitted_[i] = false;
             cull_cmd_fence_slots_[i] = 0;
-            cull_submit_tokens_[i] = ::hgl::render::vulkan::GpuSubmissionToken{};
+            cull_submit_tokens_[i] = ::hgl::vulkan::GpuSubmissionToken{};
         }
 
         AbortBatchTagWrite();
@@ -270,7 +270,7 @@ namespace hgl::ecs
         hzb_capture_serial_ = 0;
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (cull_diagnostic_capture_id_)
-            ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(
+            ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(
                 cull_diagnostic_capture_id_);
 #endif
         cull_diagnostic_capture_id_ = 0;
@@ -503,49 +503,49 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (ULRE_DEBUG_ON(DebugBridge))
         {
-            draw_count_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+            draw_count_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                 draw_count_buffer_, "GPUCullSystem.DrawCount");
 
             // 两阶段诊断必需：Late 侧工作项/计数与 arena 头（历史有效位、Late 扇区偏移、
             // 各段地址）此前完全不可读，"ICB 有命令但无几何"无法在 GPU 侧收敛。
             if (expansion_arena_buffer_)
-                expansion_arena_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                expansion_arena_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     expansion_arena_buffer_, "GPUCullSystem.ModelExpansionArena");
             if (meshlet_work_item_buffer_)
-                meshlet_work_item_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                meshlet_work_item_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     meshlet_work_item_buffer_, "GPUCullSystem.MeshletWorkItems");
             if (meshlet_work_item_count_buffer_)
-                meshlet_work_item_count_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                meshlet_work_item_count_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     meshlet_work_item_count_buffer_, "GPUCullSystem.MeshletWorkItemCount");
             if (late_meshlet_work_item_buffer_)
-                late_meshlet_work_item_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                late_meshlet_work_item_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     late_meshlet_work_item_buffer_, "GPUCullSystem.LateMeshletWorkItems");
             if (late_meshlet_work_item_count_buffer_)
-                late_meshlet_work_item_count_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                late_meshlet_work_item_count_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     late_meshlet_work_item_count_buffer_, "GPUCullSystem.LateMeshletWorkItemCount");
             if (cmds_out_buffer_)
-                cmds_out_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                cmds_out_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     cmds_out_buffer_, "GPUCullSystem.CmdsOut");
             if (batch_counter_buffer_)
-                batch_counter_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                batch_counter_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     batch_counter_buffer_, "GPUCullSystem.BatchCounter");
             if (batch_info_buffer_)
-                batch_info_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                batch_info_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     batch_info_buffer_, "GPUCullSystem.BatchInfo");
             if (batch_tag_buffer_)
-                batch_tag_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                batch_tag_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     batch_tag_buffer_, "GPUCullSystem.BatchTag");
             if (visible_indices_buffer_)
-                visible_indices_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                visible_indices_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     visible_indices_buffer_, "GPUCullSystem.VisibleIndices");
             if (l2w_out_buffer_)
-                l2w_out_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                l2w_out_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     l2w_out_buffer_, "GPUCullSystem.L2WOut");
             if (mtl_out_buffer_)
-                mtl_out_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                mtl_out_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     mtl_out_buffer_, "GPUCullSystem.MtlOut");
             if (custom_data_out_buffer_)
-                custom_data_out_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                custom_data_out_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                     custom_data_out_buffer_, "GPUCullSystem.CustomDataOut");
         }
 #endif
@@ -644,7 +644,7 @@ namespace hgl::ecs
         constexpr uint32_t kClassifyPushBytes = 24u;
         constexpr uint32_t kFinalizePushBytes = 16u;
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-        auto create_from_source = [&](::hgl::render::vulkan::ComputePipeline *&pipeline,
+        auto create_from_source = [&](::hgl::vulkan::ComputePipeline *&pipeline,
                                       PipelineHandle &handle,
                                       const char *program_name,
                                       const OSString &shader_rel,
@@ -1190,7 +1190,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (hzb_capture_id_)
         {
-            ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
+            ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
             hzb_capture_id_ = 0;
         }
 #endif
@@ -1230,14 +1230,14 @@ namespace hgl::ecs
     bool GPUCullSystem::CommitPartHistoryFrame(const bool submission_succeeded)
     {
         return CommitPartHistoryFrameStatus(submission_succeeded
-            ? ::hgl::render::vulkan::SyncSubmitStatus::Submitted
-            : ::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted);
+            ? ::hgl::vulkan::SyncSubmitStatus::Submitted
+            : ::hgl::vulkan::SyncSubmitStatus::NotSubmitted);
     }
 
-    bool GPUCullSystem::CommitPartHistoryFrameStatus(const ::hgl::render::vulkan::SyncSubmitStatus status)
+    bool GPUCullSystem::CommitPartHistoryFrameStatus(const ::hgl::vulkan::SyncSubmitStatus status)
     {
 #if ULRE_ENABLE_DEBUG_VIEW
-        if(!ShouldPublishPartHistory(::hgl::render::vulkan::DebugViewState::GetRequestedMode()))
+        if(!ShouldPublishPartHistory(::hgl::vulkan::DebugViewState::GetRequestedMode()))
         {
             InvalidateHistory();
             return true;
@@ -1297,7 +1297,7 @@ namespace hgl::ecs
             if (counters_sync_frame_ == frame)
             {
                 uint32_t counts[kCullOutputStreamCount] = {};
-                if (::hgl::render::vulkan::ReadbackBuffer(draw_count_buffer_, 0, sizeof(counts), counts))
+                if (::hgl::vulkan::ReadbackBuffer(draw_count_buffer_, 0, sizeof(counts), counts))
                 {
                     diag.counts_available = true;
                     diag.early_draw_count =
@@ -1347,7 +1347,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (hzb_capture_id_)
         {
-            ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
+            ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
             hzb_capture_id_ = 0;
         }
 #endif
@@ -1385,11 +1385,11 @@ namespace hgl::ecs
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
                 | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             bytes, bytes, nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::GPUOnly, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::GPUOnly, ::hgl::vulkan::SharingMode::Exclusive);
         if (!hzb_depth_buffer_)
             return false;
         hzb_depth_handle_ = buffer_manager_->RegisterDeviceBuffer(hzb_depth_buffer_);
-        if (!hzb_depth_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(hzb_depth_buffer_); hzb_depth_buffer_=nullptr; return false; }
+        if (!hzb_depth_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(hzb_depth_buffer_); hzb_depth_buffer_=nullptr; return false; }
 
         // P2-2 诊断台架：整条 Mip 链是普通 SSBO，按区间读回即可与 CPU Oracle 逐层对拍。
         // 只在 DebugBridge 打开时注册（生产路径不产生额外注册表项）。
@@ -1399,7 +1399,7 @@ namespace hgl::ecs
             const auto *hzb_camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
             const bool hzb_reversed_z =
                 hzb_camera ? hzb_camera->use_reversed_z : false;
-            hzb_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+            hzb_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                 hzb_depth_buffer_, "GPUCullSystem.HZBDepth",
                 width, height, mip_count, hzb_reversed_z);
         }
@@ -1416,7 +1416,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::DispatchHZB(::hgl::render::vulkan::ComputeCmdBuffer *cmd, uint32_t)
+    bool GPUCullSystem::DispatchHZB(::hgl::vulkan::ComputeCmdBuffer *cmd, uint32_t)
     {
         if (depth_rendered_frames_ < 1)
             return false;
@@ -1438,7 +1438,7 @@ namespace hgl::ecs
     }
 
     bool GPUCullSystem::AddScheduledHZBReduction(FramePassScheduler &scheduler,
-                                                  ::hgl::render::vulkan::Texture2D *depth_tex,
+                                                  ::hgl::vulkan::Texture2D *depth_tex,
                                                   const char *pass_name,
                                                   const HZBReductionPass pass)
     {
@@ -1599,7 +1599,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::RecordScheduledCull(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+    bool GPUCullSystem::RecordScheduledCull(::hgl::vulkan::RenderCmdBuffer *cmd,
                                             void *user_data)
     {
         auto *context = static_cast<ScheduledCullContext *>(user_data);
@@ -1644,7 +1644,7 @@ namespace hgl::ecs
 
         if(phase_mode == CullPhaseMode::TwoPhaseEarly)
         {
-            ::hgl::render::vulkan::Buffer *history = part_history_buffer_.GetWriteBuffer();
+            ::hgl::vulkan::Buffer *history = part_history_buffer_.GetWriteBuffer();
 
             if(history && part_history_buffer_.GetLayout().total_bytes
                         > PartHistoryVisibilityLayout::kHeaderBytes)
@@ -1693,7 +1693,7 @@ namespace hgl::ecs
 
             if(indirect_commands_buffer_)
             {
-                ::hgl::render::vulkan::GPUBuffer *gpu = indirect_commands_buffer_->GetGPUBuffer();
+                ::hgl::vulkan::GPUBuffer *gpu = indirect_commands_buffer_->GetGPUBuffer();
                 const uint64_t indirect_bytes = gpu
                                               ? static_cast<uint64_t>(gpu->GetSize())
                                               : static_cast<uint64_t>(indirect_commands_buffer_->GetSize());
@@ -1707,7 +1707,7 @@ namespace hgl::ecs
             }
         }
 
-        ::hgl::render::vulkan::Buffer *work_item_count_buffer =
+        ::hgl::vulkan::Buffer *work_item_count_buffer =
             output_stream == CullOutputStream::MainLate
                 ? late_meshlet_work_item_count_buffer_
                 : meshlet_work_item_count_buffer_;
@@ -1781,7 +1781,7 @@ namespace hgl::ecs
         // S3：影子声明——精确 range，只进规划器。
         // aspect 必须与 legacy 声明同源（纹理真实 aspect），否则规划器会把
         // DEPTH 读与 DEPTH|STENCIL 写当成不同段，丢掉写者依赖。
-        ::hgl::render::vulkan::SyncImageSubresource depth_range;
+        ::hgl::vulkan::SyncImageSubresource depth_range;
         depth_range.aspect      = system->scheduled_hzb_depth_->GetAspect();
         if(depth_range.aspect==0)
             depth_range.aspect  = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -1807,7 +1807,7 @@ namespace hgl::ecs
                                              system->hzb_initialized_ ? false : true);
     }
 
-    bool GPUCullSystem::RecordScheduledHZBReduction(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+    bool GPUCullSystem::RecordScheduledHZBReduction(::hgl::vulkan::RenderCmdBuffer *cmd,
                                                     void *user_data)
     {
         auto *context = static_cast<ScheduledHZBReductionContext *>(user_data);
@@ -1851,8 +1851,8 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::RecordReduceToCmd(::hgl::render::vulkan::RenderCmdBuffer *cmd,
-                                           ::hgl::render::vulkan::Texture2D *depth_tex)
+    bool GPUCullSystem::RecordReduceToCmd(::hgl::vulkan::RenderCmdBuffer *cmd,
+                                           ::hgl::vulkan::Texture2D *depth_tex)
     {
         if(!cmd || !cmd->IsBegin() || !depth_tex)
         {
@@ -1870,8 +1870,8 @@ namespace hgl::ecs
         return RecordHZBReduction(cmd,depth_tex,false);
     }
 
-    bool GPUCullSystem::RecordHZBReduction(::hgl::render::vulkan::CommandBuffer *cmd,
-                                            ::hgl::render::vulkan::Texture2D *depth,
+    bool GPUCullSystem::RecordHZBReduction(::hgl::vulkan::CommandBuffer *cmd,
+                                            ::hgl::vulkan::Texture2D *depth,
                                             const bool transition_depth_layout)
     {
         if(!cmd || !context_ || !hzb_compute_pipeline_ || !hzb_depth_buffer_ || !depth)
@@ -1944,13 +1944,13 @@ namespace hgl::ecs
         // c24a-texture-use-reg：HZB 归约逐 mip 采样这张深度纹理 ⇒ 登记纹理本体 Read 用途。
         // 没有它，纹理退休侧对「归约命令仍在飞时采样它」完全无证可查。
         {
-            const ::hgl::render::vulkan::FrameDiag depth_use =
-                RecordComputeTextureUse(cmd, depth, ::hgl::render::vulkan::ResourceUsage::Read);
+            const ::hgl::vulkan::FrameDiag depth_use =
+                RecordComputeTextureUse(cmd, depth, ::hgl::vulkan::ResourceUsage::Read);
 
             if (!depth_use.Ok())
             {
                 MLogErrorF(ECSCull,"[GPUCullSystem] HZB 深度纹理用途登记被拒 status={} reason={}",
-                          ::hgl::render::vulkan::FrameSubmitStatusName(depth_use.status),
+                          ::hgl::vulkan::FrameSubmitStatusName(depth_use.status),
                           depth_use.reason ? depth_use.reason : "");
                 return false;
             }
@@ -1969,8 +1969,8 @@ namespace hgl::ecs
 
         // R1-F：归约缓冲在循环前一次性登记真实的读写持有（HZB 逐 mip 写目标/读上级）；
         // 不再每个 mip 重复登记，也不因写后读冲突而依赖忽略返回值。
-        if(!RequireComputeUse(cmd,buffer_manager_,hzb_depth_handle_,::hgl::render::vulkan::ResourceUsage::Write).Ok()
-         || !RequireComputeUse(cmd,buffer_manager_,hzb_depth_handle_,::hgl::render::vulkan::ResourceUsage::Read).Ok())
+        if(!RequireComputeUse(cmd,buffer_manager_,hzb_depth_handle_,::hgl::vulkan::ResourceUsage::Write).Ok()
+         || !RequireComputeUse(cmd,buffer_manager_,hzb_depth_handle_,::hgl::vulkan::ResourceUsage::Read).Ok())
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] HZB buffer use rejected; abort reduction");
             return false;
@@ -2035,7 +2035,7 @@ namespace hgl::ecs
         // 后置屏障保留（S5 结论）：本 HZB 的两个消费者中，
         //  · cull shader 经 device-address 采样 → 已由 S5 的 per-buffer 计划边
         //    （COMPUTE WRITE → COMPUTE READ）覆盖；
-        //  · ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer 用独立 transfer 命令读回（诊断捕获），
+        //  · ::hgl::vulkan::DebugCaptureQueue::ProcessBuffer 用独立 transfer 命令读回（诊断捕获），
         //    计划器不覆盖 transfer 读，只有这里的 ALL_COMMANDS 能表达。
         // 因此按"未覆盖消费者保留旧屏障"的规则，这条屏障不删；重复覆盖无害。
         cmd->BufferMemoryBarrier2(buffer_manager_->GetDeviceVkBuffer(hzb_depth_handle_),
@@ -2084,20 +2084,20 @@ namespace hgl::ecs
             kMaxVisibleEntities * sizeof(uint32_t),
             kMaxVisibleEntities * sizeof(uint32_t),
             nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto,
-            ::hgl::render::vulkan::SharingMode::Exclusive
+            ::hgl::vulkan::BufferAllocPolicy::Auto,
+            ::hgl::vulkan::SharingMode::Exclusive
         );
         if (!visible_indices_buffer_) return false;
         visible_indices_handle_ = buffer_manager_->RegisterDeviceBuffer(visible_indices_buffer_);
-        if (!visible_indices_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(visible_indices_buffer_); visible_indices_buffer_=nullptr; return false; }
+        if (!visible_indices_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(visible_indices_buffer_); visible_indices_buffer_=nullptr; return false; }
         visible_indices_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(visible_indices_handle_).Resolve();
 
-        // 间接绘制命令表（::hgl::render::vulkan::IndirectMeshTaskBuffer）
+        // 间接绘制命令表（::hgl::vulkan::IndirectMeshTaskBuffer）
         // VkDrawMeshTasksIndirectCommandEXT = { groupCountX, groupCountY, groupCountZ }
         // 每个物理输出流都有独立的 batch-command block；MainLate 不得覆盖 MainEarly。
         indirect_commands_buffer_ = device_->CreateIndirectMeshTaskBuffer(
             kCullOutputCommandCount,
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto,
+            ::hgl::vulkan::BufferAllocPolicy::Auto,
             "GPUCullSystem.IndirectCommands",
             // T5：ICB 现在**每桶一条命令、每帧先清零再原子累加实例数** ⇒ 必须带
             // TRANSFER_DST（`vkCmdFillBuffer` 的 VUID-vkCmdFillBuffer-dstBuffer-00031）。
@@ -2106,7 +2106,7 @@ namespace hgl::ecs
         );
         if (!indirect_commands_buffer_) return false;
         indirect_commands_handle_ = buffer_manager_->RegisterDeviceBuffer(indirect_commands_buffer_);
-        if (!indirect_commands_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(indirect_commands_buffer_); indirect_commands_buffer_=nullptr; return false; }
+        if (!indirect_commands_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(indirect_commands_buffer_); indirect_commands_buffer_=nullptr; return false; }
         indirect_commands_addr_ = buffer_manager_->GetIndirectBufferAddressAligned16(indirect_commands_handle_).Resolve();
 
         // 可见计数（每个 CullOutputStream 一个 u32，末尾填充到 16B 对齐）
@@ -2119,12 +2119,12 @@ namespace hgl::ecs
             kDrawCountBufferBytes,
             kDrawCountBufferBytes,
             nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto,
-            ::hgl::render::vulkan::SharingMode::Exclusive
+            ::hgl::vulkan::BufferAllocPolicy::Auto,
+            ::hgl::vulkan::SharingMode::Exclusive
         );
         if (!draw_count_buffer_) return false;
         draw_count_handle_ = buffer_manager_->RegisterDeviceBuffer(draw_count_buffer_);
-        if (!draw_count_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(draw_count_buffer_); draw_count_buffer_=nullptr; return false; }
+        if (!draw_count_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(draw_count_buffer_); draw_count_buffer_=nullptr; return false; }
         draw_count_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(draw_count_handle_).Resolve();
 
         // ── 形态 B（T3f-2）gather 输出表：输入 pass 两块 + MainLate 独立第三扇区 ──
@@ -2139,33 +2139,33 @@ namespace hgl::ecs
                                       * sizeof(::hgl::mtl::MaterialInstanceAddresses);
         const VkDeviceSize custom_data_bytes = VkDeviceSize(kCullOutputRows) * 16; // InstanceCustomData (16 B)
 
-        ::hgl::render::vulkan::BufferUsageFlags gather_usage =
-            ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
+        ::hgl::vulkan::BufferUsageFlags gather_usage =
+            ::hgl::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
         if (ULRE_DEBUG_ON(DebugBridge))
-            gather_usage |= ::hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc;
+            gather_usage |= ::hgl::vulkan::BufferUsageFlagBits::eTransferSrc;
 
         l2w_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.L2WOut", gather_usage, l2w_bytes, l2w_bytes, nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
         if (!l2w_out_buffer_) return false;
         l2w_out_handle_ = buffer_manager_->RegisterDeviceBuffer(l2w_out_buffer_);
-        if (!l2w_out_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(l2w_out_buffer_); l2w_out_buffer_=nullptr; return false; }
+        if (!l2w_out_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(l2w_out_buffer_); l2w_out_buffer_=nullptr; return false; }
         l2w_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(l2w_out_handle_).Resolve();
 
         cmds_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.CmdsOut", gather_usage, cmds_bytes, cmds_bytes, nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
         if (!cmds_out_buffer_) return false;
         cmds_out_handle_ = buffer_manager_->RegisterDeviceBuffer(cmds_out_buffer_);
-        if (!cmds_out_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(cmds_out_buffer_); cmds_out_buffer_=nullptr; return false; }
+        if (!cmds_out_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(cmds_out_buffer_); cmds_out_buffer_=nullptr; return false; }
         cmds_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(cmds_out_handle_).Resolve();
 
         mtl_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.MtlOut", gather_usage, mtl_bytes, mtl_bytes, nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
         if (!mtl_out_buffer_) return false;
         mtl_out_handle_ = buffer_manager_->RegisterDeviceBuffer(mtl_out_buffer_);
-        if (!mtl_out_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(mtl_out_buffer_); mtl_out_buffer_=nullptr; return false; }
+        if (!mtl_out_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(mtl_out_buffer_); mtl_out_buffer_=nullptr; return false; }
         mtl_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(mtl_out_handle_).Resolve();
 
         // ⚠ usage 必带 TRANSFER_DST：首帧派发时用 `vkCmdFillBuffer` 把整表充填为中性色
@@ -2174,10 +2174,10 @@ namespace hgl::ecs
             "GPUCullSystem.CustomDataOut",
             gather_usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             custom_data_bytes, custom_data_bytes, nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
         if (!custom_data_out_buffer_) return false;
         custom_data_out_handle_ = buffer_manager_->RegisterDeviceBuffer(custom_data_out_buffer_);
-        if (!custom_data_out_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(custom_data_out_buffer_); custom_data_out_buffer_=nullptr; return false; }
+        if (!custom_data_out_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(custom_data_out_buffer_); custom_data_out_buffer_=nullptr; return false; }
         custom_data_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(custom_data_out_handle_).Resolve();
 
         const VkDeviceSize bone_offset_bytes = CullBoneOffsetRowsBytes();
@@ -2185,10 +2185,10 @@ namespace hgl::ecs
             "GPUCullSystem.BoneOffsetOut",
             gather_usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             bone_offset_bytes, bone_offset_bytes, nullptr,
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
         if (!bone_offset_out_buffer_) return false;
         bone_offset_out_handle_ = buffer_manager_->RegisterDeviceBuffer(bone_offset_out_buffer_);
-        if (!bone_offset_out_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(bone_offset_out_buffer_); bone_offset_out_buffer_=nullptr; return false; }
+        if (!bone_offset_out_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(bone_offset_out_buffer_); bone_offset_out_buffer_=nullptr; return false; }
         bone_offset_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(bone_offset_out_handle_).Resolve();
 
         // Meshlet work-item pool（每帧槽一份，32 B/项，初值全零）。
@@ -2210,11 +2210,11 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 work_item_bytes, work_item_bytes, work_item_init.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!meshlet_work_item_buffer_)
                 return false;
             meshlet_work_item_handle_ = buffer_manager_->RegisterDeviceBuffer(meshlet_work_item_buffer_);
-            if (!meshlet_work_item_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(meshlet_work_item_buffer_); meshlet_work_item_buffer_=nullptr; return false; }
+            if (!meshlet_work_item_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(meshlet_work_item_buffer_); meshlet_work_item_buffer_=nullptr; return false; }
             meshlet_work_item_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(meshlet_work_item_handle_).Resolve();
 
@@ -2240,12 +2240,12 @@ namespace hgl::ecs
                 VkDeviceSize(kMeshletWorkItemCountSlotBytes) * kCullSubmissionSlots,
                 VkDeviceSize(kMeshletWorkItemCountSlotBytes) * kCullSubmissionSlots,
                 count_init,
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto,
-                ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto,
+                ::hgl::vulkan::SharingMode::Exclusive);
             if (!meshlet_work_item_count_buffer_)
                 return false;
             meshlet_work_item_count_handle_ = buffer_manager_->RegisterDeviceBuffer(meshlet_work_item_count_buffer_);
-            if (!meshlet_work_item_count_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(meshlet_work_item_count_buffer_); meshlet_work_item_count_buffer_=nullptr; return false; }
+            if (!meshlet_work_item_count_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(meshlet_work_item_count_buffer_); meshlet_work_item_count_buffer_=nullptr; return false; }
             meshlet_work_item_count_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(meshlet_work_item_count_handle_).Resolve();
         }
@@ -2269,11 +2269,11 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 work_item_bytes,work_item_bytes,work_item_init.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto,::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto,::hgl::vulkan::SharingMode::Exclusive);
             if(!late_meshlet_work_item_buffer_)
                 return false;
             late_meshlet_work_item_handle_ = buffer_manager_->RegisterDeviceBuffer(late_meshlet_work_item_buffer_);
-            if (!late_meshlet_work_item_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(late_meshlet_work_item_buffer_); late_meshlet_work_item_buffer_=nullptr; return false; }
+            if (!late_meshlet_work_item_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(late_meshlet_work_item_buffer_); late_meshlet_work_item_buffer_=nullptr; return false; }
             late_meshlet_work_item_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(late_meshlet_work_item_handle_).Resolve();
 
@@ -2294,11 +2294,11 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 count_bytes,count_bytes,count_init.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto,::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto,::hgl::vulkan::SharingMode::Exclusive);
             if(!late_meshlet_work_item_count_buffer_)
                 return false;
             late_meshlet_work_item_count_handle_ = buffer_manager_->RegisterDeviceBuffer(late_meshlet_work_item_count_buffer_);
-            if (!late_meshlet_work_item_count_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(late_meshlet_work_item_count_buffer_); late_meshlet_work_item_count_buffer_=nullptr; return false; }
+            if (!late_meshlet_work_item_count_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(late_meshlet_work_item_count_buffer_); late_meshlet_work_item_count_buffer_=nullptr; return false; }
             late_meshlet_work_item_count_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(late_meshlet_work_item_count_handle_).Resolve();
         }
@@ -2313,18 +2313,18 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 diagnostic_bytes, diagnostic_bytes, nullptr,
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!cull_diagnostic_buffer_)
                 return false;
             cull_diagnostic_handle_ = buffer_manager_->RegisterDeviceBuffer(cull_diagnostic_buffer_);
-            if (!cull_diagnostic_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(cull_diagnostic_buffer_); cull_diagnostic_buffer_=nullptr; return false; }
+            if (!cull_diagnostic_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(cull_diagnostic_buffer_); cull_diagnostic_buffer_=nullptr; return false; }
             cull_diagnostic_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(cull_diagnostic_handle_).Resolve();
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if (ULRE_DEBUG_ON(DebugBridge))
             {
                 cull_diagnostic_capture_id_ =
-                    ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+                    ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                         cull_diagnostic_buffer_,
                         "GPUCullSystem.CullDiagnostic");
                 if (!cull_diagnostic_capture_id_)
@@ -2349,10 +2349,10 @@ namespace hgl::ecs
             VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
         const VkDeviceSize batch_slots        = VkDeviceSize(kCullSubmissionSlots);
 
-        ::hgl::render::vulkan::BufferUsageFlags batch_usage =
-            ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
+        ::hgl::vulkan::BufferUsageFlags batch_usage =
+            ::hgl::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
         if (ULRE_DEBUG_ON(DebugBridge))
-            batch_usage |= ::hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc;
+            batch_usage |= ::hgl::vulkan::BufferUsageFlagBits::eTransferSrc;
 
         // ── T4c-ini：三个按帧槽分份的缓冲**建缓冲即填初值** ──────────────────────
         // 每个帧槽的布局只在"轮到它的那一帧"才被写；未写过的槽（头几帧 / 离屏 RT 的槽 4/5）
@@ -2368,19 +2368,19 @@ namespace hgl::ecs
         batch_tag_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.BatchTag", batch_usage,
             tag_slot_bytes * batch_slots, tag_slot_bytes * batch_slots, tag_init.data(),
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
         if (!batch_tag_buffer_) return false;
         batch_tag_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_tag_buffer_);
-        if (!batch_tag_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(batch_tag_buffer_); batch_tag_buffer_=nullptr; return false; }
+        if (!batch_tag_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(batch_tag_buffer_); batch_tag_buffer_=nullptr; return false; }
         batch_tag_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(batch_tag_handle_).Resolve();
 
         batch_info_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.BatchInfo", batch_usage,
             info_slot_bytes * batch_slots, info_slot_bytes * batch_slots, zero_init.data(),
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
         if (!batch_info_buffer_) return false;
         batch_info_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_info_buffer_);
-        if (!batch_info_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(batch_info_buffer_); batch_info_buffer_=nullptr; return false; }
+        if (!batch_info_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(batch_info_buffer_); batch_info_buffer_=nullptr; return false; }
         batch_info_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(batch_info_handle_).Resolve();
 
         // ⚠ 必带 INDIRECT_BUFFER：本缓冲当 `vkCmdDrawMeshTasksIndirectCountEXT` 的
@@ -2390,10 +2390,10 @@ namespace hgl::ecs
             "GPUCullSystem.BatchCounter",
             batch_usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             counter_slot_bytes * batch_slots, counter_slot_bytes * batch_slots, counter_zero_init.data(),
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
         if (!batch_counter_buffer_) return false;
         batch_counter_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_counter_buffer_);
-        if (!batch_counter_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(batch_counter_buffer_); batch_counter_buffer_=nullptr; return false; }
+        if (!batch_counter_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(batch_counter_buffer_); batch_counter_buffer_=nullptr; return false; }
         batch_counter_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(batch_counter_handle_).Resolve();
 
         MLogInfoF(ECSCull,"[GPUCullSystem] T3i batch buffers ready: tag={:p} info={:p} counter={:p}（slots={}, max_batches={}）",
@@ -2436,10 +2436,10 @@ namespace hgl::ecs
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 arena_bytes, arena_bytes, arena_init.data(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!expansion_arena_buffer_) return false;
             expansion_arena_handle_ = buffer_manager_->RegisterDeviceBuffer(expansion_arena_buffer_);
-            if (!expansion_arena_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(expansion_arena_buffer_); expansion_arena_buffer_=nullptr; return false; }
+            if (!expansion_arena_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(expansion_arena_buffer_); expansion_arena_buffer_=nullptr; return false; }
             expansion_arena_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(expansion_arena_handle_).Resolve();
 
             model_group_routes.Create();
@@ -2465,10 +2465,10 @@ namespace hgl::ecs
             const VkDeviceSize per_pass_counter = VkDeviceSize(scene::kModelBatchGpuCounterCount)
                                                 * sizeof(uint32_t);
             const VkDeviceSize regions = VkDeviceSize(kCullSubmissionSlots) * VkDeviceSize(kArenaPasses);
-            const ::hgl::render::vulkan::BufferUsageFlags output_usage =
-                batch_usage | ::hgl::render::vulkan::BufferUsageFlagBits::eTransferDst;
-            const ::hgl::render::vulkan::BufferUsageFlags command_usage =
-                output_usage | ::hgl::render::vulkan::BufferUsageFlagBits::eIndirectBuffer;
+            const ::hgl::vulkan::BufferUsageFlags output_usage =
+                batch_usage | ::hgl::vulkan::BufferUsageFlagBits::eTransferDst;
+            const ::hgl::vulkan::BufferUsageFlags command_usage =
+                output_usage | ::hgl::vulkan::BufferUsageFlagBits::eIndirectBuffer;
             std::vector<uint8_t> zero_decision(size_t(per_pass_decision * regions), 0);
             std::vector<uint8_t> zero_row(size_t(per_pass_row * regions), 0);
             std::vector<uint8_t> zero_command(size_t(per_pass_command * regions), 0);
@@ -2476,39 +2476,39 @@ namespace hgl::ecs
 
             model_batch_decision_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchDecisions",
-                output_usage | ::hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc,
+                output_usage | ::hgl::vulkan::BufferUsageFlagBits::eTransferSrc,
                 per_pass_decision * regions, per_pass_decision * regions, zero_decision.data(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_decision_buffer_) return false;
             model_batch_decision_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_decision_buffer_);
-            if (!model_batch_decision_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_decision_buffer_); model_batch_decision_buffer_=nullptr; return false; }
+            if (!model_batch_decision_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_decision_buffer_); model_batch_decision_buffer_=nullptr; return false; }
             model_batch_decision_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_decision_handle_).Resolve();
 
             model_batch_row_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchRows", output_usage,
                 per_pass_row * regions, per_pass_row * regions, zero_row.data(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_row_buffer_) return false;
             model_batch_row_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_row_buffer_);
-            if (!model_batch_row_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_row_buffer_); model_batch_row_buffer_=nullptr; return false; }
+            if (!model_batch_row_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_row_buffer_); model_batch_row_buffer_=nullptr; return false; }
             model_batch_row_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_row_handle_).Resolve();
 
             model_batch_command_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchCommands", command_usage,
                 per_pass_command * regions, per_pass_command * regions, zero_command.data(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_command_buffer_) return false;
             model_batch_command_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_command_buffer_);
-            if (!model_batch_command_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_command_buffer_); model_batch_command_buffer_=nullptr; return false; }
+            if (!model_batch_command_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_command_buffer_); model_batch_command_buffer_=nullptr; return false; }
             model_batch_command_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_command_handle_).Resolve();
 
             model_batch_counter_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchCounters", output_usage,
                 per_pass_counter * regions, per_pass_counter * regions, zero_counter.data(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_counter_buffer_) return false;
             model_batch_counter_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_counter_buffer_);
-            if (!model_batch_counter_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_counter_buffer_); model_batch_counter_buffer_=nullptr; return false; }
+            if (!model_batch_counter_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_counter_buffer_); model_batch_counter_buffer_=nullptr; return false; }
             model_batch_counter_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_counter_handle_).Resolve();
 
             // D5b: per-view, read/write separated history (history_key validated).
@@ -2522,10 +2522,10 @@ namespace hgl::ecs
             model_batch_history_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchHistory", output_usage,
                 history_total, history_total, zero_history.data(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_history_buffer_) return false;
             model_batch_history_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_history_buffer_);
-            if (!model_batch_history_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_history_buffer_); model_batch_history_buffer_=nullptr; return false; }
+            if (!model_batch_history_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_history_buffer_); model_batch_history_buffer_=nullptr; return false; }
             model_batch_history_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_history_handle_).Resolve();
 
             // G2c: per-request ready bitmap table uploaded alongside classify params.
@@ -2537,10 +2537,10 @@ namespace hgl::ecs
             model_batch_ready_bitmap_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchReadyBitmaps", output_usage,
                 ready_bitmap_total, ready_bitmap_total, zero_ready_bitmap.data(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_ready_bitmap_buffer_) return false;
             model_batch_ready_bitmap_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_ready_bitmap_buffer_);
-            if (!model_batch_ready_bitmap_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_ready_bitmap_buffer_); model_batch_ready_bitmap_buffer_=nullptr; return false; }
+            if (!model_batch_ready_bitmap_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_ready_bitmap_buffer_); model_batch_ready_bitmap_buffer_=nullptr; return false; }
             model_batch_ready_bitmap_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_ready_bitmap_handle_).Resolve();
 
             // F1: sidecar observation intent records, independent from color visibility.
@@ -2554,13 +2554,13 @@ namespace hgl::ecs
             model_batch_observation_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchObservation", output_usage,
                 observation_total, observation_total, zero_observation.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_observation_buffer_) return false;
             model_batch_observation_handle_ =
                 buffer_manager_->RegisterDeviceBuffer(model_batch_observation_buffer_);
             if (!model_batch_observation_handle_.IsValid())
             {
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_observation_buffer_);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_observation_buffer_);
                 model_batch_observation_buffer_ = nullptr;
                 return false;
             }
@@ -2573,12 +2573,12 @@ namespace hgl::ecs
             hgl::ValueArray<uint8_t> zero_demand;
             zero_demand.Resize(int(demand_total));
             model_batch_demand_buffer_ = device_->CreateBuffer(
-                "GPUCullSystem.ModelBatchDemand", output_usage | ::hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc,
+                "GPUCullSystem.ModelBatchDemand", output_usage | ::hgl::vulkan::BufferUsageFlagBits::eTransferSrc,
                 demand_total, demand_total, zero_demand.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_demand_buffer_) return false;
             model_batch_demand_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_demand_buffer_);
-            if (!model_batch_demand_handle_.IsValid()) { ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_demand_buffer_); model_batch_demand_buffer_=nullptr; return false; }
+            if (!model_batch_demand_handle_.IsValid()) { ::hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_demand_buffer_); model_batch_demand_buffer_=nullptr; return false; }
             model_batch_demand_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_demand_handle_).Resolve();
             for (uint32_t s = 0u; s < kCullSubmissionSlots; ++s)
                 model_batch_demand_selected_[s] = 0u;
@@ -2587,16 +2587,16 @@ namespace hgl::ecs
                 * VkDeviceSize(scene::impostor::kImpostorDemandFrameBytes);
             model_batch_demand_feedback_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchDemandFeedback",
-                ::hgl::render::vulkan::BufferUsageFlagBits::eTransferDst,
+                ::hgl::vulkan::BufferUsageFlagBits::eTransferDst,
                 feedback_total, feedback_total, nullptr,
-                ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible, ::hgl::render::vulkan::SharingMode::Exclusive,
-                ::hgl::render::vulkan::BufferUpdateClass::Default);
+                ::hgl::vulkan::BufferAllocPolicy::CPUVisible, ::hgl::vulkan::SharingMode::Exclusive,
+                ::hgl::vulkan::BufferUpdateClass::Default);
             if (!model_batch_demand_feedback_buffer_) return false;
             model_batch_demand_feedback_handle_ =
                 buffer_manager_->RegisterDeviceBuffer(model_batch_demand_feedback_buffer_);
             if (!model_batch_demand_feedback_handle_.IsValid())
             {
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_demand_feedback_buffer_);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_demand_feedback_buffer_);
                 model_batch_demand_feedback_buffer_ = nullptr;
                 return false;
             }
@@ -2614,10 +2614,10 @@ namespace hgl::ecs
             model_batch_params_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchClassifyParams", output_usage,
                 params_total, params_total, zero_params.data(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
             if (!model_batch_params_buffer_) return false;
             model_batch_params_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_params_buffer_);
-            if (!model_batch_params_handle_.IsValid()) { hgl::render::vulkan::BufferLifecycleAccess::Destroy(model_batch_params_buffer_); model_batch_params_buffer_=nullptr; return false; }
+            if (!model_batch_params_handle_.IsValid()) { hgl::vulkan::BufferLifecycleAccess::Destroy(model_batch_params_buffer_); model_batch_params_buffer_=nullptr; return false; }
             model_batch_params_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_params_handle_).Resolve();
 
             model_batch_output_ready_ = true;
@@ -2740,7 +2740,7 @@ namespace hgl::ecs
 
         if (!submission_succeeded)
         {
-            ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(
+            ::hgl::vulkan::DebugCaptureQueue::FailQueued(
                 cull_diagnostic_capture_id_, "submission_failed");
             if (has_run
                 && (snapshot.status == CullDiagnosticStatus::Running
@@ -2762,7 +2762,7 @@ namespace hgl::ecs
 
             device_->WaitIdle();
             CullDiagnosticGPUBufferHeader header;
-            if (!::hgl::render::vulkan::ReadbackBuffer(
+            if (!::hgl::vulkan::ReadbackBuffer(
                     cull_diagnostic_buffer_,
                     capture.buffer_offset,
                     sizeof(header),
@@ -2802,7 +2802,7 @@ namespace hgl::ecs
             const VkDeviceSize record_bytes =
                 VkDeviceSize(header.count) * sizeof(CullDiagnosticGPURecord);
             if (record_bytes != 0u
-                && !::hgl::render::vulkan::ReadbackBuffer(
+                && !::hgl::vulkan::ReadbackBuffer(
                     cull_diagnostic_buffer_,
                     capture.buffer_offset + sizeof(header),
                     record_bytes,
@@ -2952,7 +2952,7 @@ namespace hgl::ecs
             has_run && capture.resource_id != 0u
                 ? capture.frame_serial
                 : frame_serial;
-        ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(
+        ::hgl::vulkan::DebugCaptureQueue::ProcessBuffer(
             cull_diagnostic_capture_id_,
             cull_diagnostic_buffer_,
             ++cull_diagnostic_capture_serial_,
@@ -2967,11 +2967,11 @@ namespace hgl::ecs
         {
             if (capture.request_id != 0u)
             {
-                ::hgl::render::vulkan::DebugCaptureQueue::Result capture_result;
-                if (!::hgl::render::vulkan::DebugCaptureQueue::GetResult(
+                ::hgl::vulkan::DebugCaptureQueue::Result capture_result;
+                if (!::hgl::vulkan::DebugCaptureQueue::GetResult(
                         capture.request_id, capture_result)
                     || capture_result.state
-                        != ::hgl::render::vulkan::DebugCaptureQueue::State::Succeeded)
+                        != ::hgl::vulkan::DebugCaptureQueue::State::Succeeded)
                 {
                     diagnostic.Fail(
                         run_id, CullDiagnosticError::GPUIncomplete);
@@ -3236,16 +3236,16 @@ namespace hgl::ecs
     void GPUCullSystem::NotifyMainCullSubmitted(const bool submission_succeeded)
     {
         NotifyMainCullSubmitStatus(submission_succeeded
-            ? ::hgl::render::vulkan::SyncSubmitStatus::Submitted
-            : ::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted);
+            ? ::hgl::vulkan::SyncSubmitStatus::Submitted
+            : ::hgl::vulkan::SyncSubmitStatus::NotSubmitted);
     }
 
-    void GPUCullSystem::NotifyMainCullSubmitStatus(const ::hgl::render::vulkan::SyncSubmitStatus status)
+    void GPUCullSystem::NotifyMainCullSubmitStatus(const ::hgl::vulkan::SyncSubmitStatus status)
     {
         if (cull_submission_unknown_ || model_batch_history_frozen_)
             return;
 
-        if (status == ::hgl::render::vulkan::SyncSubmitStatus::Failed || status == ::hgl::render::vulkan::SyncSubmitStatus::Unknown)
+        if (status == ::hgl::vulkan::SyncSubmitStatus::Failed || status == ::hgl::vulkan::SyncSubmitStatus::Unknown)
         {
             // Failed/Unknown：驱动可能已执行。冻结所有 CPU 侧“下一帧复用”状态：
             // 不提交相位、不撤销预留、不清种子/绑定；后续录制必须拒绝，直到关闭重建。
@@ -3255,8 +3255,8 @@ namespace hgl::ecs
             return;
         }
 
-        const bool submitted = (status == ::hgl::render::vulkan::SyncSubmitStatus::Submitted);
-        const bool not_submitted = (status == ::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted);
+        const bool submitted = (status == ::hgl::vulkan::SyncSubmitStatus::Submitted);
+        const bool not_submitted = (status == ::hgl::vulkan::SyncSubmitStatus::NotSubmitted);
         if (!submitted && !not_submitted)
             return;
 
@@ -3750,7 +3750,7 @@ namespace hgl::ecs
         arena.flags = (model_expansion_enabled_ && l2w_capacity > 0)
                           ? scene::kModelExpansionFlagEnabled : 0u;
 #if ULRE_ENABLE_DEBUG_VIEW
-        if (::hgl::render::vulkan::DebugViewState::GetRequestedMode()
+        if (::hgl::vulkan::DebugViewState::GetRequestedMode()
             == ::hgl::render::DebugViewMode::CullIdentity)
             arena.flags |= scene::kModelExpansionFlagCullBypass;
 #endif
@@ -3879,7 +3879,7 @@ namespace hgl::ecs
                                   * sizeof(scene::ModelBatchDecision);
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
                                   + VkDeviceSize(first_index) * sizeof(scene::ModelBatchDecision);
-        return ::hgl::render::vulkan::ReadbackBuffer(model_batch_decision_buffer_, offset,
+        return ::hgl::vulkan::ReadbackBuffer(model_batch_decision_buffer_, offset,
                                   VkDeviceSize(count) * sizeof(scene::ModelBatchDecision), out);
     }
 
@@ -3898,7 +3898,7 @@ namespace hgl::ecs
                                   * sizeof(scene::ModelBatchObservationRecord);
         const VkDeviceSize offset = VkDeviceSize(slot) * stride
                                   + VkDeviceSize(index) * sizeof(scene::ModelBatchObservationRecord);
-        return ::hgl::render::vulkan::ReadbackBuffer(model_batch_observation_buffer_, offset,
+        return ::hgl::vulkan::ReadbackBuffer(model_batch_observation_buffer_, offset,
                                   sizeof(scene::ModelBatchObservationRecord), &out);
     }
 
@@ -4102,7 +4102,7 @@ namespace hgl::ecs
                                   * sizeof(scene::ssbo::InstanceTransformRow);
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
                                   + VkDeviceSize(index) * sizeof(scene::ssbo::InstanceTransformRow);
-        return ::hgl::render::vulkan::ReadbackBuffer(model_batch_row_buffer_, offset,
+        return ::hgl::vulkan::ReadbackBuffer(model_batch_row_buffer_, offset,
                                   sizeof(scene::ssbo::InstanceTransformRow), &out);
     }
 
@@ -4111,7 +4111,7 @@ namespace hgl::ecs
     {
         if (!custom_data_out_buffer_ || index >= kCullOutputRows)
             return false;
-        return ::hgl::render::vulkan::ReadbackBuffer(custom_data_out_buffer_,
+        return ::hgl::vulkan::ReadbackBuffer(custom_data_out_buffer_,
                                   VkDeviceSize(index) * 16u, 16u, &out);
     }
 
@@ -4130,7 +4130,7 @@ namespace hgl::ecs
                                   * sizeof(VkDrawMeshTasksIndirectCommandEXT);
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
                                   + VkDeviceSize(index) * sizeof(VkDrawMeshTasksIndirectCommandEXT);
-        return ::hgl::render::vulkan::ReadbackBuffer(model_batch_command_buffer_, offset,
+        return ::hgl::vulkan::ReadbackBuffer(model_batch_command_buffer_, offset,
                                   sizeof(VkDrawMeshTasksIndirectCommandEXT), &out);
     }
 
@@ -4150,7 +4150,7 @@ namespace hgl::ecs
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
             + VkDeviceSize(request_index) * scene::kModelBatchGpuCountersPerRequest * sizeof(uint32_t);
         uint32_t words[scene::kModelBatchGpuCountersPerRequest] = {};
-        if (!::hgl::render::vulkan::ReadbackBuffer(model_batch_counter_buffer_, offset, sizeof(words), words))
+        if (!::hgl::vulkan::ReadbackBuffer(model_batch_counter_buffer_, offset, sizeof(words), words))
             return false;
         out_count = words[0];
         out_overflow = words[1];
@@ -4169,7 +4169,7 @@ namespace hgl::ecs
         const VkDeviceSize offset =
             VkDeviceSize(slot) * VkDeviceSize(scene::impostor::kImpostorDemandFrameBytes)
             + VkDeviceSize(packet_index) * sizeof(scene::impostor::ImpostorDemandPacket);
-        return ::hgl::render::vulkan::ReadbackBuffer(model_batch_demand_buffer_, offset,
+        return ::hgl::vulkan::ReadbackBuffer(model_batch_demand_buffer_, offset,
                                   sizeof(out), &out);
     }
 
@@ -4179,12 +4179,12 @@ namespace hgl::ecs
         auto *queue = target ? target->GetQueue() : nullptr;
         if (!queue)
             return;
-        const ::hgl::render::vulkan::DeviceQueueCompletionOracle oracle(queue);
+        const ::hgl::vulkan::DeviceQueueCompletionOracle oracle(queue);
         for (ModelBatchDemandFeedbackSlot &slot : model_batch_demand_feedback_slots_)
         {
             if (slot.state != DemandFeedbackSlotState::InFlight || !slot.token.IsValid())
                 continue;
-            if (oracle.Query(slot.token) != ::hgl::render::vulkan::SubmissionCompletion::Complete)
+            if (oracle.Query(slot.token) != ::hgl::vulkan::SubmissionCompletion::Complete)
                 continue;
             slot.state = DemandFeedbackSlotState::Ready;
             slot.token.Reset();
@@ -4221,7 +4221,7 @@ namespace hgl::ecs
          || packet_index >= model_batch_demand_feedback_slots_[ring_slot].packet_count
          || model_batch_demand_feedback_slots_[ring_slot].state != DemandFeedbackSlotState::Ready)
             return false;
-        ::hgl::render::vulkan::GPUBuffer *gpu = model_batch_demand_feedback_buffer_->GetGPUBuffer();
+        ::hgl::vulkan::GPUBuffer *gpu = model_batch_demand_feedback_buffer_->GetGPUBuffer();
         if (!gpu)
             return false;
         const VkDeviceSize offset =
@@ -4255,7 +4255,7 @@ namespace hgl::ecs
     }
 
     void GPUCullSystem::CommitModelBatchDemandFeedbackSubmitted(
-        const ::hgl::render::vulkan::GpuSubmissionToken &token)
+        const ::hgl::vulkan::GpuSubmissionToken &token)
     {
         const uint32_t ring_slot = model_batch_demand_feedback_recording_slot_;
         model_batch_demand_feedback_recording_slot_ = UINT32_MAX;
@@ -4356,7 +4356,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::RecordModelBatchClassify(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+    bool GPUCullSystem::RecordModelBatchClassify(::hgl::vulkan::RenderCmdBuffer *cmd,
                                                  const uint32_t slot, const uint32_t pass)
     {
         if (!cmd || !model_batch_output_ready_
@@ -4405,8 +4405,8 @@ namespace hgl::ecs
             // decision/proxy/observation rows are invalidated by generation and
             // binding removal instead of being rewritten every empty pass.
             InvalidateModelBatchOutputs(pass);
-            if (!RequireComputeUse(cmd, buffer_manager_, model_batch_command_handle_, ::hgl::render::vulkan::ResourceUsage::Write).Ok()
-             || !RequireComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, ::hgl::render::vulkan::ResourceUsage::Write).Ok())
+            if (!RequireComputeUse(cmd, buffer_manager_, model_batch_command_handle_, ::hgl::vulkan::ResourceUsage::Write).Ok()
+             || !RequireComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, ::hgl::vulkan::ResourceUsage::Write).Ok())
             {
                 InvalidateModelBatchPassExtensions(pass);
                 return false;
@@ -4430,10 +4430,10 @@ namespace hgl::ecs
 
         // C4: clear this pass's decisions, commands and counters before classify.
         // R1-F: 全部必需输出表必须在清零/派发之前成功取得持有。
-        if (!RequireComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, ::hgl::render::vulkan::ResourceUsage::Write).Ok()
-         || !RequireComputeUse(cmd, buffer_manager_, model_batch_row_handle_, ::hgl::render::vulkan::ResourceUsage::Write).Ok()
-         || !RequireComputeUse(cmd, buffer_manager_, model_batch_command_handle_, ::hgl::render::vulkan::ResourceUsage::Write).Ok()
-         || !RequireComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, ::hgl::render::vulkan::ResourceUsage::Write).Ok())
+        if (!RequireComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, ::hgl::vulkan::ResourceUsage::Write).Ok()
+         || !RequireComputeUse(cmd, buffer_manager_, model_batch_row_handle_, ::hgl::vulkan::ResourceUsage::Write).Ok()
+         || !RequireComputeUse(cmd, buffer_manager_, model_batch_command_handle_, ::hgl::vulkan::ResourceUsage::Write).Ok()
+         || !RequireComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, ::hgl::vulkan::ResourceUsage::Write).Ok())
         {
             InvalidateModelBatchPassExtensions(pass);
             return false;
@@ -4442,7 +4442,7 @@ namespace hgl::ecs
         {
             if (!model_batch_observation_handle_.IsValid()
              || !RequireComputeUse(cmd, buffer_manager_, model_batch_observation_handle_,
-                                   ::hgl::render::vulkan::ResourceUsage::Write).Ok())
+                                   ::hgl::vulkan::ResourceUsage::Write).Ok())
             {
                 InvalidateModelBatchPassExtensions(pass);
                 return false;
@@ -4478,7 +4478,7 @@ namespace hgl::ecs
         if (model_batch_demand_selected_[slot] > 0u)
         {
             if (!model_batch_demand_handle_.IsValid()
-             || !RequireComputeUse(cmd, buffer_manager_, model_batch_demand_handle_, ::hgl::render::vulkan::ResourceUsage::Write).Ok())
+             || !RequireComputeUse(cmd, buffer_manager_, model_batch_demand_handle_, ::hgl::vulkan::ResourceUsage::Write).Ok())
             {
                 InvalidateModelBatchPassExtensions(pass);
                 return false;
@@ -4493,14 +4493,14 @@ namespace hgl::ecs
             VkDeviceSize(slot * kArenaPasses + pass) * params_slot_bytes;
 
         // R1-F：params/history/ready/view-meta 在首条绑定/派发前一次性登记。
-        if (!RequireComputeUse(cmd, buffer_manager_, model_batch_params_handle_, ::hgl::render::vulkan::ResourceUsage::Read).Ok()
-         || !RequireComputeUse(cmd, buffer_manager_, model_batch_history_handle_, ::hgl::render::vulkan::ResourceUsage::Write).Ok())
+        if (!RequireComputeUse(cmd, buffer_manager_, model_batch_params_handle_, ::hgl::vulkan::ResourceUsage::Read).Ok()
+         || !RequireComputeUse(cmd, buffer_manager_, model_batch_history_handle_, ::hgl::vulkan::ResourceUsage::Write).Ok())
         {
             InvalidateModelBatchPassExtensions(pass);
             return false;
         }
         if (model_batch_ready_bitmap_handle_.IsValid()
-         && !RequireComputeUse(cmd, buffer_manager_, model_batch_ready_bitmap_handle_, ::hgl::render::vulkan::ResourceUsage::Read).Ok())
+         && !RequireComputeUse(cmd, buffer_manager_, model_batch_ready_bitmap_handle_, ::hgl::vulkan::ResourceUsage::Read).Ok())
         {
             InvalidateModelBatchPassExtensions(pass);
             return false;
@@ -4509,7 +4509,7 @@ namespace hgl::ecs
         {
             const ModelBatchClassifyRequest &req = model_batch_classify_requests_[pass][i];
             if (req.view_meta_handle.IsValid()
-             && !RequireComputeUse(cmd, buffer_manager_, req.view_meta_handle, ::hgl::render::vulkan::ResourceUsage::Read).Ok())
+             && !RequireComputeUse(cmd, buffer_manager_, req.view_meta_handle, ::hgl::vulkan::ResourceUsage::Read).Ok())
             {
                 InvalidateModelBatchPassExtensions(pass);
                 return false;
@@ -4528,7 +4528,7 @@ namespace hgl::ecs
             push.demand_addr = req.demand_addr;
             push.instance_count = req.params.instance_count;
             cmd->PushConstants(model_batch_classify_pipeline_->GetPipelineLayout(),
-                               ::hgl::render::vulkan::ShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
+                               ::hgl::vulkan::ShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
                                0u, sizeof(push), &push);
             cmd->Dispatch((req.params.instance_count + 63u) / 64u, 1u, 1u);
         }
@@ -4550,7 +4550,7 @@ namespace hgl::ecs
         finalize_push.params_addr = model_batch_params_addr_ + params_slice_base;
         finalize_push.request_count = static_cast<uint32_t>(model_batch_classify_requests_[pass].GetCount());
         cmd->PushConstants(model_batch_finalize_pipeline_->GetPipelineLayout(),
-                           ::hgl::render::vulkan::ShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
+                           ::hgl::vulkan::ShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
                            0u, sizeof(finalize_push), &finalize_push);
         cmd->Dispatch((finalize_push.request_count + 63u) / 64u, 1u, 1u);
 
@@ -4596,26 +4596,26 @@ namespace hgl::ecs
                     VkDeviceSize(ring_slot) * VkDeviceSize(scene::impostor::kImpostorDemandFrameBytes);
                 const VkBuffer demand_vk = buffer_manager_->GetDeviceVkBuffer(model_batch_demand_handle_);
                 const VkBuffer ring_vk = buffer_manager_->GetDeviceVkBuffer(model_batch_demand_feedback_handle_);
-                ::hgl::render::vulkan::BufferBorrow demand_borrow =
+                ::hgl::vulkan::BufferBorrow demand_borrow =
                     buffer_manager_->BorrowDeviceBuffer(model_batch_demand_handle_);
-                ::hgl::render::vulkan::BufferBorrow ring_borrow =
+                ::hgl::vulkan::BufferBorrow ring_borrow =
                     buffer_manager_->BorrowDeviceBuffer(model_batch_demand_feedback_handle_);
                 bool uses_ok = demand_vk != VK_NULL_HANDLE && ring_vk != VK_NULL_HANDLE
                     && static_cast<bool>(demand_borrow) && static_cast<bool>(ring_borrow);
                 if (uses_ok)
                 {
-                    ::hgl::render::vulkan::ResourceLease source_read_lease;
-                    const ::hgl::render::vulkan::FrameDiag read_diag = cmd->RecordConsumerReadUse(
+                    ::hgl::vulkan::ResourceLease source_read_lease;
+                    const ::hgl::vulkan::FrameDiag read_diag = cmd->RecordConsumerReadUse(
                         demand_borrow->GetResourceIdentity(), source_read_lease);
-                    if (!read_diag.Ok() && read_diag.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)
+                    if (!read_diag.Ok() && read_diag.status != ::hgl::vulkan::FrameSubmitStatus::Already)
                         uses_ok = false;
                 }
                 if (uses_ok)
                 {
-                    ::hgl::render::vulkan::ResourceLease ring_write_lease;
-                    const ::hgl::render::vulkan::FrameDiag write_diag = cmd->RecordResourceUse(
+                    ::hgl::vulkan::ResourceLease ring_write_lease;
+                    const ::hgl::vulkan::FrameDiag write_diag = cmd->RecordResourceUse(
                         ring_borrow->GetResourceIdentity(),
-                        ::hgl::render::vulkan::ResourceUsage::Write, ring_write_lease);
+                        ::hgl::vulkan::ResourceUsage::Write, ring_write_lease);
                     if (!write_diag.Ok())
                         uses_ok = false;
                 }
@@ -4868,7 +4868,7 @@ namespace hgl::ecs
         if (count == 0u)
             return true;
 
-        ::hgl::render::vulkan::GPUBuffer *gpu = mtl_out_buffer_->GetGPUBuffer();
+        ::hgl::vulkan::GPUBuffer *gpu = mtl_out_buffer_->GetGPUBuffer();
         if (!gpu)
             return false;
         const auto *rows = static_cast<const ::hgl::mtl::MaterialInstanceAddresses *>(
@@ -4923,7 +4923,7 @@ namespace hgl::ecs
             MLogErrorF(ECSCull,"[ClusterLOD] Parity snapshot unavailable or rejected");
             return false;
         }
-        ::hgl::render::vulkan::Buffer *items = late ? late_meshlet_work_item_buffer_ : meshlet_work_item_buffer_;
+        ::hgl::vulkan::Buffer *items = late ? late_meshlet_work_item_buffer_ : meshlet_work_item_buffer_;
         const VkDeviceSize item_base = VkDeviceSize(slot)
             * (late ? kLateMeshletWorkItemCapacity : kMeshletWorkItemCapacity)
             * sizeof(scene::ssbo::MeshletWorkItem);
@@ -4936,12 +4936,12 @@ namespace hgl::ecs
             const uint32_t row = selection[ClusterLodSelection::kHeaderWords + i];
             scene::ssbo::MeshletWorkItem item;
             if (row >= item_capacity
-                || !::hgl::render::vulkan::ReadbackBuffer(items, item_base + VkDeviceSize(row) * sizeof(item),
+                || !::hgl::vulkan::ReadbackBuffer(items, item_base + VkDeviceSize(row) * sizeof(item),
                                        sizeof(item), &item))
                 return false;
             scene::ssbo::ClusterGeometryBaseRow geometry;
             const auto *base = &geometry;
-            if (!::hgl::render::vulkan::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterGeometryBasePool),
+            if (!::hgl::vulkan::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterGeometryBasePool),
                     VkDeviceSize(item.geometry_id) * sizeof(geometry), sizeof(geometry), &geometry)
                 || item.meshlet_first != base->descriptor_first)
             {
@@ -4950,9 +4950,9 @@ namespace hgl::ecs
             }
             uint32_t transform_row = 0;
             math::Matrix4f transform;
-            if (!::hgl::render::vulkan::ReadbackBuffer(l2w_out_buffer_, VkDeviceSize(item.instance_row) * sizeof(uint32_t),
+            if (!::hgl::vulkan::ReadbackBuffer(l2w_out_buffer_, VkDeviceSize(item.instance_row) * sizeof(uint32_t),
                                      sizeof(transform_row), &transform_row)
-                || !::hgl::render::vulkan::ReadbackBuffer(l2w_data_buffer_, VkDeviceSize(transform_row) * sizeof(transform),
+                || !::hgl::vulkan::ReadbackBuffer(l2w_data_buffer_, VkDeviceSize(transform_row) * sizeof(transform),
                                         sizeof(transform), &transform))
                 return false;
             scene::ClusterGeometryData clusters;
@@ -4960,14 +4960,14 @@ namespace hgl::ecs
                 || !clusters.descriptors.Resize(static_cast<int>(base->cluster_count))
                 || !clusters.groups.Resize(static_cast<int>(base->group_count)))
                 return false;
-            if (!::hgl::render::vulkan::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterMetaPool),
+            if (!::hgl::vulkan::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterMetaPool),
                     VkDeviceSize(base->cluster_first) * sizeof(scene::ssbo::ClusterMetaRow),
                     VkDeviceSize(base->cluster_count) * sizeof(scene::ssbo::ClusterMetaRow), clusters.metas.GetData())
-                || !::hgl::render::vulkan::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterDescriptorPool),
+                || !::hgl::vulkan::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterDescriptorPool),
                     VkDeviceSize(base->descriptor_first) * sizeof(scene::ssbo::MeshletDescriptorRow),
                     VkDeviceSize(base->cluster_count) * sizeof(scene::ssbo::MeshletDescriptorRow),
                     clusters.descriptors.GetData())
-                || !::hgl::render::vulkan::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterGroupPool),
+                || !::hgl::vulkan::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterGroupPool),
                     VkDeviceSize(base->group_first) * sizeof(scene::ssbo::ClusterGroupRow),
                     VkDeviceSize(base->group_count) * sizeof(scene::ssbo::ClusterGroupRow), clusters.groups.GetData()))
             {
@@ -5102,12 +5102,12 @@ namespace hgl::ecs
 
         // 按该命令的确切 token 收敛：在飞提交有限等待，历史记录回收后由统一
         // 完成判定器核验身份与已证明水位，不能仅凭当前 fence 槽状态判断历史提交。
-        const ::hgl::render::vulkan::FrameDiag settle = SettleComputeSubmission(cull_cmds_[slot],
+        const ::hgl::vulkan::FrameDiag settle = SettleComputeSubmission(cull_cmds_[slot],
                                                                cull_queue_,
                                                                cull_submit_tokens_[slot],
                                                                true);
-        if(::hgl::render::vulkan::FrameSubmitStatus::Ok!=settle.status
-           && ::hgl::render::vulkan::FrameSubmitStatus::Already!=settle.status)
+        if(::hgl::vulkan::FrameSubmitStatus::Ok!=settle.status
+           && ::hgl::vulkan::FrameSubmitStatus::Already!=settle.status)
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] cannot settle cull slot={} fence_slot={} submit={}: {}",
                       slot, cull_cmd_fence_slots_[slot],
@@ -5120,17 +5120,17 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::RecordCullDispatchUses(::hgl::render::vulkan::CommandBuffer *cmd,
+    bool GPUCullSystem::RecordCullDispatchUses(::hgl::vulkan::CommandBuffer *cmd,
                                                 const uint32_t pass_index)
     {
         if (!cmd || !buffer_manager_ || pass_index >= kArenaPasses)
             return false;
 
-        const auto req=[&](const BufferHandle &handle,::hgl::render::vulkan::ResourceUsage usage)->bool
+        const auto req=[&](const BufferHandle &handle,::hgl::vulkan::ResourceUsage usage)->bool
         {
             return RequireComputeUse(cmd,buffer_manager_,handle,usage).Ok();
         };
-        const auto optional=[&](const BufferHandle &handle,const bool enabled,::hgl::render::vulkan::ResourceUsage usage)->bool
+        const auto optional=[&](const BufferHandle &handle,const bool enabled,::hgl::vulkan::ResourceUsage usage)->bool
         {
             if(enabled)
                 return RequireComputeUse(cmd,buffer_manager_,handle,usage).Ok();
@@ -5138,38 +5138,38 @@ namespace hgl::ecs
         };
 
         // cull 写入的输出表（必需）；Indirect 命令表必须经显式 Indirect 类型入口。
-        if(!req(visible_indices_handle_,::hgl::render::vulkan::ResourceUsage::Write)
-         || !RequireComputeIndirectUse(cmd,buffer_manager_,indirect_commands_handle_,::hgl::render::vulkan::ResourceUsage::Write).Ok()
-         || !req(draw_count_handle_,::hgl::render::vulkan::ResourceUsage::Write)
-         || !req(l2w_out_handle_,::hgl::render::vulkan::ResourceUsage::Write)
-         || !req(cmds_out_handle_,::hgl::render::vulkan::ResourceUsage::Write)
-         || !req(mtl_out_handle_,::hgl::render::vulkan::ResourceUsage::Write)
-         || !req(bone_offset_out_handle_,::hgl::render::vulkan::ResourceUsage::Write)
-         || !req(batch_counter_handle_,::hgl::render::vulkan::ResourceUsage::Write))
+        if(!req(visible_indices_handle_,::hgl::vulkan::ResourceUsage::Write)
+         || !RequireComputeIndirectUse(cmd,buffer_manager_,indirect_commands_handle_,::hgl::vulkan::ResourceUsage::Write).Ok()
+         || !req(draw_count_handle_,::hgl::vulkan::ResourceUsage::Write)
+         || !req(l2w_out_handle_,::hgl::vulkan::ResourceUsage::Write)
+         || !req(cmds_out_handle_,::hgl::vulkan::ResourceUsage::Write)
+         || !req(mtl_out_handle_,::hgl::vulkan::ResourceUsage::Write)
+         || !req(bone_offset_out_handle_,::hgl::vulkan::ResourceUsage::Write)
+         || !req(batch_counter_handle_,::hgl::vulkan::ResourceUsage::Write))
             return false;
 
         // Model-batch command/counter headers are always written (including a
         // verifiable empty result); full decision/proxy tables are on-demand.
-        if (!req(model_batch_command_handle_, ::hgl::render::vulkan::ResourceUsage::Write)
-         || !req(model_batch_counter_handle_, ::hgl::render::vulkan::ResourceUsage::Write))
+        if (!req(model_batch_command_handle_, ::hgl::vulkan::ResourceUsage::Write)
+         || !req(model_batch_counter_handle_, ::hgl::vulkan::ResourceUsage::Write))
             return false;
         if (model_batch_classify_requests_[0].GetCount() > 0
-         && (!req(model_batch_decision_handle_, ::hgl::render::vulkan::ResourceUsage::Write)
-          || !req(model_batch_row_handle_, ::hgl::render::vulkan::ResourceUsage::Write)))
+         && (!req(model_batch_decision_handle_, ::hgl::vulkan::ResourceUsage::Write)
+          || !req(model_batch_row_handle_, ::hgl::vulkan::ResourceUsage::Write)))
             return false;
 
         // Cluster meshlet 输出仅在对应缓冲启用时必需；未启用时光荣跳过。
-        if(!optional(meshlet_work_item_handle_,meshlet_work_item_buffer_!=nullptr,::hgl::render::vulkan::ResourceUsage::Write)
-         || !optional(meshlet_work_item_count_handle_,meshlet_work_item_count_buffer_!=nullptr,::hgl::render::vulkan::ResourceUsage::Write)
-         || !optional(late_meshlet_work_item_handle_,late_meshlet_work_item_buffer_!=nullptr,::hgl::render::vulkan::ResourceUsage::Write)
-         || !optional(late_meshlet_work_item_count_handle_,late_meshlet_work_item_count_buffer_!=nullptr,::hgl::render::vulkan::ResourceUsage::Write))
+        if(!optional(meshlet_work_item_handle_,meshlet_work_item_buffer_!=nullptr,::hgl::vulkan::ResourceUsage::Write)
+         || !optional(meshlet_work_item_count_handle_,meshlet_work_item_count_buffer_!=nullptr,::hgl::vulkan::ResourceUsage::Write)
+         || !optional(late_meshlet_work_item_handle_,late_meshlet_work_item_buffer_!=nullptr,::hgl::vulkan::ResourceUsage::Write)
+         || !optional(late_meshlet_work_item_count_handle_,late_meshlet_work_item_count_buffer_!=nullptr,::hgl::vulkan::ResourceUsage::Write))
             return false;
 
         // cull 读取的输入表（必需）。
-        if(!req(batch_tag_handle_,::hgl::render::vulkan::ResourceUsage::Read)
-         || !req(batch_info_handle_,::hgl::render::vulkan::ResourceUsage::Read)
-         || !req(custom_data_out_handle_,::hgl::render::vulkan::ResourceUsage::Read)
-         || !req(expansion_arena_handle_,::hgl::render::vulkan::ResourceUsage::Read))
+        if(!req(batch_tag_handle_,::hgl::vulkan::ResourceUsage::Read)
+         || !req(batch_info_handle_,::hgl::vulkan::ResourceUsage::Read)
+         || !req(custom_data_out_handle_,::hgl::vulkan::ResourceUsage::Read)
+         || !req(expansion_arena_handle_,::hgl::vulkan::ResourceUsage::Read))
             return false;
 
         // 显式受管批次矩阵缓冲由 shader 经 BDA 读取；数组按实体稀疏存放，
@@ -5178,18 +5178,18 @@ namespace hgl::ecs
         for (int i = 0; i < model_batch_external_handles_[pass_index].GetCount(); ++i)
         {
             const BufferHandle &external = model_batch_external_handles_[pass_index][i];
-            if (external.IsValid() && !req(external, ::hgl::render::vulkan::ResourceUsage::Read))
+            if (external.IsValid() && !req(external, ::hgl::vulkan::ResourceUsage::Read))
                 return false;
         }
 
         // 深度遮挡测试按帧读 HZB Mip 链；HZB 缓冲未初始化（功能关闭）时才允许跳过。
-        if(!optional(hzb_depth_handle_,hzb_depth_buffer_!=nullptr,::hgl::render::vulkan::ResourceUsage::Read))
+        if(!optional(hzb_depth_handle_,hzb_depth_buffer_!=nullptr,::hgl::vulkan::ResourceUsage::Read))
             return false;
 
         return true;
     }
 
-    bool GPUCullSystem::RecordInlineMainCull(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+    bool GPUCullSystem::RecordInlineMainCull(::hgl::vulkan::RenderCmdBuffer *cmd,
                                              const CullPhaseMode phase_mode)
     {
         if(!cmd || !cmd->IsBegin())
@@ -5247,10 +5247,10 @@ namespace hgl::ecs
             return false;
         }
         if(!custom_data_out_seeded_ && custom_data_out_buffer_
-           && !RequireComputeUse(cmd,buffer_manager_,custom_data_out_handle_,::hgl::render::vulkan::ResourceUsage::Write).Ok())
+           && !RequireComputeUse(cmd,buffer_manager_,custom_data_out_handle_,::hgl::vulkan::ResourceUsage::Write).Ok())
             return false;
         if(cull_diagnostic_buffer_
-           && !RequireComputeUse(cmd,buffer_manager_,cull_diagnostic_handle_,::hgl::render::vulkan::ResourceUsage::Write).Ok())
+           && !RequireComputeUse(cmd,buffer_manager_,cull_diagnostic_handle_,::hgl::vulkan::ResourceUsage::Write).Ok())
             return false;
 
         // 诊断 flags 由 RenderFrameSync 的 `Update()` 每帧先清零并按活动 run 设置；
@@ -5336,7 +5336,7 @@ namespace hgl::ecs
                                       command_offset,command_bytes);
         }
 
-        ::hgl::render::vulkan::Buffer *work_item_count_buffer =
+        ::hgl::vulkan::Buffer *work_item_count_buffer =
             output_stream == CullOutputStream::MainLate
                 ? late_meshlet_work_item_count_buffer_
                 : meshlet_work_item_count_buffer_;
@@ -5526,10 +5526,10 @@ namespace hgl::ecs
         const VkQueue queue = device_->GetGraphicsQueue();
         const uint64_t world_id = context_->Runner().GetRenderDiagnosticWorldID();
 
-        auto publish = [&](const uint64_t capture_id,::hgl::render::vulkan::Buffer *buffer,uint64_t &serial)
+        auto publish = [&](const uint64_t capture_id,::hgl::vulkan::Buffer *buffer,uint64_t &serial)
         {
             if(capture_id && buffer)
-                ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(
+                ::hgl::vulkan::DebugCaptureQueue::ProcessBuffer(
                     capture_id,buffer,++serial,queue,submission_succeeded,world_id,frame_serial);
         };
 
@@ -5554,7 +5554,7 @@ namespace hgl::ecs
 
         // L2W 展开段矩阵表：指针每帧由 WriteModelExpansionArena 取得，注册只做一次。
         if(!l2w_data_capture_id_ && l2w_data_buffer_)
-            l2w_data_capture_id_ = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+            l2w_data_capture_id_ = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                 l2w_data_buffer_, "ECS.LocalToWorld");
         publish(l2w_data_capture_id_,l2w_data_buffer_,l2w_data_capture_serial_);
 #else
@@ -5610,7 +5610,7 @@ namespace hgl::ecs
 
         // 命令缓冲按帧槽取用（T3g：环一次建好，这里只重录——旧版每帧 Create 是泄漏）
         const uint32_t batch_slot = frame_slot % kCullSubmissionSlots;
-        ::hgl::render::vulkan::ComputeCmdBuffer *cmd = cull_cmds_[batch_slot];
+        ::hgl::vulkan::ComputeCmdBuffer *cmd = cull_cmds_[batch_slot];
         if (!cmd) return;
 
         // Frame-slot reuse must wait for the submission that last used this exact cmd.
@@ -5622,7 +5622,7 @@ namespace hgl::ecs
                       cull_cmd_fence_slots_[batch_slot]);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"frame_unavailable");
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"frame_unavailable");
 #endif
             return;
         }
@@ -5791,7 +5791,7 @@ namespace hgl::ecs
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
 #endif
             return;
         }
@@ -5914,7 +5914,7 @@ namespace hgl::ecs
         if (!custom_data_out_seeded_ && !custom_data_out_seed_pending_ && custom_data_out_buffer_)
         {
             const VkDeviceSize custom_rows_bytes = CullCustomRowsBytes();
-            if(!RequireComputeUse(cmd,buffer_manager_,custom_data_out_handle_,::hgl::render::vulkan::ResourceUsage::Write).Ok())
+            if(!RequireComputeUse(cmd,buffer_manager_,custom_data_out_handle_,::hgl::vulkan::ResourceUsage::Write).Ok())
             {
                 MLogErrorF(ECSCull,"[GPUCullSystem] shadow custom-data seed use rejected");
             }
@@ -5954,21 +5954,21 @@ namespace hgl::ecs
             static bool s_shadowcull_point_registered=false;
             if(!s_shadowcull_point_registered)
             {
-                ::hgl::render::vulkan::DebugSnapshotQueue::PointCapability capability{};
+                ::hgl::vulkan::DebugSnapshotQueue::PointCapability capability{};
                 ::snprintf(capability.pass,sizeof(capability.pass),"%s","ShadowCull");
                 capability.before_supported=true;
                 capability.after_supported=true;
-                capability.pass_type=::hgl::render::vulkan::DebugSnapshotQueue::PassType::Compute;
-                capability.pass_source=::hgl::render::vulkan::DebugSnapshotQueue::PassSource::Independent;
+                capability.pass_type=::hgl::vulkan::DebugSnapshotQueue::PassType::Compute;
+                capability.pass_source=::hgl::vulkan::DebugSnapshotQueue::PassSource::Independent;
                 capability.owner_world=0;
-                ::hgl::render::vulkan::DebugSnapshotQueue::RegisterPoint(capability);
+                ::hgl::vulkan::DebugSnapshotQueue::RegisterPoint(capability);
                 s_shadowcull_point_registered=true;
             }
         }
 
         // P3：独立 ShadowCull 嵌套帧作用域——复用 runner 已 PrepareFrame 的 world/epoch/serial。
         // 无活跃请求或 DebugBridge 关闭时返回 0，边界钩子随之空转（零 GPU 工作）。
-        const uint64_t snapshot_token = ::hgl::render::vulkan::DebugSnapshotGPU::BeginFrame(
+        const uint64_t snapshot_token = ::hgl::vulkan::DebugSnapshotGPU::BeginFrame(
             context_->Runner().GetRenderDiagnosticWorldID(),
             context_->Runner().GetCaptureEpochID(),
             context_->Runner().FrameCache().frame_serial,
@@ -5976,7 +5976,7 @@ namespace hgl::ecs
 #endif
 
 #if ULRE_ENABLE_PROFILING
-        ::hgl::render::vulkan::GpuQueryProfiler *query_profiler = ::hgl::render::vulkan::GpuQueryProfiler::GetActive();
+        ::hgl::vulkan::GpuQueryProfiler *query_profiler = ::hgl::vulkan::GpuQueryProfiler::GetActive();
         if(query_profiler)
             query_profiler->PassBegin(*cmd,"ShadowCull",0,0);
 #endif
@@ -6000,7 +6000,7 @@ namespace hgl::ecs
             EntityGPUTable::ComputeWorkGroupCount(entity_count, kWorkGroupSize);
         // P3：independent before_dispatch 边界——明确标记的 dispatch 前（清零/准备可能已执行）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
+        ::hgl::vulkan::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
 #endif
         if (group_count > 0u)
             cmd->Dispatch(group_count, 1, 1);
@@ -6017,7 +6017,7 @@ namespace hgl::ecs
 
         // P3：independent after_dispatch 边界——同次 dispatch 及必要写入依赖之后、End/Submit 之前。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::DebugSnapshotGPU::RecordIndependentAfter(cmd,"ShadowCull",0);
+        ::hgl::vulkan::DebugSnapshotGPU::RecordIndependentAfter(cmd,"ShadowCull",0);
 #endif
 
 #if ULRE_ENABLE_PROFILING
@@ -6026,20 +6026,20 @@ namespace hgl::ecs
 #endif
 
         // ── HZB 压缩派发 ────────────────
-        ::hgl::render::vulkan::IRenderTarget *pass_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
+        ::hgl::vulkan::IRenderTarget *pass_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
         const bool is_main_pass = context_
                                && !context_->Runner().PassScope().IsShadowPass()
                                && pass_target && pass_target->IsSwapchain();
 #if ULRE_ENABLE_DEBUG_BRIDGE
         bool hzb_diagnostic_dispatch = false;
-        const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && ::hgl::render::vulkan::DebugCaptureQueue::HasQueued(hzb_capture_id_);
+        const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && ::hgl::vulkan::DebugCaptureQueue::HasQueued(hzb_capture_id_);
         const bool need_hzb = is_main_pass && has_capture_req;
         if (need_hzb && EnsureHZBResources())
         {
             if (!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
             {
                 if (has_capture_req)
-                    ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_pipeline_unavailable");
+                    ::hgl::vulkan::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_pipeline_unavailable");
             }
             else
             {
@@ -6057,7 +6057,7 @@ namespace hgl::ecs
                     if (dispatched)
                         hzb_diagnostic_dispatch = true;
                     else
-                        ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_dispatch_unavailable");
+                        ::hgl::vulkan::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_dispatch_unavailable");
                 }
             }
         }
@@ -6076,8 +6076,8 @@ namespace hgl::ecs
             bone_offset_out_seed_pending_ = false;
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
-            ::hgl::render::vulkan::DebugSnapshotGPU::OnRecordAborted(snapshot_token);
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            ::hgl::vulkan::DebugSnapshotGPU::OnRecordAborted(snapshot_token);
 #endif
             return;
         }
@@ -6085,20 +6085,20 @@ namespace hgl::ecs
         // 提交即返回（T3g：删 WaitLastSubmitFence——旧版每帧同步等待 = 流水线自杀；
         // 生产路径不需要 CPU 侧知道结果，接管 guard 用 dispatch_count_ 纯 CPU 判据）
         const uint32_t submit_fence_slot=cull_queue_->GetCurrentFenceIndex();
-        const ::hgl::render::vulkan::SubmitResult submit_result =
+        const ::hgl::vulkan::SubmitResult submit_result =
             cull_queue_->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
         if(!submit_result.IsSubmitted())
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] command buffer submit not accepted status={} reason={} frame={} slot={} cmd={:p} dispatch_count={}",
-                      ::hgl::render::vulkan::SubmitStatusName(submit_result.status),
+                      ::hgl::vulkan::SubmitStatusName(submit_result.status),
                       submit_result.reason ? submit_result.reason : "-",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
                       static_cast<unsigned long long>(dispatch_count_));
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
-                ::hgl::render::vulkan::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
-            ::hgl::render::vulkan::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
-            ::hgl::render::vulkan::DebugSnapshotGPU::EndFrame(snapshot_token);
+                ::hgl::vulkan::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            ::hgl::vulkan::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
+            ::hgl::vulkan::DebugSnapshotGPU::EndFrame(snapshot_token);
 #endif
             if(submit_result.IsDeterministicNotSubmitted())
             {
@@ -6106,7 +6106,7 @@ namespace hgl::ecs
                 // 本次一次性种子 pending 撤销，下一帧重做。
                 cmd->RequestUseDiscard("cull-submit-failed");
                 cmd->ConfirmUseDiscard("cull-submit-failed");
-                cull_submit_tokens_[batch_slot] = ::hgl::render::vulkan::GpuSubmissionToken{};
+                cull_submit_tokens_[batch_slot] = ::hgl::vulkan::GpuSubmissionToken{};
                 cull_cmd_submitted_[batch_slot] = false;
                 custom_data_out_seed_pending_ = false;
                 bone_offset_out_seed_pending_ = false;
@@ -6118,11 +6118,11 @@ namespace hgl::ecs
                 cull_submission_unknown_ = true;
                 cull_cmd_submitted_[batch_slot] = true;
                 cull_cmd_fence_slots_[batch_slot] = submit_fence_slot;
-                cull_submit_tokens_[batch_slot] = ::hgl::render::vulkan::GpuSubmissionToken{};
+                cull_submit_tokens_[batch_slot] = ::hgl::vulkan::GpuSubmissionToken{};
             }
             return;
         }
-        const ::hgl::render::vulkan::GpuSubmissionToken cull_token = submit_result.token;
+        const ::hgl::vulkan::GpuSubmissionToken cull_token = submit_result.token;
         cull_cmd_fence_slots_[batch_slot]=submit_fence_slot;
         cull_cmd_submitted_[batch_slot]=true;
         // rh6-compute：保存提交凭据。槽位复用（WaitForCullSlot）时用它向 use set
@@ -6142,10 +6142,10 @@ namespace hgl::ecs
         }
         // P3：独立 ShadowCull 提交证据绑定 + 嵌套作用域收口（外层帧上下文由 runner 统一收口）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true,&cull_token);
-        ::hgl::render::vulkan::DebugSnapshotGPU::EndFrame(snapshot_token);
+        ::hgl::vulkan::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true,&cull_token);
+        ::hgl::vulkan::DebugSnapshotGPU::EndFrame(snapshot_token);
         if (hzb_diagnostic_dispatch)
-            ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(hzb_capture_id_, hzb_depth_buffer_,
+            ::hgl::vulkan::DebugCaptureQueue::ProcessBuffer(hzb_capture_id_, hzb_depth_buffer_,
                                                     ++hzb_capture_serial_,
                                                     static_cast<VkQueue>(*cull_queue_), true,
                                                     context_->Runner().GetRenderDiagnosticWorldID(),
@@ -6284,7 +6284,7 @@ namespace hgl::ecs
             ValueArray<uint32_t> counters;
             counters.Resize(static_cast<int>(total_counter_bytes / sizeof(uint32_t)));
 
-            if (::hgl::render::vulkan::ReadbackBuffer(batch_counter_buffer_, 0, total_counter_bytes, counters.GetData()))
+            if (::hgl::vulkan::ReadbackBuffer(batch_counter_buffer_, 0, total_counter_bytes, counters.GetData()))
             {
                 for (uint32_t s = 0; s < kCullSubmissionSlots; ++s)
                 {
@@ -6343,7 +6343,7 @@ namespace hgl::ecs
             MLogInfoF(ECSCull,"[GPUCullSystem] BatchInfo readback begin: offset={} bytes={}",
                       slot_info_offset, slot_info_bytes);
             const bool info_readback_ok =
-                ::hgl::render::vulkan::ReadbackBuffer(batch_info_buffer_, slot_info_offset, slot_info_bytes, infos.GetData());
+                ::hgl::vulkan::ReadbackBuffer(batch_info_buffer_, slot_info_offset, slot_info_bytes, infos.GetData());
 
             if (info_readback_ok)
             {
@@ -6384,7 +6384,7 @@ namespace hgl::ecs
             }
 
             const bool tag_readback_ok =
-                ::hgl::render::vulkan::ReadbackBuffer(batch_tag_buffer_, slot_tag_offset, slot_tag_bytes, tags.GetData());
+                ::hgl::vulkan::ReadbackBuffer(batch_tag_buffer_, slot_tag_offset, slot_tag_bytes, tags.GetData());
 
             if (tag_readback_ok)
             {
@@ -6430,7 +6430,7 @@ namespace hgl::ecs
         {
             constexpr uint32_t kDumpCmds = 8;
             VkDrawMeshTasksIndirectCommandEXT cmds[kDumpCmds] = {};
-            if (::hgl::render::vulkan::ReadbackBuffer(device_, buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_), 0,
+            if (::hgl::vulkan::ReadbackBuffer(device_, buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_), 0,
                                       sizeof(cmds), cmds))
             {
                 for (uint32_t i = 0; i < kDumpCmds; ++i)

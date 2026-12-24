@@ -37,7 +37,7 @@ using namespace hgl::mtl;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
@@ -441,8 +441,8 @@ int main()
     for (const RenderCase &c : cases)
         RunCase(fx, c);
 
-    const ::hgl::render::vulkan::DeviceCloseReport prepared = app.PrepareClose();
-    Check(prepared.IsTerminalSuccess() || prepared.status == ::hgl::render::vulkan::DeviceCloseStatus::GatePrepared, "PrepareClose");
+    const ::hgl::vulkan::DeviceCloseReport prepared = app.PrepareClose();
+    Check(prepared.IsTerminalSuccess() || prepared.status == ::hgl::vulkan::DeviceCloseStatus::GatePrepared, "PrepareClose");
     if (fx.host)
     {
         AnsiString reason;
@@ -452,7 +452,7 @@ int main()
         delete fx.host;
         fx.host = nullptr;
     }
-    const ::hgl::render::vulkan::DeviceCloseReport report = app.Close();
+    const ::hgl::vulkan::DeviceCloseReport report = app.Close();
     if (!Check(report.IsTerminalSuccess(), "app close terminal"))
         GLogError(u8"[MipStreamRenderGPU] close failed: %s", report.reason.c_str());
     if (g_failed == 0)

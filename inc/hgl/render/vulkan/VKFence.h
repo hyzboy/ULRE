@@ -5,7 +5,7 @@
 #include<hgl/object/Object.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * Fence - Vulkan栅栏对象的RAII包装
@@ -62,5 +62,5 @@ public:
 
 };//class Fence
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_VULKAN_GRAPH_FENCE_INCLUDE

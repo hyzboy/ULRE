@@ -4,7 +4,7 @@
 #include<hgl/render/vulkan/VkContractAliases.h>
 #endif
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 // Out-of-line destructor: provides the symbol expected by stale OBJ files compiled
 // before VKBuffer.h switched to ~Buffer() = default.  Cleanup is in BufferOwner.
@@ -148,4 +148,4 @@ bool Buffer::Write(const void *ptr)
     return ok;
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

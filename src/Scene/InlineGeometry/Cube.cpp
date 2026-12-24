@@ -152,7 +152,7 @@ namespace hgl::scene::inline_geometry
             return nullptr;
 
         // 5. 根据索引类型获取索引访问器
-        const ::hgl::render::vulkan::IndexType index_type = pc->GetIndexType();
+        const ::hgl::vulkan::IndexType index_type = pc->GetIndexType();
         uint8_t  *idx8  = nullptr;
         uint16_t *idx16 = nullptr;
         uint32_t *idx32 = nullptr;
@@ -224,7 +224,7 @@ namespace hgl::scene::inline_geometry
                 builder, cci, base_vertex, i8, i16, i32);
         };
 
-        if (index_type == ::hgl::render::vulkan::IndexType::U32) {
+        if (index_type == ::hgl::vulkan::IndexType::U32) {
             auto idx_accessor = pc->GetIndexAccessor<uint32>();
             auto *i32 = idx_accessor.Get() ? idx_accessor.Get()->Get() : nullptr;
             if(!i32)

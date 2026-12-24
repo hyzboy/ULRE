@@ -84,7 +84,7 @@ namespace hgl::app
                 result = -1;
 
                 // Init 可能已创建部分资源：显式走一次仲裁，避免析构器 abort。
-                const ::hgl::render::vulkan::DeviceCloseReport init_close = app->Close();
+                const ::hgl::vulkan::DeviceCloseReport init_close = app->Close();
                 if(!init_close.IsTerminalSuccess())
                 {
                     MLogErrorF(ECSCore,"[RunFramework] init failure close not terminal; host retained: {}",
@@ -132,18 +132,18 @@ namespace hgl::app
                     UnbindAppExitTarget(wo);
 
                     // Keep host resources alive until work-object dependents have retired.
-                    const ::hgl::render::vulkan::DeviceCloseReport prepared = app->PrepareClose();
-                    if (prepared.status != ::hgl::render::vulkan::DeviceCloseStatus::GatePrepared
+                    const ::hgl::vulkan::DeviceCloseReport prepared = app->PrepareClose();
+                    if (prepared.status != ::hgl::vulkan::DeviceCloseStatus::GatePrepared
                         && !prepared.IsTerminalSuccess())
                     {
                         // Blocked/Error 都意味着「未销毁任何东西」：保留宿主与整棵依赖树，
                         // 向上传播可判定的状态，而不是用 abort 把未证明的资源拆掉。
                         MLogErrorF(ECSCore,"[RunFramework] close preparation not terminal ({}); host and owned trees retained (leak_and_report): {}",
-                                  ::hgl::render::vulkan::DeviceCloseStatusName(prepared.status),
+                                  ::hgl::vulkan::DeviceCloseStatusName(prepared.status),
                                   prepared.ToString().c_str());
                         wo.Discard();
                         app_holder.Discard();
-                        return prepared.status == ::hgl::render::vulkan::DeviceCloseStatus::Blocked ? -4 : -5;
+                        return prepared.status == ::hgl::vulkan::DeviceCloseStatus::Blocked ? -4 : -5;
                     }
 
                     // 设备已证明静默：先做显式作用域收尾（子世界/外部树），再让 WorkObject 析构。
@@ -168,11 +168,11 @@ namespace hgl::app
                 }//inner scope: wo destroyed here, before app->Close()
             }
 
-            const ::hgl::render::vulkan::DeviceCloseReport close_report=app->Close();
+            const ::hgl::vulkan::DeviceCloseReport close_report=app->Close();
             if(!close_report.IsTerminalSuccess())
             {
                 MLogErrorF(ECSCore,"[RunFramework] close not terminal ({}); host retained (leak_and_report): {}",
-                          ::hgl::render::vulkan::DeviceCloseStatusName(close_report.status),
+                          ::hgl::vulkan::DeviceCloseStatusName(close_report.status),
                           close_report.ToString().c_str());
                 if(result==0)
                     result=-3;

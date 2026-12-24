@@ -97,12 +97,12 @@ namespace hgl::ecs
         // BDA：viewport 数据自 S2 起经 global_addresses.addr_viewport 解引用（单份 buffer ⇒
         // 全帧槽同址），不再吃 Scene 集绑定 ⇒ 必须以带 SHADER_DEVICE_ADDRESS usage 的方式创建
         //（只有 CreateSSBO 带该 usage）。
-        auto *buf = bm->CreateSSBO("ViewportInfoUBO", ::hgl::render::vulkan::StructView<::hgl::render::ViewportInfo>::GetSize());
+        auto *buf = bm->CreateSSBO("ViewportInfoUBO", ::hgl::vulkan::StructView<::hgl::render::ViewportInfo>::GetSize());
         if (!buf)
             return;
 
-        buf->SetUpdateClass(::hgl::render::vulkan::BufferUpdateClass::CriticalPerFrame);
-        viewport_ubo = ::hgl::render::vulkan::StructView<::hgl::render::ViewportInfo>::Create(buf, false);
+        buf->SetUpdateClass(::hgl::vulkan::BufferUpdateClass::CriticalPerFrame);
+        viewport_ubo = ::hgl::vulkan::StructView<::hgl::render::ViewportInfo>::Create(buf, false);
         if (!viewport_ubo)
             return;
 
@@ -238,8 +238,8 @@ namespace hgl::ecs
     }
 
     uint32_t RenderSceneUBOSystem::RegisterTextureResource(const std::string &resource_id,
-                                                                    ::hgl::render::vulkan::Texture *tex,
-                                                                    ::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)
+                                                                    ::hgl::vulkan::Texture *tex,
+                                                                    ::hgl::vulkan::BindlessTextureManager *bindless_mgr)
     {
         if (!tex || !bindless_mgr)
             return 0;
@@ -278,7 +278,7 @@ namespace hgl::ecs
         SyncBindingsForCurrentCommand();
     }
 
-    void RenderSceneUBOSystem::RenderCommand(::hgl::render::vulkan::RenderCmdBuffer *cmd, float /*deltaTime*/)
+    void RenderSceneUBOSystem::RenderCommand(::hgl::vulkan::RenderCmdBuffer *cmd, float /*deltaTime*/)
     {
         // Critical for RenderDrawOnly path: Update() is not called there.
         SyncBindingsForCurrentCommand();

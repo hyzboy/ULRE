@@ -15,7 +15,7 @@
 #include<cstdio>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 namespace
 {
@@ -1065,4 +1065,4 @@ AnsiString FrameDebugger::TraceEntityPipelineJSON(const char *name_or_id,
         {"reason",snap.trace_sample_truncated?"trace_samples_truncated":"entity_not_sampled"}};
     return debug_bridge::DebugJsonToText(unknown);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

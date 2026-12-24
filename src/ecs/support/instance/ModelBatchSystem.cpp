@@ -55,14 +55,14 @@ namespace hgl::ecs
              || source.topology_generation == 0u || !source.producer_completion.IsValid()
              || (source.byte_offset % 16u) != 0u)
                 return false;
-            ::hgl::render::vulkan::Device *device = graphics->GetDevice();
+            ::hgl::vulkan::Device *device = graphics->GetDevice();
             scene::BufferManager *manager = graphics->GetBufferManager();
             if (!device || !manager)
                 return false;
-            ::hgl::render::vulkan::BufferBorrow borrow = manager->BorrowDeviceBuffer(source.buffer);
+            ::hgl::vulkan::BufferBorrow borrow = manager->BorrowDeviceBuffer(source.buffer);
             if (!borrow)
                 return false;
-            ::hgl::render::vulkan::Buffer *buffer = static_cast<::hgl::render::vulkan::Buffer *>(borrow.Get());
+            ::hgl::vulkan::Buffer *buffer = static_cast<::hgl::vulkan::Buffer *>(borrow.Get());
             if (!buffer)
                 return false;
             const uint64_t required_bytes = static_cast<uint64_t>(source.instance_count) * 64ull;
@@ -758,7 +758,7 @@ namespace hgl::ecs
             // ownership from the frozen outer observer snapshot/owner. Never use
             // "last active camera" or a stale previous-frame slot decision.
             scene::GraphicsContext *shadow_graphics = context->Environment().GetGraphicsContext();
-            ::hgl::render::vulkan::Device *shadow_device = shadow_graphics ? shadow_graphics->GetDevice() : nullptr;
+            ::hgl::vulkan::Device *shadow_device = shadow_graphics ? shadow_graphics->GetDevice() : nullptr;
             InstanceRenderPipeline *shadow_pipeline =
                 dynamic_cast<InstanceRenderPipeline *>(GetPipeline(context));
             const uint32_t light_camera_slot = pass_scope.GetCameraSlot();
@@ -1141,7 +1141,7 @@ namespace hgl::ecs
         }
 
         scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
-        ::hgl::render::vulkan::Device *device = graphics ? graphics->GetDevice() : nullptr;
+        ::hgl::vulkan::Device *device = graphics ? graphics->GetDevice() : nullptr;
         const CameraSystem *camera_system = context->GetSystem<CameraSystem>().get();
         const CameraComponent *camera = camera_system ? camera_system->ResolveActiveCamera() : nullptr;
         auto *rt = context->Environment().GetRenderTarget();
@@ -1621,13 +1621,13 @@ namespace hgl::ecs
                             }
                             if (framing_ok)
                             {
-                                const ::hgl::render::vulkan::BufferUsageFlags usage =
-                                    ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
-                                    | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
-                                ::hgl::render::vulkan::ObjectNameBuilder name_builder("ModelBatchAutoViewMeta");
+                                const ::hgl::vulkan::BufferUsageFlags usage =
+                                    ::hgl::vulkan::BufferUsageFlagBits::eStorageBuffer
+                                    | ::hgl::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
+                                ::hgl::vulkan::ObjectNameBuilder name_builder("ModelBatchAutoViewMeta");
                                 BufferHandle handle = buffer_manager->CreateDeviceBuffer(
                                     name_builder, usage, VkDeviceSize(total_bytes), meta_bytes.GetData(),
-                                    ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
+                                    ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive);
                                 const uint64_t addr = handle.IsValid()
                                     ? buffer_manager->GetDeviceBufferAddressAligned16(handle).Resolve() : 0u;
                                 if (handle.IsValid() && addr != 0u)

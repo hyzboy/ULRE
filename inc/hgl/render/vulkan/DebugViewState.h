@@ -3,7 +3,7 @@
 #include<hgl/type/String.h>
 #include<hgl/render/contracts/DebugViewMode.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /// 单条跳过原因的有界统计；文本由 DebugViewState 自有存储。
     struct DebugViewSkipReason

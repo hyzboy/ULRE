@@ -39,7 +39,7 @@ namespace hgl
         struct TargetPassRequest
         {
             /// 本 pass 渲染目标（必填）
-            ::hgl::render::vulkan::IRenderTarget *target = nullptr;
+            ::hgl::vulkan::IRenderTarget *target = nullptr;
 
             /// 清屏色覆盖。use_target_clear 为真（默认）时忽略本字段，
             /// 采用 target 上声明的值（RenderTargetDesc::clear_color / SetClearColor）

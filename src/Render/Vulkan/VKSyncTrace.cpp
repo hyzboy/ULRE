@@ -6,7 +6,7 @@
 #include<cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {
@@ -859,4 +859,4 @@ namespace hgl::render::vulkan
         text += AnsiString::numberOf(static_cast<uint64_t>(LatestCaptureId()));
         return text;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

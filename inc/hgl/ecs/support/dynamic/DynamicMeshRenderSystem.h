@@ -19,6 +19,6 @@ namespace hgl::ecs
         explicit DynamicMeshRenderSystem(const AnsiString &name = "DynamicMeshRenderSystem");
         RenderPipelineBase *GetPipeline(ECSContext *context) override;
     private:
-        void OnRender(RenderPipelineBase *pipeline, hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        void OnRender(RenderPipelineBase *pipeline, hgl::vulkan::RenderCmdBuffer *cmd) override;
     };
 }

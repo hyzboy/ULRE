@@ -22,7 +22,7 @@
 namespace hgl::scene{
 
 // 头里的哨兵必须与行池的 InvalidRowID 同值，否则退休记录的守卫会与 ~Geometry() 错位。
-static_assert(kGeometryRetireInvalidRow == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID,
+static_assert(kGeometryRetireInvalidRow == ::hgl::vulkan::ActiveRowPool::InvalidRowID,
               "kGeometryRetireInvalidRow must match ActiveRowPool::InvalidRowID");
 
 Geometry::Geometry(const AnsiString &pn,GeometryData *pd)
@@ -311,12 +311,12 @@ Geometry::~Geometry()
 
     if (skin_joints_buffer)
     {
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(skin_joints_buffer);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(skin_joints_buffer);
         skin_joints_buffer = nullptr;
     }
     if (skin_weights_buffer)
     {
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(skin_weights_buffer);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(skin_weights_buffer);
         skin_weights_buffer = nullptr;
     }
 }
@@ -440,7 +440,7 @@ bool Geometry::PinPoolRowsUntilProven(const char *reason)
         if (0 == count)
             return;
 
-        if (::hgl::render::vulkan::ArenaRangePool *range = mesh_draw_params_pool->GetRangePool(type))
+        if (::hgl::vulkan::ArenaRangePool *range = mesh_draw_params_pool->GetRangePool(type))
         {
             if (nullptr == range->GetRetireGate())
             {
@@ -457,7 +457,7 @@ bool Geometry::PinPoolRowsUntilProven(const char *reason)
             return;
         }
 
-        ::hgl::render::vulkan::ActiveRowPool* rows = mesh_draw_params_pool->GetPool(type);
+        ::hgl::vulkan::ActiveRowPool* rows = mesh_draw_params_pool->GetPool(type);
         if (nullptr == rows || nullptr == rows->GetRetireGate())
         {
             all_pinned = false;
@@ -480,18 +480,18 @@ bool Geometry::PinPoolRowsUntilProven(const char *reason)
     if (cluster_count != 0 || cluster_group_count != 0
      || cluster_member_count != 0 || cluster_leaf_count != 0)
     {
-        if (cluster_meta_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
+        if (cluster_meta_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, cluster_count);
-        if (cluster_descriptor_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
+        if (cluster_descriptor_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, cluster_count);
-        if (cluster_bounds_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
+        if (cluster_bounds_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, cluster_count);
-        if (cluster_group_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_group_count != 0)
+        if (cluster_group_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_group_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset, cluster_group_count);
-        if (cluster_member_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_member_count != 0)
+        if (cluster_member_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_member_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, cluster_member_count);
     }
-    if (cluster_dgf_block_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_dgf_block_count != 0)
+    if (cluster_dgf_block_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_dgf_block_count != 0)
         pin_range(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, cluster_dgf_block_offset, cluster_dgf_block_count);
 
     if (meshlet_vertex_count != 0)
@@ -545,17 +545,17 @@ void Geometry::ReleaseClusterTables(GlobalSSBOBufferRegistry *pool)
     if (!pool)
         return;
 
-    if (cluster_meta_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
+    if (cluster_meta_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, cluster_count);
-    if (cluster_descriptor_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
+    if (cluster_descriptor_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, cluster_count);
-    if (cluster_bounds_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
+    if (cluster_bounds_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, cluster_count);
-    if (cluster_group_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_group_count != 0)
+    if (cluster_group_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_group_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset, cluster_group_count);
-    if (cluster_member_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_member_count != 0)
+    if (cluster_member_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_member_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, cluster_member_count);
-    if (cluster_dgf_block_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && cluster_dgf_block_count != 0)
+    if (cluster_dgf_block_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && cluster_dgf_block_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, cluster_dgf_block_offset, cluster_dgf_block_count);
 
     cluster_meta_offset = 0;
@@ -638,17 +638,17 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     // 用它们判断会漏掉「申请到一半、后面失败」的情况（池行泄漏 ⇒ 下次重试容量不足）。
     const auto rollback = [&]()
     {
-        if (cluster_meta_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
+        if (cluster_meta_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, count);
-        if (cluster_descriptor_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
+        if (cluster_descriptor_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, count);
-        if (cluster_bounds_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
+        if (cluster_bounds_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, count);
-        if (cluster_group_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
+        if (cluster_group_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset, group_count);
-        if (cluster_member_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
+        if (cluster_member_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, member_count);
-        if (cluster_dgf_block_offset != ::hgl::render::vulkan::ActiveRowPool::InvalidRowID && dgf_count != 0)
+        if (cluster_dgf_block_offset != ::hgl::vulkan::ActiveRowPool::InvalidRowID && dgf_count != 0)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, cluster_dgf_block_offset, dgf_count);
 
         cluster_meta_offset = 0;
@@ -663,27 +663,27 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
 
     cluster_meta_offset = pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterMetaPool, count);
     cluster_descriptor_offset =
-        cluster_meta_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
+        cluster_meta_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::vulkan::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, count);
     cluster_bounds_offset =
-        cluster_descriptor_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
+        cluster_descriptor_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::vulkan::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, count);
     cluster_group_offset =
-        cluster_bounds_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
+        cluster_bounds_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::vulkan::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, group_count);
     cluster_member_offset =
-        cluster_group_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
+        cluster_group_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::vulkan::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, member_count);
     cluster_dgf_block_offset =
-        cluster_member_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
+        cluster_member_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID ? ::hgl::vulkan::ActiveRowPool::InvalidRowID
         : (dgf_count == 0 ? 0u : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, dgf_count));
 
-    if (cluster_meta_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
-        || cluster_descriptor_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
-        || cluster_bounds_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
-        || cluster_group_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
-        || cluster_member_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID
-        || (dgf_count != 0 && cluster_dgf_block_offset == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID))
+    if (cluster_meta_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID
+        || cluster_descriptor_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID
+        || cluster_bounds_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID
+        || cluster_group_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID
+        || cluster_member_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID
+        || (dgf_count != 0 && cluster_dgf_block_offset == ::hgl::vulkan::ActiveRowPool::InvalidRowID))
     {
         rollback();
         MLogErrorF(SceneGeo,"[Geometry] Cluster 池容量不足（cluster={} group={} member={} leaf={} dgf={}）：{}",
@@ -783,26 +783,26 @@ const int Geometry::GetVertexAttribBufferIndex(const ::hgl::render::VertexSemant
     return geometry_data->GetVertexAttribBufferIndex(semantic);
 }
 
-::hgl::render::vulkan::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const int vab_index)const
+::hgl::vulkan::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const int vab_index)const
 {
     return geometry_data->GetVertexAttribBuffer(vab_index);
 }
 
-::hgl::render::vulkan::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const ::hgl::render::VertexSemantic semantic)const
+::hgl::vulkan::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const ::hgl::render::VertexSemantic semantic)const
 {
     return geometry_data->GetVertexAttribBuffer(semantic);
 }
 
 VkBuffer Geometry::GetVkBuffer(const int index)const
 {
-    ::hgl::render::vulkan::VertexAttribBuffer *vab=GetVertexAttribBuffer(index);
+    ::hgl::vulkan::VertexAttribBuffer *vab=GetVertexAttribBuffer(index);
     if(!vab)return(VK_NULL_HANDLE);
     return vab->GetVkBuffer();
 }
 
 VkBuffer Geometry::GetVkBuffer(const ::hgl::render::VertexSemantic semantic)const
 {
-    ::hgl::render::vulkan::VertexAttribBuffer *vab=GetVertexAttribBuffer(semantic);
+    ::hgl::vulkan::VertexAttribBuffer *vab=GetVertexAttribBuffer(semantic);
     if(!vab)return(VK_NULL_HANDLE);
     return vab->GetVkBuffer();
 }
@@ -822,7 +822,7 @@ const GeometryVertexFormat &Geometry::GetGeometryVertexFormat()const
     return geometry_data->GetGeometryVertexFormat();
 }
 
-::hgl::render::vulkan::IndexBuffer *Geometry::GetIBO()const
+::hgl::vulkan::IndexBuffer *Geometry::GetIBO()const
 {
     return geometry_data->GetIBO();
 }
@@ -909,7 +909,7 @@ void Geometry::RollbackMeshDrawParamsRegistration(GlobalSSBOBufferRegistry *pool
     // 状态保持 Unpublished：本次注册从未发布成功，不留「有行号但 GPU 读不到」的第三种情形。
 }
 
-bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, ::hgl::render::vulkan::Device *dev)
+bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, ::hgl::vulkan::Device *dev)
 {
     if (!pool || !dev || !geometry_data)
         return false;

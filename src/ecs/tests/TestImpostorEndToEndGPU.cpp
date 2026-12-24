@@ -48,7 +48,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -166,7 +166,7 @@ namespace
         header.pixel_format.bits[1] = 8u;
         header.pixel_format.bits[2] = 8u;
         header.pixel_format.bits[3] = 8u;
-        header.pixel_format.datatype = static_cast<uint8_t>(hgl::render::vulkan::VulkanBaseType::UNORM);
+        header.pixel_format.datatype = static_cast<uint8_t>(hgl::vulkan::VulkanBaseType::UNORM);
         io::OpenFileOutputStream os(path, io::FileOpenMode::CreateTrunc);
         if (!os)
             return false;

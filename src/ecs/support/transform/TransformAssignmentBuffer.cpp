@@ -31,7 +31,7 @@ namespace hgl::ecs
         // （EnsureBudget 里的死分支）一并删除；随它走的 `LogDeviceBufferSnapshot` 也成了零调用者 ⇒ 同删。
         // 需要时按 GLogInfo 的"budget:"行/设备快照重建即可（本轮不加回）。
 
-        static bool WriteIdentityToL2WSlot0(::hgl::render::vulkan::Buffer *buffer)
+        static bool WriteIdentityToL2WSlot0(::hgl::vulkan::Buffer *buffer)
         {
             if (!buffer)
                 return false;
@@ -47,7 +47,7 @@ namespace hgl::ecs
             if (!gpu->Write(&identity, byte_offset, byte_size))
                 return false;
 
-            ::hgl::render::vulkan::GPUBuffer::DirtyRange range{ byte_offset, byte_size };
+            ::hgl::vulkan::GPUBuffer::DirtyRange range{ byte_offset, byte_size };
             buffer->FlushRanges(&range, 1);
             return true;
         }
@@ -112,8 +112,8 @@ namespace hgl::ecs
             return result;
         }
 
-        static void RebuildTrackedDirtyRanges(::hgl::render::vulkan::GPUBuffer *gpu_buffer,
-                                              const std::vector<::hgl::render::vulkan::GPUBuffer::DirtyRange> &ranges)
+        static void RebuildTrackedDirtyRanges(::hgl::vulkan::GPUBuffer *gpu_buffer,
+                                              const std::vector<::hgl::vulkan::GPUBuffer::DirtyRange> &ranges)
         {
             if (!gpu_buffer || ranges.empty())
                 return;
@@ -133,7 +133,7 @@ namespace hgl::ecs
         , max_dynamic_rows(max_dynamic_rows)
         , transform_buffer_max_count(0)
         , transform_buffer(nullptr)
-        , ring_layout(ring_frames ? ring_frames : ::hgl::render::vulkan::RingLayout::kDefaultRingFrames)
+        , ring_layout(ring_frames ? ring_frames : ::hgl::vulkan::RingLayout::kDefaultRingFrames)
     {
         if (buffer_manager)
         {
@@ -301,7 +301,7 @@ namespace hgl::ecs
             return;
         }
 
-        std::vector<::hgl::render::vulkan::GPUBuffer::DirtyRange> flush_ranges;
+        std::vector<::hgl::vulkan::GPUBuffer::DirtyRange> flush_ranges;
         flush_ranges.reserve(merged_ranges.size());
 
         for (const auto &range : merged_ranges)
@@ -360,7 +360,7 @@ namespace hgl::ecs
         }
         else
         {
-            hgl::render::vulkan::BufferLifecycleAccess::Destroy(transform_buffer); transform_buffer=nullptr;
+            hgl::vulkan::BufferLifecycleAccess::Destroy(transform_buffer); transform_buffer=nullptr;
         }
 
         transform_buffer = nullptr;
@@ -398,7 +398,7 @@ namespace hgl::ecs
         transform_buffer = buffer_manager->CreateSSBO("ECS:LocalToWorld",
                                                       sizeof(math::Matrix4f) * transform_buffer_max_count,
                                                       nullptr,
-                                                      ::hgl::render::vulkan::SharingMode::Exclusive);
+                                                      ::hgl::vulkan::SharingMode::Exclusive);
 
         if (!transform_buffer)
         {

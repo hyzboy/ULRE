@@ -4,7 +4,7 @@
 #include<cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 struct ShaderModuleCreateInfo:public vkstruct_flag<VkShaderModuleCreateInfo,VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO>
 {
 public:
@@ -93,4 +93,4 @@ ShaderModule::~ShaderModule()
     vkDestroyShaderModule(device,stage_create_info->module,nullptr);
     //这里不用删除stage_create_info，材质中会删除的
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

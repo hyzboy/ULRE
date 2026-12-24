@@ -5,7 +5,7 @@
 #include<hgl/type/StrChar.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 namespace
 {
     using namespace hgl::filesystem;
@@ -100,4 +100,4 @@ void SavePipelineCacheData(VkDevice device,VkPipelineCache cache,const VkPhysica
 
     SaveMemoryToFile(fullname,data,size);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

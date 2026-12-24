@@ -130,7 +130,7 @@ void SSBOBufferRegistry::Release()
 
     if (null_row_buffer)
     {
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(null_row_buffer);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(null_row_buffer);
         null_row_buffer = nullptr;
     }
     null_row_address = 0;
@@ -146,7 +146,7 @@ void SSBOBufferRegistry::Release()
         if (buffer_manager)
             buffer_manager->ReleaseByHandle(binding.buffer->GetHandle(), binding.buffer->GetBufferKind(), "ssbo-binding");
         else
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(binding.buffer);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(binding.buffer);
 
         binding.buffer = nullptr;
         binding.element_capacity = 0;
@@ -231,7 +231,7 @@ uint64_t SSBOBufferRegistry::GetMaterialTextureConfigurationZeroRowAddress(
     return pool ? pool->GetZeroRowAddress() : 0;
 }
 
-::hgl::render::vulkan::Buffer *
+::hgl::vulkan::Buffer *
     SSBOBufferRegistry::GetMaterialTextureConfigurationBuffer(
         const MaterialTextureConfigurationAllocation &allocation) const
 {
@@ -283,7 +283,7 @@ uint64_t SSBOBufferRegistry::GetMaterialTextureConfigurationTouchSerial(
     MaterialTextureReferencePool *pool =
         FindMaterialTextureReferencePool(allocation);
     return pool ? pool->GetRowTouchSerial(allocation)
-                : ::hgl::render::vulkan::ActiveRowPool::UnknownTouchSerial;
+                : ::hgl::vulkan::ActiveRowPool::UnknownTouchSerial;
 }
 
 bool SSBOBufferRegistry::RetireMaterialTextureConfigurationByEvidence(
@@ -300,7 +300,7 @@ bool SSBOBufferRegistry::RetireMaterialTextureConfigurationByEvidence(
                 allocation.allocation_generation),
             static_cast<unsigned long long>(
                 pool ? pool->GetRowTouchSerial(allocation)
-                     : ::hgl::render::vulkan::ActiveRowPool::UnknownTouchSerial));
+                     : ::hgl::vulkan::ActiveRowPool::UnknownTouchSerial));
         return false;
     }
     return true;
@@ -354,7 +354,7 @@ bool SSBOBufferRegistry::Touch(const ::hgl::mtl::SSBOAddress &address)
 }
 
 bool SSBOBufferRegistry::RegisterBuffer(const ::hgl::mtl::SSBOAddress &address,
-                                           ::hgl::render::vulkan::Buffer *buffer,
+                                           ::hgl::vulkan::Buffer *buffer,
                                            const uint32_t element_capacity)
 {
     if (!buffer)
@@ -417,7 +417,7 @@ bool SSBOBufferRegistry::ClearDomain(const ::hgl::mtl::SSBOAddress &address)
         if (buffer_manager)
             buffer_manager->ReleaseByHandle(binding.buffer->GetHandle(), binding.buffer->GetBufferKind(), "ssbo-binding");
         else
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(binding.buffer);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(binding.buffer);
     }
 
     binding.element_capacity = 0;

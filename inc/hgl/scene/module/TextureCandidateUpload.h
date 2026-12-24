@@ -6,10 +6,10 @@
 #include<hgl/render/vulkan/VKSubmissionTracker.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class Texture2DArray;
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 namespace hgl::scene
 {
@@ -185,8 +185,8 @@ namespace hgl::scene
         uint64_t total_snapshot_bytes_ = 0;
         TextureCandidateLayout layout_;
         ValueArray<TextureCandidateSubresource> subresources_;
-        hgl::render::vulkan::GpuSubmissionToken submission_token_;
-        hgl::render::vulkan::SubmissionQueryResult last_query_ = hgl::render::vulkan::SubmissionQueryResult::Pending;
+        hgl::vulkan::GpuSubmissionToken submission_token_;
+        hgl::vulkan::SubmissionQueryResult last_query_ = hgl::vulkan::SubmissionQueryResult::Pending;
         bool completion_reported_ = false;
         const char *reason_ = "empty";
 
@@ -200,10 +200,10 @@ namespace hgl::scene
                      const char **out_reason = nullptr);
 
         /// 绑定一次真实提交的三态结果；仅 Prepared 状态接受。
-        bool BindSubmitResult(const hgl::render::vulkan::SubmitResult &result);
+        bool BindSubmitResult(const hgl::vulkan::SubmitResult &result);
 
         /// 喂入一次完成查询结论；只有 Complete 才进入 Complete。
-        bool ApplyCompletionQuery(hgl::render::vulkan::SubmissionQueryResult query);
+        bool ApplyCompletionQuery(hgl::vulkan::SubmissionQueryResult query);
 
         /// 发布前复核：状态、句柄身份、基准修订、规格与候选 layout 必须全部成立。
         bool ValidatePublish(uint64_t current_unique_id,
@@ -224,9 +224,9 @@ namespace hgl::scene
         uint64_t GetTargetUniqueID() const { return target_unique_id_; }
         uint64_t GetBaseContentRevision() const { return base_content_revision_; }
         uint64_t GetTotalSnapshotBytes() const { return total_snapshot_bytes_; }
-        const hgl::render::vulkan::GpuSubmissionToken &GetSubmissionToken() const { return submission_token_; }
+        const hgl::vulkan::GpuSubmissionToken &GetSubmissionToken() const { return submission_token_; }
         bool HasSubmissionToken() const { return submission_token_.IsValid(); }
-        hgl::render::vulkan::SubmissionQueryResult GetLastCompletionQuery() const { return last_query_; }
+        hgl::vulkan::SubmissionQueryResult GetLastCompletionQuery() const { return last_query_; }
         bool IsCompletionReported() const { return completion_reported_; }
         const char *GetReason() const { return reason_; }
     };
@@ -242,15 +242,15 @@ namespace hgl::scene
         uint64_t total_snapshot_bytes = 0;
         uint64_t accounted_bytes = 0;
         bool has_submission_token = false;
-        hgl::render::vulkan::GpuSubmissionToken submission_token;
+        hgl::vulkan::GpuSubmissionToken submission_token;
         bool completion_reported = false;
         const char *reason = "";
     };
 
     /// 发布钩子（仅在证据证明完成且身份/修订/规格复核全部通过后调用一次）。
     using TextureCandidatePublishFn = bool (*)(void *user,
-                                               ::hgl::render::vulkan::Texture2DArray *target,
-                                               ::hgl::render::vulkan::Texture2DArray *candidate,
+                                               ::hgl::vulkan::Texture2DArray *target,
+                                               ::hgl::vulkan::Texture2DArray *candidate,
                                                uint64_t next_content_revision,
                                                const char *reason);
 

@@ -22,7 +22,7 @@ namespace hgl::ecs
     }
 
     bool EnsureVulkanGroupSystems(const std::string &name, ECSContext *context,
-                                  ::hgl::render::vulkan::IRenderTarget *default_rt)
+                                  ::hgl::vulkan::IRenderTarget *default_rt)
     {
         auto &installers = InstallerTable();
         auto it = installers.find(name);

@@ -254,7 +254,7 @@ namespace hgl::ecs
         return BindSkyTexture(*binding_out, asset->GetTexture(), uri);
     }
 
-    bool EnvironmentSystem::BindSkyTexture(SkyTextureBinding &binding, ::hgl::render::vulkan::Texture *texture, const OSString &uri)
+    bool EnvironmentSystem::BindSkyTexture(SkyTextureBinding &binding, ::hgl::vulkan::Texture *texture, const OSString &uri)
     {
         auto *gc = ResolveGraphicsContext();
         if (!gc || !texture)

@@ -16,7 +16,7 @@ namespace ulre_example
         }
 
     protected:
-        void InstallExampleSelfCheckHook(hgl::render::vulkan::IRenderTarget * rt,
+        void InstallExampleSelfCheckHook(hgl::vulkan::IRenderTarget * rt,
                                          bool should_install,
                                          const FrameDigest & expected,
                                          const char * tag) override
@@ -25,7 +25,7 @@ namespace ulre_example
                                          &ExampleAppBase::OnFrameDigestComplete, this);
         }
 
-        void InstallExampleDumpHook(hgl::render::vulkan::IRenderTarget * rt,
+        void InstallExampleDumpHook(hgl::vulkan::IRenderTarget * rt,
                                     const hgl::AnsiString & dump_tag,
                                     uint32_t current_frame,
                                     const char * prefix,

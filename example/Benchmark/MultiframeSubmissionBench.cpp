@@ -21,7 +21,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 static bool RunCase(GraphicsContext *graphics,OffscreenWorld *host,uint32_t count,uint32_t frames,bool per_frame)
 {

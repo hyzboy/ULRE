@@ -42,7 +42,7 @@ namespace hgl::ecs
         uint32_t free_rows = 0u;
         uint32_t pooled_command_buffers = 0u;
         uint32_t pooled_task_buffers = 0u;
-        ::hgl::render::vulkan::BufferRangePoolStats range_stats{};
+        ::hgl::vulkan::BufferRangePoolStats range_stats{};
     };
 
     /**
@@ -70,7 +70,7 @@ namespace hgl::ecs
         bool PrepareFrame() override;
         void RunCollect() override {}
         void RunBuild() override;
-        void Render(hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        void Render(hgl::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
@@ -137,10 +137,10 @@ namespace hgl::ecs
         uint32_t prepared_frame_ = UINT32_MAX;
         uint32_t next_id_ = 1u;
 
-        ::hgl::render::vulkan::Device *device_ = nullptr;
-        ::hgl::render::vulkan::Buffer *material_instance_rows_ = nullptr;
+        ::hgl::vulkan::Device *device_ = nullptr;
+        ::hgl::vulkan::Buffer *material_instance_rows_ = nullptr;
         bool material_instance_rows_in_use_[kMaxMaterialInstanceRows] {};
-        ::hgl::render::vulkan::BufferRangePool transform_index_pool_;
+        ::hgl::vulkan::BufferRangePool transform_index_pool_;
         SplineCandidateWorld candidate_world_;
 
         ManagedArray<SourceMesh> sources_;
@@ -157,9 +157,9 @@ namespace hgl::ecs
         void ReturnRowToFreeList(uint32_t row_id);
         bool AcquireMaterialInstanceRows(uint32_t row_count, uint32_t &out_base_row);
         void ReturnMaterialInstanceRows(uint32_t base_row, uint32_t row_count);
-        bool EnsureSourceSnapshot(SourceMesh &source, ::hgl::render::vulkan::RenderPass *forward_render_pass);
+        bool EnsureSourceSnapshot(SourceMesh &source, ::hgl::vulkan::RenderPass *forward_render_pass);
         bool EnsureSourceSnapshotPass(SourceMesh &source, bool shadow_pass,
-                                      ::hgl::render::vulkan::RenderPass *render_pass);
+                                      ::hgl::vulkan::RenderPass *render_pass);
         void ReleaseSourceSnapshot(SourceMesh &source);
         void ScheduleInstanceRetirement(PublishedInstance *instance);
         void PumpRetiredInstances();

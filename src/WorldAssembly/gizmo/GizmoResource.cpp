@@ -154,7 +154,7 @@ namespace
             if(!graphics_context)
                 return(false);
 
-            ::hgl::render::vulkan::Device *device=graphics_context->GetDevice();
+            ::hgl::vulkan::Device *device=graphics_context->GetDevice();
 
             if(!device)
                 return(false);
@@ -181,7 +181,7 @@ namespace
 
                 if(!gizmo_triangle.pool->Init(   HGL_SIZE_1MB,       //最大顶点数量
                                                 HGL_SIZE_1MB,       //最大索引数量
-                                                ::hgl::render::vulkan::IndexType::U32))    //索引类型
+                                                ::hgl::vulkan::IndexType::U32))    //索引类型
                     return(false);
             }
 
@@ -273,7 +273,7 @@ namespace
 
         graphics_context=gc;
 
-        ::hgl::render::vulkan::Device *device=graphics_context->GetDevice();
+        ::hgl::vulkan::Device *device=graphics_context->GetDevice();
         if(!device)
             return(false);
 

@@ -106,7 +106,7 @@ namespace hgl::ecs
                         world->Environment().GetGraphicsContext();
                     scene::GlobalSSBOBufferRegistry *pool =
                         graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
-                    ::hgl::render::vulkan::Device *device =
+                    ::hgl::vulkan::Device *device =
                         world->Environment().GetGPUDevice();
                     if (!pool || !device)
                         return false;
@@ -335,8 +335,8 @@ namespace hgl::ecs
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,
                 const ::hgl::mtl::MaterialPipelineConfig &source_config,
-                ::hgl::render::vulkan::ShaderProgram *forward_program,
-                ::hgl::render::vulkan::ShaderProgram *shadow_program,
+                ::hgl::vulkan::ShaderProgram *forward_program,
+                ::hgl::vulkan::ShaderProgram *shadow_program,
                 const MaterialDepthPrepassRole role,
                 DepthPrepassPipeline &result)
             {
@@ -371,7 +371,7 @@ namespace hgl::ecs
                 if(!render_pass_manager)
                     return false;
 
-                ::hgl::render::vulkan::RenderPass *depth_pass =
+                ::hgl::vulkan::RenderPass *depth_pass =
                     render_pass_manager->AcquireDepthOnlyRenderPass(depth->GetFormat());
                 if(!depth_pass)
                 {
@@ -422,7 +422,7 @@ namespace hgl::ecs
                 return true;
             }
 
-            ::hgl::render::vulkan::ShaderProgram *AcquireDepthPrepassProgram(
+            ::hgl::vulkan::ShaderProgram *AcquireDepthPrepassProgram(
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,
                 const ::hgl::render::PrimitiveType primitive_type,
@@ -460,7 +460,7 @@ namespace hgl::ecs
                 return material_manager->AcquireShaderProgram(request);
             }
 
-            bool ProgramUsesMeshletTask(const ::hgl::render::vulkan::ShaderProgram *program)
+            bool ProgramUsesMeshletTask(const ::hgl::vulkan::ShaderProgram *program)
             {
                 if(!program)
                     return false;

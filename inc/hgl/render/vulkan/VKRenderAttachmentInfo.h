@@ -3,7 +3,7 @@
 #include<hgl/render/vulkan/Format.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 class RenderAttachmentInfo
 {
 protected:
@@ -221,6 +221,6 @@ public:
     const uint32_t GetWidth()const{return extent.width;}
     const uint32_t GetHeight()const{return extent.height;}
 };//class FramebufferInfo:public RenderAttachmentInfo
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

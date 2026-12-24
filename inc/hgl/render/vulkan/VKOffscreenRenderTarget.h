@@ -9,7 +9,7 @@
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * 离屏（单帧）渲染目标
@@ -359,6 +359,6 @@ public:
     bool IsRenderRecordingValid() const override { return render_recording_valid; }
 };//class OffscreenRenderTarget
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -178,28 +178,28 @@ class DeclarationRuleTests(unittest.TestCase):
         fixture = self.fixture()
         fixture.add_core_header(
             "inc/hgl/ecs/core/nested/Bad.h",
-            "namespace hgl::render::vulkan { class RenderCmdBuffer; }\n",
+            "namespace hgl::vulkan { class RenderCmdBuffer; }\n",
         )
         fixture.declaration_rules([{
             "target": "ULRE.ECS.Core",
             "manifest_lists": ["ULRE_ECS_CORE_HEADERS"],
-            "forbid_type_regexes": [r"hgl::render::vulkan", r"\bVk[A-Z]\w*\b"],
+            "forbid_type_regexes": [r"hgl::vulkan", r"\bVk[A-Z]\w*\b"],
         }])
         result = fixture.run_check()
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("inc/hgl/ecs/core/nested/Bad.h:1", result.stderr)
-        self.assertIn("hgl::render::vulkan", result.stderr)
+        self.assertIn("hgl::vulkan", result.stderr)
 
     def test_declaration_rule_ignores_comments_and_strings(self):
         fixture = self.fixture()
         fixture.add_core_header(
             "inc/hgl/ecs/core/Ok.h",
-            "// class RenderCmdBuffer; VkDevice\nconst char *name = \"VkDevice\";\n/* hgl::render::vulkan::Texture */\n",
+            "// class RenderCmdBuffer; VkDevice\nconst char *name = \"VkDevice\";\n/* hgl::vulkan::Texture */\n",
         )
         fixture.declaration_rules([{
             "target": "ULRE.ECS.Core",
             "manifest_lists": ["ULRE_ECS_CORE_HEADERS"],
-            "forbid_type_regexes": [r"hgl::render::vulkan::\w+", r"\bVk[A-Z]\w*\b"],
+            "forbid_type_regexes": [r"hgl::vulkan::\w+", r"\bVk[A-Z]\w*\b"],
         }])
         result = fixture.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -336,17 +336,17 @@ class MaterialBoundaryTests(unittest.TestCase):
         fixture = self.fixture()
         fixture.add_material(
             "inc/hgl/mtl/BadForward.h",
-            "namespace hgl::render::vulkan { class PhysicalDevice; }\n",
+            "namespace hgl::vulkan { class PhysicalDevice; }\n",
         )
         fixture.declaration_rules([{
             "target": "ULRE.ShaderMaterialData",
             "manifest_lists": ["ULRE_SHADER_MATERIAL_DATA_FILES"],
-            "forbid_type_regexes": [r"hgl::render::vulkan", r"\bVk[A-Z]\w*\b"],
+            "forbid_type_regexes": [r"hgl::vulkan", r"\bVk[A-Z]\w*\b"],
         }])
         result = fixture.run_check()
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("inc/hgl/mtl/BadForward.h:1", result.stderr)
-        self.assertIn("hgl::render::vulkan", result.stderr)
+        self.assertIn("hgl::vulkan", result.stderr)
 
     def test_material_forward_declaration_rule_accepts_neutral_type(self):
         fixture = self.fixture()
@@ -357,7 +357,7 @@ class MaterialBoundaryTests(unittest.TestCase):
         fixture.declaration_rules([{
             "target": "ULRE.ShaderMaterialData",
             "manifest_lists": ["ULRE_SHADER_MATERIAL_DATA_FILES"],
-            "forbid_type_regexes": [r"hgl::render::vulkan", r"\bVk[A-Z]\w*\b"],
+            "forbid_type_regexes": [r"hgl::vulkan", r"\bVk[A-Z]\w*\b"],
         }])
         result = fixture.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)

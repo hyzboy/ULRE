@@ -4,7 +4,7 @@
 #include<hgl/type/String.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class ShaderProgram;
 
@@ -51,6 +51,6 @@ public:
     VkPipelineLayout GetPipelineLayout() const { return pipeline_layout; }
 };//class ComputePipeline
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

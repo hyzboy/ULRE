@@ -20,7 +20,7 @@
 #endif
 
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 RenderCmdBuffer::RenderCmdBuffer(const DeviceRuntimeState *attr,VkCommandBuffer cb):CommandBuffer(attr,cb)
 {
@@ -725,4 +725,4 @@ void RenderCmdBuffer::DrawMeshTasksIndirectCount(VkBuffer buffer,VkDeviceSize of
     dev_attr->cmd_draw_mesh_tasks_indirect_count(cmd_buf,buffer,offset,countBuffer,countBufferOffset,maxDrawCount,stride);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

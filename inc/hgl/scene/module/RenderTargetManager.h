@@ -23,11 +23,11 @@ class GraphicsContext;
 class RenderTargetManager;
 
 /// 离屏目标身份表：载荷是目标对象本身，管理器是唯一物理所有者。
-using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,::hgl::render::vulkan::IRenderTarget>;
+using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,::hgl::vulkan::IRenderTarget>;
 
 /// 目标借用：借用期内即便显式 Destroy，也会被拒绝（不改变任何状态），
 /// 因此借用方手里的载荷在整个租约期内恒有效。
-using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,::hgl::render::vulkan::IRenderTarget>;
+using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,::hgl::vulkan::IRenderTarget>;
 
 /**
  * 渲染目标的**创建者托管权**（move-only）。
@@ -48,12 +48,12 @@ class RenderTargetOwnership
 private:
 
     RenderTargetManager *   manager = nullptr;
-    ::hgl::render::vulkan::IRenderTarget *         target  = nullptr;
+    ::hgl::vulkan::IRenderTarget *         target  = nullptr;
 
 public:
 
     RenderTargetOwnership()=default;
-    RenderTargetOwnership(RenderTargetManager *m,::hgl::render::vulkan::IRenderTarget *rt):manager(m),target(rt){}
+    RenderTargetOwnership(RenderTargetManager *m,::hgl::vulkan::IRenderTarget *rt):manager(m),target(rt){}
 
     RenderTargetOwnership(const RenderTargetOwnership &)=delete;
     RenderTargetOwnership &operator=(const RenderTargetOwnership &)=delete;
@@ -86,8 +86,8 @@ public:
 
     void reset();
 
-    ::hgl::render::vulkan::IRenderTarget * get()        const {return target;}
-    ::hgl::render::vulkan::IRenderTarget * operator->() const {return target;}
+    ::hgl::vulkan::IRenderTarget * get()        const {return target;}
+    ::hgl::vulkan::IRenderTarget * operator->() const {return target;}
 
     explicit operator bool()     const {return target!=nullptr;}
     bool     operator==(std::nullptr_t)const{return target==nullptr;}
@@ -119,7 +119,7 @@ public:
     struct RenderTargetEntry
     {
         AnsiString       name;
-        ::hgl::render::vulkan::IRenderTarget    *rt=nullptr;
+        ::hgl::vulkan::IRenderTarget    *rt=nullptr;
         RenderTargetHandle handle;                                        ///<代际身份（槽表载荷 = rt 本身）
         RenderTargetDesc desc;
         /// RT-1：已受理的退休请求。管理器对这一条负有**重试责任** —— 借用归零、
@@ -183,7 +183,7 @@ private:
     const ConstEntryView Entries()const{return ConstEntryView(registry.DataBegin(),registry.DataEnd());}
 
     /// 按目标指针取登记下标；不在册返回 -1。
-    int  IndexOfTarget(const ::hgl::render::vulkan::IRenderTarget *rt)const
+    int  IndexOfTarget(const ::hgl::vulkan::IRenderTarget *rt)const
     {
         for(int i=0;i<registry.GetCount();++i)
             if(registry[i]&&registry[i]->rt==rt)
@@ -200,14 +200,14 @@ private:
 
     /// RT-2：GPU 在飞保活的延迟退休队列。销毁不再用同步 `WaitIdle` 打断整个设备，
     /// 而是「身份立即失效 + 凭据完成证明到位后回收」。owner 恒为本管理器。
-    ::hgl::render::vulkan::DeferredRetirementQueue retired_targets_;
+    ::hgl::vulkan::DeferredRetirementQueue retired_targets_;
 
     /// 已受理但因「暂无可判定凭据」而等待的条目数（诊断与关闭报告用）。
     uint32_t retire_requested_count_ = 0;
 
     /// 统一物理回收：解绑并销毁附件纹理、摘除登记、销毁目标本身。
     /// 三条路径（立即 / 泵 / 关闭）共用这一处顺序。
-    bool ReleaseTargetEntry(::hgl::render::vulkan::IRenderTarget *rt);
+    bool ReleaseTargetEntry(::hgl::vulkan::IRenderTarget *rt);
 
     /// 延迟队列的释放回调：`payload` 是 `IRenderTarget*`，`owner` 是本管理器。
     static void ReleaseTargetNow(void *owner, void *payload);
@@ -217,15 +217,15 @@ private:
     /// - has_color 为真且 color_formats 为空 → 补一个设备默认 surface format
     /// - depth_format 未指定且 has_depth 为真 → 补设备默认深度格式
     /// Create() 与 RebuildOffscreenRT() 共用，避免解析规则在两处各写一份。
-    bool ResolveFramebufferInfo(const RenderTargetDesc &desc,::hgl::render::vulkan::FramebufferInfo &fbi);
+    bool ResolveFramebufferInfo(const RenderTargetDesc &desc,::hgl::vulkan::FramebufferInfo &fbi);
 
     /// 创建/重建纹理与 FBO 并写入 data。
     /// data 的 queue / cmd_buf / render_complete_semaphore 由调用方负责（重建时复用，
     /// 不重复创建，避免设备侧对象累积泄漏）。
-    bool CreateAttachments(::hgl::render::vulkan::RenderTargetData *data,const AnsiString &name,const ::hgl::render::vulkan::FramebufferInfo *fbi);
+    bool CreateAttachments(::hgl::vulkan::RenderTargetData *data,const AnsiString &name,const ::hgl::vulkan::FramebufferInfo *fbi);
 
     /// 按新尺寸重建指定 RT 的纹理与 FBO
-    bool RebuildOffscreenRT(::hgl::render::vulkan::OffscreenRenderTarget *rt,const RenderTargetDesc &desc);
+    bool RebuildOffscreenRT(::hgl::vulkan::OffscreenRenderTarget *rt,const RenderTargetDesc &desc);
 
 public:
 
@@ -236,9 +236,9 @@ public:
 
 public: //FrameBuffer相关
 
-    ::hgl::render::vulkan::Framebuffer *CreateFBO(::hgl::render::vulkan::RenderPass *rp,::hgl::render::vulkan::ImageView **color_list,const uint image_count,::hgl::render::vulkan::ImageView *depth);
-    ::hgl::render::vulkan::Framebuffer *CreateFBO(::hgl::render::vulkan::RenderPass *,::hgl::render::vulkan::ImageView *color,::hgl::render::vulkan::ImageView *depth);
-    ::hgl::render::vulkan::Framebuffer *CreateFBO(::hgl::render::vulkan::RenderPass *,::hgl::render::vulkan::ImageView *);
+    ::hgl::vulkan::Framebuffer *CreateFBO(::hgl::vulkan::RenderPass *rp,::hgl::vulkan::ImageView **color_list,const uint image_count,::hgl::vulkan::ImageView *depth);
+    ::hgl::vulkan::Framebuffer *CreateFBO(::hgl::vulkan::RenderPass *,::hgl::vulkan::ImageView *color,::hgl::vulkan::ImageView *depth);
+    ::hgl::vulkan::Framebuffer *CreateFBO(::hgl::vulkan::RenderPass *,::hgl::vulkan::ImageView *);
 
 public: // 创建
 
@@ -267,9 +267,9 @@ public: // 创建
 
     /// 内部实现：按已解析好的 FramebufferInfo 创建并登记
     /// @note 供 Create() 使用，新代码请用 Create()
-    ::hgl::render::vulkan::OffscreenRenderTarget *CreateOffscreenRT(RenderTargetObserver *observer,
+    ::hgl::vulkan::OffscreenRenderTarget *CreateOffscreenRT(RenderTargetObserver *observer,
                                              const AnsiString &name,
-                                             const ::hgl::render::vulkan::FramebufferInfo *fbi,
+                                             const ::hgl::vulkan::FramebufferInfo *fbi,
                                              const uint32_t slot_count=1,
                                              const bool register_debug_capture=true,
                                              const bool per_frame_attachments=false);
@@ -281,7 +281,7 @@ public: // 生命周期
     /// @warning 重建后 Texture2D 指针会变化，持有旧指针者必须重新
     ///          GetColorTexture() / GetDepthTexture() 并重新绑定材质
     /// @return 成功返回 true；RT 未登记 / desc.resizable 为假 / 重建失败返回 false
-    bool Resize(::hgl::render::vulkan::IRenderTarget *rt,const uint32_t width,const uint32_t height);
+    bool Resize(::hgl::vulkan::IRenderTarget *rt,const uint32_t width,const uint32_t height);
 
     /// 销毁并注销指定的 RenderTarget（幂等；未登记者返回 false）
     ///
@@ -295,13 +295,13 @@ public: // 生命周期
     ///        命令缓冲里（例如 DebugViewPass 直接写入主交换链命令缓冲）时，由调用方
     ///        提供覆盖该次使用的真实提交凭据；为空或无效时退回目标自身的
     ///        GetLastQueueSubmission()。
-    bool Destroy(::hgl::render::vulkan::IRenderTarget *rt, const ::hgl::render::vulkan::GpuSubmissionToken *usage_token = nullptr);
+    bool Destroy(::hgl::vulkan::IRenderTarget *rt, const ::hgl::vulkan::GpuSubmissionToken *usage_token = nullptr);
 
     /// 目标 → 身份；不在本管理器内返回无效句柄。
-    RenderTargetHandle HandleOf(const ::hgl::render::vulkan::IRenderTarget *rt) const { return target_slots.FindHandle(rt); }
+    RenderTargetHandle HandleOf(const ::hgl::vulkan::IRenderTarget *rt) const { return target_slots.FindHandle(rt); }
 
     /// 该目标是否有已受理、仍在等待（借用归零/凭据到位）的退休请求。
-    bool IsRetirePending(const ::hgl::render::vulkan::IRenderTarget *rt) const
+    bool IsRetirePending(const ::hgl::vulkan::IRenderTarget *rt) const
     {
         for (int i = 0; i < registry.GetCount(); ++i)
             if (registry[i] && registry[i]->rt == rt && registry[i]->retire_requested)
@@ -312,7 +312,7 @@ public: // 生命周期
     bool IsHandleAlive(const RenderTargetHandle handle) const { return target_slots.IsAlive(handle); }
 
     /// 诊断用无租约解析（计入 unleased_peek 统计）：不得跨帧持有返回值。
-    ::hgl::render::vulkan::IRenderTarget *ResolveForDiagnostics(const RenderTargetHandle handle)
+    ::hgl::vulkan::IRenderTarget *ResolveForDiagnostics(const RenderTargetHandle handle)
     {
         return handle.IsValid() ? target_slots.PeekForDiagnostics(handle) : nullptr;
     }
@@ -335,7 +335,7 @@ public: // 生命周期
      *
      * @return 本次物理回收的目标数。
      */
-    int PumpRenderTargetRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);
+    int PumpRenderTargetRetirement(const ::hgl::vulkan::SubmissionCompletionOracle *oracle);
 
     /// 延迟队列里等完成证明的目标数（诊断/验收用）。
     uint32 PendingRenderTargetRetirementCount() const
@@ -355,7 +355,7 @@ public: // 生命周期
     uint32_t GetAliveCount()const{return static_cast<uint32_t>(registry.GetCount());}
 
     /// 按名称查找已登记的 RT
-    ::hgl::render::vulkan::IRenderTarget *Find(const AnsiString &name)const;
+    ::hgl::vulkan::IRenderTarget *Find(const AnsiString &name)const;
 
     /// 统一回收所有仍登记的 RT（由 GraphModuleManager 在销毁前调用）
     void Release() override;

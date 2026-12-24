@@ -19,6 +19,6 @@ namespace hgl::ecs
         explicit InstanceRenderSystem(const AnsiString &name = "InstanceRenderSystem");
         RenderPipelineBase *GetPipeline(ECSContext *context) override;
     private:
-        void OnRender(RenderPipelineBase *pipeline, hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        void OnRender(RenderPipelineBase *pipeline, hgl::vulkan::RenderCmdBuffer *cmd) override;
     };
 }//namespace hgl::ecs

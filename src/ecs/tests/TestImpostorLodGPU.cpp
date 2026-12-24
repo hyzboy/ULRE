@@ -30,7 +30,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 namespace

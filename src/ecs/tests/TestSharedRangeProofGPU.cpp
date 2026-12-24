@@ -24,7 +24,7 @@
 
 using namespace hgl;
 using namespace hgl::app;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {

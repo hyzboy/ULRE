@@ -8,7 +8,7 @@
 #include"BufferPolicyResolve.h"
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 VertexAttribBuffer *Device::CreateVertexAttribBuffer(VkFormat format,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
@@ -171,4 +171,4 @@ VertexAttribBuffer *Device::CreateVertexAttribBuffer(const ObjectNameBuilder &na
     return AdmitBufferPayload(vab, name, loc);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

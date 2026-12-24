@@ -25,8 +25,8 @@ namespace hgl::ecs
     /// The handles keep both pool ranges' admission open while the draw is prepared.
     struct SplineBatchDrawLeasePair
     {
-        hgl::render::vulkan::SharedRangeLease curve_lease;
-        hgl::render::vulkan::SharedRangeLease section_lease;
+        hgl::vulkan::SharedRangeLease curve_lease;
+        hgl::vulkan::SharedRangeLease section_lease;
     };
 
     /// Actual source-geometry and per-pass program metadata used to validate a batch.
@@ -42,8 +42,8 @@ namespace hgl::ecs
     {
         uint32_t geometry_id = 0u;
         uint32_t geometry_generation = 0u;
-        const hgl::render::vulkan::BufferOwner *vertex_buffer = nullptr;
-        const hgl::render::vulkan::BufferOwner *index_buffer = nullptr;
+        const hgl::vulkan::BufferOwner *vertex_buffer = nullptr;
+        const hgl::vulkan::BufferOwner *index_buffer = nullptr;
         uint32_t vertex_count = 0u;
         uint32_t vertex_stride = 0u;
         uint32_t index_first = 0u;
@@ -71,21 +71,21 @@ namespace hgl::ecs
         SplineBatchDrawPassProgram program;
         uint32_t first_instance = 0u;
         const TransformReadBinding *transform_binding = nullptr;
-        hgl::render::vulkan::Buffer *mesh_draw_params = nullptr;
-        hgl::render::vulkan::Buffer *material_instance_rows = nullptr;
-        hgl::render::vulkan::Buffer *material_data = nullptr;
-        hgl::render::vulkan::Buffer *material_texture_rows = nullptr;
+        hgl::vulkan::Buffer *mesh_draw_params = nullptr;
+        hgl::vulkan::Buffer *material_instance_rows = nullptr;
+        hgl::vulkan::Buffer *material_data = nullptr;
+        hgl::vulkan::Buffer *material_texture_rows = nullptr;
         uint32_t material_row_base = 0u;
         uint32_t material_row_count = 0u;
         uint64_t texture_reference_base_addr = 0u;
-        hgl::render::vulkan::ResourceIdentity program_identity{};
+        hgl::vulkan::ResourceIdentity program_identity{};
     };
 
     /// Fully validated executable reference handed to the draw sink only after every
     /// required resource use has been registered on the command buffer.
     struct SplineBatchDrawExecutable
     {
-        hgl::render::vulkan::RenderCmdBuffer *cmd = nullptr;
+        hgl::vulkan::RenderCmdBuffer *cmd = nullptr;
         uint32_t pass_index = 0u;
         uint32_t frame_slot = 0u;
         uint32_t first_instance = 0u;
@@ -99,7 +99,7 @@ namespace hgl::ecs
         uint32_t vertex_layout = 0u;
         uint32_t material_key = 0u;
         uint32_t program_key = 0u;
-        hgl::render::vulkan::ResourceIdentity program_identity{};
+        hgl::vulkan::ResourceIdentity program_identity{};
         uint64_t l2w_address = 0u;
         uint64_t l2w_index_address = 0u;
         uint64_t batch_table_address = 0u;
@@ -110,13 +110,13 @@ namespace hgl::ecs
         VkDeviceSize material_instance_rows_offset = 0u;
         uint64_t material_data_address = 0u;
         uint64_t texture_reference_base_address = 0u;
-        hgl::render::vulkan::Buffer *mesh_draw_params = nullptr;
-        hgl::render::vulkan::Buffer *material_instance_rows = nullptr;
-        hgl::render::vulkan::Buffer *material_data = nullptr;
-        hgl::render::vulkan::Buffer *material_texture_rows = nullptr;
-        hgl::render::vulkan::Buffer *command_buffer = nullptr;
-        hgl::render::vulkan::Buffer *task_buffer = nullptr;
-        hgl::render::vulkan::Buffer *draw_count_buffer = nullptr;
+        hgl::vulkan::Buffer *mesh_draw_params = nullptr;
+        hgl::vulkan::Buffer *material_instance_rows = nullptr;
+        hgl::vulkan::Buffer *material_data = nullptr;
+        hgl::vulkan::Buffer *material_texture_rows = nullptr;
+        hgl::vulkan::Buffer *command_buffer = nullptr;
+        hgl::vulkan::Buffer *task_buffer = nullptr;
+        hgl::vulkan::Buffer *draw_count_buffer = nullptr;
         uint32_t draw_count = 1u;
     };
 
@@ -141,14 +141,14 @@ namespace hgl::ecs
         SplineRenderBatchDraw(const SplineRenderBatchDraw &) = delete;
         SplineRenderBatchDraw &operator=(const SplineRenderBatchDraw &) = delete;
 
-        bool Prepare(hgl::render::vulkan::Device *device,
+        bool Prepare(hgl::vulkan::Device *device,
                      const SplineRenderCandidate &candidate,
                      const hgl::ManagedArray<SplineBatchDrawLeasePair> &lease_pairs,
                      const SplineBatchDrawSourceContract &source,
                      const char **out_reason = nullptr);
 
         bool RecordPass(ECSContext &world,
-                        hgl::render::vulkan::RenderCmdBuffer *cmd,
+                        hgl::vulkan::RenderCmdBuffer *cmd,
                         const SplineBatchDrawPassBinding &pass,
                         SplineBatchDrawSink &sink,
                         SplineBatchDrawExecutable *out_executable = nullptr,
@@ -170,8 +170,8 @@ namespace hgl::ecs
     private:
         struct SlotBuffers
         {
-            hgl::render::vulkan::Buffer *command_buffer = nullptr;
-            hgl::render::vulkan::Buffer *task_buffer = nullptr;
+            hgl::vulkan::Buffer *command_buffer = nullptr;
+            hgl::vulkan::Buffer *task_buffer = nullptr;
         };
 
         bool ValidateSource(const SplineRenderCandidate &candidate,
@@ -185,17 +185,17 @@ namespace hgl::ecs
                                     const char **out_reason) const;
         bool EnsureSlotBuffers(uint32_t slot, const char **out_reason);
         bool AllocateBatchTable(const SplineRenderCandidate &candidate, const char **out_reason);
-        bool RecordReadUse(hgl::render::vulkan::RenderCmdBuffer *cmd,
-                           const hgl::render::vulkan::ResourceIdentity &identity,
+        bool RecordReadUse(hgl::vulkan::RenderCmdBuffer *cmd,
+                           const hgl::vulkan::ResourceIdentity &identity,
                            const char *what,
                            const char **out_reason) const;
         bool ReleaseResources(bool proof_all);
 
-        hgl::render::vulkan::Device *device_ = nullptr;
-        hgl::render::vulkan::BufferRangePool batch_table_pool_;
-        hgl::render::vulkan::BufferRangeHandle batch_table_;
+        hgl::vulkan::Device *device_ = nullptr;
+        hgl::vulkan::BufferRangePool batch_table_pool_;
+        hgl::vulkan::BufferRangeHandle batch_table_;
         uint32_t batch_table_bytes_ = 0u;
-        hgl::render::vulkan::Buffer *draw_count_buffer_ = nullptr;
+        hgl::vulkan::Buffer *draw_count_buffer_ = nullptr;
         SlotBuffers slots_[kSplineBatchDrawPassCount * kSplineBatchDrawFrameSlotCount];
         hgl::ManagedArray<SplineBatchDrawLeasePair> leases_;
         SplineBatchDrawSourceContract source_{};

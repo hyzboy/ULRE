@@ -28,7 +28,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
@@ -206,7 +206,7 @@ int main()
                    "untextured batch accepted masked coverage") && ok;
 
         auto *tex_mgr = app.GetECSContext()->Environment().GetGraphicsContext()->GetTextureManager();
-        ::hgl::render::vulkan::Texture2DArray *array = tex_mgr
+        ::hgl::vulkan::Texture2DArray *array = tex_mgr
             ? tex_mgr->CreateTexture2DArray(AnsiString("InstanceMaskedProbeArray"), 4u, 4u, 2u, PF_RGBA8UN, 1u)
             : nullptr;
         TextureHandle array_handle = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
@@ -221,18 +221,18 @@ int main()
                                                static_cast<uint8_t>(layer == 0u ? 0u : 255u) };
                     texels.Add(pixel, 4);
                 }
-            ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
+            ::hgl::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
                 AnsiString("InstanceMaskedArrayUpload"),
                 static_cast<VkDeviceSize>(texels.GetCount()),
-                texels.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
-                ::hgl::render::vulkan::BufferUpdateClass::Default);
+                texels.GetData(), ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive,
+                ::hgl::vulkan::BufferUpdateClass::Default);
             RectScope2ui scope;
             scope.Width = 4u;
             scope.Height = 4u;
             ok = Check(upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, 2u),
                        "masked texture array upload failed") && ok;
             if (upload)
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload);
         }
 
         uint32_t masked_index = UINT32_MAX;
@@ -305,17 +305,17 @@ int main()
                 const uint8_t pixel[4] = { 255u, 255u, 255u, alpha };
                 texels.Add(pixel, 4);
             }
-            ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
+            ::hgl::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
                 AnsiString("InstanceStaticCascadeUpload"),
                 static_cast<VkDeviceSize>(texels.GetCount()),
-                texels.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
-                ::hgl::render::vulkan::BufferUpdateClass::Default);
+                texels.GetData(), ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive,
+                ::hgl::vulkan::BufferUpdateClass::Default);
             RectScope2ui scope;
             scope.Width = 4u;
             scope.Height = 4u;
             const bool changed = upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, layer, 1u);
             if (upload)
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload);
             return changed;
         };
 
@@ -767,7 +767,7 @@ int main()
         // after switching to a different valid texture array.
         if (ok && shadow && cascade && tex_mgr && array_handle.IsValid())
         {
-            ::hgl::render::vulkan::Texture2DArray *replacement = tex_mgr->CreateTexture2DArray(
+            ::hgl::vulkan::Texture2DArray *replacement = tex_mgr->CreateTexture2DArray(
                 AnsiString("InstanceShadow.ReplacementArray"), 4u, 4u, 1u, PF_RGBA8UN, 1u);
             TextureHandle replacement_handle = replacement
                 ? tex_mgr->WrapTextureAsset(replacement) : TextureHandle{};
@@ -781,11 +781,11 @@ int main()
                     const uint8_t pixel[4] = { 255u, 255u, 255u, 128u };
                     texels.Add(pixel, 4);
                 }
-                ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
+                ::hgl::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
                     AnsiString("InstanceShadow.ReplacementUpload"),
                     static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-                    ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
-                    ::hgl::render::vulkan::BufferUpdateClass::Default);
+                    ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive,
+                    ::hgl::vulkan::BufferUpdateClass::Default);
                 RectScope2ui scope;
                 scope.Width = 4u;
                 scope.Height = 4u;
@@ -793,7 +793,7 @@ int main()
                                replacement, upload, scope, 0u, 1u),
                            "replacement texture upload failed") && ok;
                 if (upload)
-                    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
+                    ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload);
             }
 
             ssbo::InstanceTransformBatchConfig alpha_cfg;

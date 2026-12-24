@@ -52,7 +52,7 @@
 #include <vector>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 
@@ -290,14 +290,14 @@ private:
 private:
 
     /// 读回某级联深度图（物理贴图，float 行主序 y*M+x）。诊断用：走引擎回读（同步、帧外）。
-    bool ReadbackCascadeDepth(::hgl::render::vulkan::IRenderTarget *rt, std::vector<float> &out)
+    bool ReadbackCascadeDepth(::hgl::vulkan::IRenderTarget *rt, std::vector<float> &out)
     {
         out.clear();
 
         hgl::ValueArray<uint8_t> pixels;
-        ::hgl::render::vulkan::TextureReadbackInfo info;
+        ::hgl::vulkan::TextureReadbackInfo info;
 
-        if (!::hgl::render::vulkan::ReadbackDepthTarget(rt, pixels, &info))
+        if (!::hgl::vulkan::ReadbackDepthTarget(rt, pixels, &info))
             return false;
 
         if (info.pixel_size != sizeof(float))

@@ -36,7 +36,7 @@
 #include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 

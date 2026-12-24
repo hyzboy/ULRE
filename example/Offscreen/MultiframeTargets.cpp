@@ -22,7 +22,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 int main()
 {
@@ -70,7 +70,7 @@ int main()
         }
         if(i&1u)
         {
-            auto *off=dynamic_cast<::hgl::render::vulkan::OffscreenRenderTarget *>(targets[i].get());
+            auto *off=dynamic_cast<::hgl::vulkan::OffscreenRenderTarget *>(targets[i].get());
             if(!off || off->GetAttachmentFrameCount()!=2u)
             {
                 GLogError("[MultiframeTargets] PerFrame target %u did not allocate 2 attachment sets",i);
@@ -107,7 +107,7 @@ int main()
     {
         ValueArray<uint8_t> px;
         TextureReadbackInfo info;
-        if(!::hgl::render::vulkan::ReadbackColorTarget(targets[0].get(),px,0,&info) || !info.valid
+        if(!::hgl::vulkan::ReadbackColorTarget(targets[0].get(),px,0,&info) || !info.valid
            || info.width!=48 || info.height!=48 || px.GetCount()==0)
         {
             GLogError("[MultiframeTargets] readback failed");

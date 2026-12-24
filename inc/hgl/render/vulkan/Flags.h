@@ -3,10 +3,10 @@
 #include <hgl/type/Flags.h>
 #include <vulkan/vulkan.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
-    // hgl::Flags 的位运算符定义在 namespace hgl；这里显式引入到 hgl::render::vulkan，
-    // 使 hgl::render::vulkan::*FlagBits 的 ADL 能找到这些运算符。
+    // hgl::Flags 的位运算符定义在 namespace hgl；这里显式引入到 hgl::vulkan，
+    // 使 hgl::vulkan::*FlagBits 的 ADL 能找到这些运算符。
     using hgl::operator&;
     using hgl::operator|;
     using hgl::operator^;
@@ -149,9 +149,9 @@ namespace hgl::render::vulkan
     };
 
     using CullModeFlags = Flags<CullModeFlagBits>;
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
-HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::BufferUsageFlagBits,
+HGL_ENABLE_BITMASK_FLAGS(hgl::vulkan::BufferUsageFlagBits,
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
     VK_BUFFER_USAGE_TRANSFER_DST_BIT |
     VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
@@ -179,7 +179,7 @@ HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::BufferUsageFlagBits,
     VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT |
     VK_BUFFER_USAGE_TILE_MEMORY_BIT_QCOM)
 
-HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::ImageUsageFlagBits,
+HGL_ENABLE_BITMASK_FLAGS(hgl::vulkan::ImageUsageFlagBits,
     VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
     VK_IMAGE_USAGE_TRANSFER_DST_BIT |
     VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -206,9 +206,9 @@ HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::ImageUsageFlagBits,
     VK_IMAGE_USAGE_VIDEO_ENCODE_QUANTIZATION_DELTA_MAP_BIT_KHR |
     VK_IMAGE_USAGE_VIDEO_ENCODE_EMPHASIS_MAP_BIT_KHR)
 
-HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::ShaderStageFlagBits, VK_SHADER_STAGE_ALL)
+HGL_ENABLE_BITMASK_FLAGS(hgl::vulkan::ShaderStageFlagBits, VK_SHADER_STAGE_ALL)
 
-HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::MemoryPropertyFlagBits,
+HGL_ENABLE_BITMASK_FLAGS(hgl::vulkan::MemoryPropertyFlagBits,
     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
@@ -219,13 +219,13 @@ HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::MemoryPropertyFlagBits,
     VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD |
     VK_MEMORY_PROPERTY_RDMA_CAPABLE_BIT_NV)
 
-HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::ColorComponentFlagBits,
+HGL_ENABLE_BITMASK_FLAGS(hgl::vulkan::ColorComponentFlagBits,
     VK_COLOR_COMPONENT_R_BIT |
     VK_COLOR_COMPONENT_G_BIT |
     VK_COLOR_COMPONENT_B_BIT |
     VK_COLOR_COMPONENT_A_BIT)
 
-HGL_ENABLE_BITMASK_FLAGS(hgl::render::vulkan::CullModeFlagBits,
+HGL_ENABLE_BITMASK_FLAGS(hgl::vulkan::CullModeFlagBits,
     VK_CULL_MODE_NONE |
     VK_CULL_MODE_FRONT_BIT |
     VK_CULL_MODE_BACK_BIT |

@@ -2,7 +2,7 @@
 
 #include<hgl/render/vulkan/VK.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * 生成 mip 链（逐层 blit），完成后把各级转换到 SHADER_READ_ONLY。

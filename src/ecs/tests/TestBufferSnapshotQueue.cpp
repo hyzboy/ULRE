@@ -16,12 +16,12 @@
 #include<cstdint>
 #include<cstdio>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
-    using DSQ=hgl::render::vulkan::DebugSnapshotQueue;
-    using DCQ=hgl::render::vulkan::DebugCaptureQueue;
+    using DSQ=hgl::vulkan::DebugSnapshotQueue;
+    using DCQ=hgl::vulkan::DebugCaptureQueue;
 
 #define CHECK(cond,code) \
     do{ if(!(cond)){ GLogError(u8"TestBufferSnapshotQueue: line %d failed: %s",__LINE__,#cond); return code; } }while(false)
@@ -187,7 +187,7 @@ namespace
                 kWorld,"device_local_only");
             if(!cmds || !visible || !draw || !blocked) return false;
 
-            hgl::render::vulkan::CaptureBufferInfo info{};
+            hgl::vulkan::CaptureBufferInfo info{};
             if(!DCQ::GetBufferInfo(cmds,info)) return false;   cmds_gen=info.generation;
             if(!DCQ::GetBufferInfo(visible,info)) return false; visible_gen=info.generation;
             if(!DCQ::GetBufferInfo(draw,info)) return false;   draw_gen=info.generation;
@@ -279,7 +279,7 @@ int main()
                                 CHECK(ExpectReject(in,"resource_generation_changed"),3);
         in=MakeInput(Fixture::kWorld,"ShadowCull",B::After,f.draw,f.draw_gen,0,64);
                                 CHECK(ExpectReject(in,"transfer_src_missing"),3);
-        hgl::render::vulkan::CaptureBufferInfo info{};
+        hgl::vulkan::CaptureBufferInfo info{};
         CHECK(DCQ::GetBufferInfo(f.blocked,info),3);
         in=MakeInput(Fixture::kWorld,"ShadowCull",B::After,f.blocked,info.generation,0,64);
                                 CHECK(ExpectReject(in,"buffer_unavailable"),3);
@@ -306,7 +306,7 @@ int main()
         const uint64_t huge=DCQ::RegisterBufferMeta("Huge",128ull*1024*1024,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,Fixture::kWorld);
         CHECK(huge!=0,4);
-        hgl::render::vulkan::CaptureBufferInfo info{};
+        hgl::vulkan::CaptureBufferInfo info{};
         CHECK(DCQ::GetBufferInfo(huge,info),4);
         DSQ::RequestInput in=MakeInput(Fixture::kWorld,"ShadowCull",B::After,
                                        huge,info.generation,0,80ull*1024*1024);
@@ -466,7 +466,7 @@ int main()
         const uint64_t res=DCQ::RegisterBufferMeta("Chunked",size,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,Fixture::kWorld);
         CHECK(res!=0,6);
-        hgl::render::vulkan::CaptureBufferInfo info{};
+        hgl::vulkan::CaptureBufferInfo info{};
         CHECK(DCQ::GetBufferInfo(res,info),6);
         DSQ::RequestInput in=MakeInput(Fixture::kWorld,"ShadowCull",DSQ::Boundary::After,
                                        res,info.generation,0,size);
@@ -619,7 +619,7 @@ int main()
         CHECK(DSQ::Release(queued_id),10);
 
         // 已录制的成员属于冻结旧代次：重建后仍可完成并发布
-        hgl::render::vulkan::CaptureBufferInfo info{};
+        hgl::vulkan::CaptureBufferInfo info{};
         CHECK(DCQ::GetBufferInfo(f.cmds,info),10);
         in.buffers[0].generation=info.generation;
         const uint64_t id=DSQ::Request(in,&err);
@@ -961,7 +961,7 @@ int main()
         const uint64_t buf2=DCQ::RegisterBufferMeta("TwoWorld.Buf",4096,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,kWorld2);
         CHECK(buf2!=0,18);
-        hgl::render::vulkan::CaptureBufferInfo info2{};
+        hgl::vulkan::CaptureBufferInfo info2{};
         CHECK(DCQ::GetBufferInfo(buf2,info2),18);
 
         // 两请求使用完全相同的 epoch/serial/slot，仅 world 不同

@@ -2,7 +2,7 @@
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 Fence::Fence(VkDevice d,VkFence f,const OSString &fence_name)
     :Object()
@@ -32,4 +32,4 @@ void Fence::OnRelease()
     fence=VK_NULL_HANDLE;
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

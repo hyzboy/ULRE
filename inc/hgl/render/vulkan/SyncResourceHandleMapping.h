@@ -33,7 +33,7 @@ namespace hgl
 {
     /// sync 句柄 → 统一句柄。`domain_id` 必须是本 kind 的已分配域（见 MakeSyncResourceDomainDesc）。
     inline ResourceHandle<SyncResourceTag> MakeSyncResourceHandle(uint64 domain_id,
-                                                                  const ::hgl::render::vulkan::SyncResourceHandle &sync) noexcept
+                                                                  const ::hgl::vulkan::SyncResourceHandle &sync) noexcept
     {
         using Handle = ResourceHandle<SyncResourceTag>;
 
@@ -58,11 +58,11 @@ namespace hgl
      * `handle.Domain()` 属于同一域；本函数无法自行验证域归属，故要求
      * `domain_matches` 由调用点显式给出（域解析失败时传 false → 返回无效句柄）。
      */
-    inline ::hgl::render::vulkan::SyncResourceHandle ToSyncResourceHandle(const ResourceHandle<SyncResourceTag> &handle,
+    inline ::hgl::vulkan::SyncResourceHandle ToSyncResourceHandle(const ResourceHandle<SyncResourceTag> &handle,
                                                           uint64 device_generation,
                                                           bool domain_matches) noexcept
     {
-        ::hgl::render::vulkan::SyncResourceHandle out;
+        ::hgl::vulkan::SyncResourceHandle out;
 
         if (!domain_matches || !handle.IsValid() || !handle.IsKindOfTag())
             return out;

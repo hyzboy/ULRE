@@ -151,7 +151,7 @@ BufferHandle GlobalSSBOBufferRegistry::DetachGlobalAddressesTable()
 #if ULRE_ENABLE_DEBUG_BRIDGE
     if (global_addresses_capture_id)
     {
-        ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(global_addresses_capture_id);
+        ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(global_addresses_capture_id);
         global_addresses_capture_id = 0;
     }
 #endif
@@ -224,7 +224,7 @@ void GlobalSSBOBufferRegistry::Release()
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (pool_capture_ids[index])
         {
-            ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(pool_capture_ids[index]);
+            ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(pool_capture_ids[index]);
             pool_capture_ids[index] = 0;
         }
 #endif
@@ -356,7 +356,7 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
 {
     const uint32_t ssbo_id = ::hgl::mtl::MakeRecipeSSBOId(static_cast<uint32_t>(config.type) + 1u);
     const AnsiString pool_name = AnsiString("Global:") + config.name;
-    ::hgl::render::vulkan::Buffer *created_buffer = nullptr;
+    ::hgl::vulkan::Buffer *created_buffer = nullptr;
 
     if (IsArenaRangePoolType(config.type))
     {
@@ -420,7 +420,7 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
     // 设备级全局资源 ⇒ owner_world=0；DebugBridge 关闭时 RegisterBuffer 内部直接返回 0。
 #if ULRE_ENABLE_DEBUG_BRIDGE
     pool_capture_ids[static_cast<uint32_t>(config.type)] =
-        ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(created_buffer, pool_name.c_str());
+        ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(created_buffer, pool_name.c_str());
 #endif
 
     return true;
@@ -453,8 +453,8 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
         return false;
     }
 
-    global_addresses_table_buffer->SetUpdateClass(::hgl::render::vulkan::BufferUpdateClass::Default);
-    global_addresses_table = ::hgl::render::vulkan::StructView<GlobalAddresses>::Create(global_addresses_table_buffer, false);
+    global_addresses_table_buffer->SetUpdateClass(::hgl::vulkan::BufferUpdateClass::Default);
+    global_addresses_table = ::hgl::vulkan::StructView<GlobalAddresses>::Create(global_addresses_table_buffer, false);
     if (!global_addresses_table)
     {
         MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Failed to create StructView for GlobalAddressesTable");
@@ -502,7 +502,7 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     // P4：全局地址表（CreateSSBO，含 TRANSFER_SRC）接入诊断快照能力表（设备级 ⇒ owner_world=0）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
     global_addresses_capture_id =
-        ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(global_addresses_table_buffer, "GlobalAddressesTable");
+        ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(global_addresses_table_buffer, "GlobalAddressesTable");
 #endif
 
     return true;

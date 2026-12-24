@@ -2,7 +2,7 @@
 
 #include <hgl/CoreType.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     struct DeviceCloseReport;
 }
@@ -32,7 +32,7 @@ namespace hgl::scene
     /// coordinated by GraphicsContext; consumers can only inspect this snapshot.
     struct SceneCloseEvidenceAccess
     {
-        const ::hgl::render::vulkan::DeviceCloseReport *report = nullptr;
+        const ::hgl::vulkan::DeviceCloseReport *report = nullptr;
         bool admissions_open = false;
         bool shutdown_started = false;
         uint32 refused_admissions = 0;

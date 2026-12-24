@@ -1,6 +1,6 @@
 #pragma once
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     using DebugBridgeStartFn = bool(*)();
     using DebugBridgeStopFn = void(*)();

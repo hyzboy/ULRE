@@ -6,7 +6,7 @@
 #include <hgl/render/vulkan/buffer/ArenaRangePool.h>
 #include <hgl/render/vulkan/buffer/SharedRangeProofRegistry.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class ArenaRangePool;
     class Device;
@@ -141,4 +141,4 @@ namespace hgl::render::vulkan
 
         SharedRangeLeaseStats GetStats() const;
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

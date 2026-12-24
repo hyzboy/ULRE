@@ -12,7 +12,7 @@
 #include<source_location>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class Device;
     class BufferOwner;
@@ -135,6 +135,6 @@ namespace hgl::render::vulkan
         /// 归还一条由本分配器创建的 **VertexAttribBuffer**（索引缓冲走 `ReleaseAllocatorIndexBuffer`）。
         virtual void ReleaseAllocatedBuffer(BufferOwner *buffer) = 0;
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

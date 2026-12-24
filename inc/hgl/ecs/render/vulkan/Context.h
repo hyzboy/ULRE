@@ -93,7 +93,7 @@ namespace hgl
          * Acts as the main container for the ECS simulation
          */
         class ECSContext : public ECSCoreContext, public scene::RenderTargetObserver, public IWorldSpatialObserver,
-                           public ::hgl::render::vulkan::IDeviceCloseContributor
+                           public ::hgl::vulkan::IDeviceCloseContributor
         {
         private:
             friend class WorldRenderRunner;
@@ -116,7 +116,7 @@ namespace hgl
             friend struct RenderPassSetupTestAccess;
 
             // ── R2-D 关闭状态机 ──
-            ::hgl::render::vulkan::DeviceCloseReport close_report_;      ///< 最近一次 Close() 结果（终态缓存）
+            ::hgl::vulkan::DeviceCloseReport close_report_;      ///< 最近一次 Close() 结果（终态缓存）
             bool in_close_ = false;                      ///< 正在 Close() 内（重入 ⇒ 合成 Blocked）
             bool close_was_active_ = false;              ///< 首次进入时世界是否 active（Blocked 重试沿用）
             /// `close_was_active_` 是否已由本次关闭的第一个进入点定档（修2.5）。
@@ -231,7 +231,7 @@ namespace hgl
             /// @param device GPU 设备
             /// @param target 渲染目标
             /// @return 成功返回 true
-            bool Initialize(hgl::render::vulkan::Device* device, hgl::render::vulkan::IRenderTarget* target);
+            bool Initialize(hgl::vulkan::Device* device, hgl::vulkan::IRenderTarget* target);
 
             /**
              * R2-D：分阶段、可报告的世界关闭（§4.4）。
@@ -246,23 +246,23 @@ namespace hgl
              *
              * @param policy 退休推进预算与设备丢失终态策略（默认值即可）
              */
-            ::hgl::render::vulkan::DeviceCloseReport Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy = ::hgl::render::vulkan::DeviceClosePolicy::Default());
+            ::hgl::vulkan::DeviceCloseReport Close(const ::hgl::vulkan::DeviceClosePolicy &policy = ::hgl::vulkan::DeviceClosePolicy::Default());
 
             /// 最近一次 `Close()` 的报告（含 `Blocked` 的中间态）
-            const ::hgl::render::vulkan::DeviceCloseReport &GetCloseReport() const { return close_report_; }
+            const ::hgl::vulkan::DeviceCloseReport &GetCloseReport() const { return close_report_; }
 
-            /// 是否已达终态（`::hgl::render::vulkan::Closed` 或 `DeviceLostFinalized`）
+            /// 是否已达终态（`::hgl::vulkan::Closed` 或 `DeviceLostFinalized`）
             bool IsClosed() const
             {
-                return close_report_.status == ::hgl::render::vulkan::DeviceCloseStatus::Closed
-                    || close_report_.status == ::hgl::render::vulkan::DeviceCloseStatus::DeviceLostFinalized;
+                return close_report_.status == ::hgl::vulkan::DeviceCloseStatus::Closed
+                    || close_report_.status == ::hgl::vulkan::DeviceCloseStatus::DeviceLostFinalized;
             }
 
             /// Shut down the world
             /// R2-D 起降级为 `Close()` 的 void 适配器：只保留调用方签名，不再决定关闭语义。
             void Shutdown() override;
 
-        public: //::hgl::render::vulkan::IDeviceCloseContributor（设备走关闭流程时被反调）
+        public: //::hgl::vulkan::IDeviceCloseContributor（设备走关闭流程时被反调）
 
             virtual const char *CloseContributorName() const override { return "ECSContext"; }
 
@@ -292,7 +292,7 @@ namespace hgl
             bool RenderTo(const TargetPassRequest &req);
 
             /// 便捷重载：显式清屏色（等价于 request{target=rt, clear, use_target_clear=false}）
-            bool RenderTo(::hgl::render::vulkan::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime = 0.0f, CullMode cull_mode = CullMode::Inherit);
+            bool RenderTo(::hgl::vulkan::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime = 0.0f, CullMode cull_mode = CullMode::Inherit);
 
             /// Run a full render frame with a pre-render callback
             /// （主窗口帧驱动唯一公共入口，由 WorkManager 调用）
@@ -327,8 +327,8 @@ namespace hgl
             WorldRenderEnvironment &Environment() { return render_environment; }
             const WorldRenderEnvironment &Environment() const { return render_environment; }
 
-            void OnSwapchainTargetChanged(hgl::render::vulkan::IRenderTarget *target) override;
-            void OnRenderTargetResized(hgl::render::vulkan::IRenderTarget *target, uint32 width, uint32 height) override;
+            void OnSwapchainTargetChanged(hgl::vulkan::IRenderTarget *target) override;
+            void OnRenderTargetResized(hgl::vulkan::IRenderTarget *target, uint32 width, uint32 height) override;
 
             /// 本 pass 活跃相机的**槽号**（世界内；PushConstants 的 `camera_row` 由它算出行号）。
             /// 只由本世界的 pass 设置路径（`RenderTo`）写 —— 不做公开 setter，避免出现第二个写者。

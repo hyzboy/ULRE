@@ -14,8 +14,8 @@ namespace hgl::ecs
     {
         const SplineLocalCurveSnapshot *curve = nullptr;
         uint32_t section_count = 0u;
-        hgl::render::vulkan::SharedRangeLease curve_lease;
-        hgl::render::vulkan::SharedRangeLease section_lease;
+        hgl::vulkan::SharedRangeLease curve_lease;
+        hgl::vulkan::SharedRangeLease section_lease;
 
         bool IsValid() const
         {
@@ -37,12 +37,12 @@ namespace hgl::ecs
         SplineCurveResidency(const SplineCurveResidency &) = delete;
         SplineCurveResidency &operator=(const SplineCurveResidency &) = delete;
 
-        bool Init(hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                  hgl::render::vulkan::ArenaRangePool *curve_pool,
-                  hgl::render::vulkan::ArenaRangePool *section_pool);
-        bool IsFor(hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                   hgl::render::vulkan::ArenaRangePool *curve_pool,
-                   hgl::render::vulkan::ArenaRangePool *section_pool) const;
+        bool Init(hgl::vulkan::SharedRangeLeaseManager *leases,
+                  hgl::vulkan::ArenaRangePool *curve_pool,
+                  hgl::vulkan::ArenaRangePool *section_pool);
+        bool IsFor(hgl::vulkan::SharedRangeLeaseManager *leases,
+                   hgl::vulkan::ArenaRangePool *curve_pool,
+                   hgl::vulkan::ArenaRangePool *section_pool) const;
         bool IsReady() const;
 
         /// Returns an existing strong reference or allocates, writes and publishes
@@ -67,9 +67,9 @@ namespace hgl::ecs
         uint32_t GetTrackedEntryCount() const { return static_cast<uint32_t>(entries_.GetCount()); }
 
     private:
-        hgl::render::vulkan::SharedRangeLeaseManager *leases_ = nullptr;
-        hgl::render::vulkan::ArenaRangePool *curve_pool_ = nullptr;
-        hgl::render::vulkan::ArenaRangePool *section_pool_ = nullptr;
+        hgl::vulkan::SharedRangeLeaseManager *leases_ = nullptr;
+        hgl::vulkan::ArenaRangePool *curve_pool_ = nullptr;
+        hgl::vulkan::ArenaRangePool *section_pool_ = nullptr;
         hgl::UnorderedMap<const SplineLocalCurveSnapshot *,
                           hgl::WeakPtr<SplineCurveResident>> entries_;
     };

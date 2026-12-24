@@ -32,7 +32,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 

@@ -109,7 +109,7 @@ namespace hgl::ecs::detail
         last_failure_frame = frame_serial;
     }
 
-    bool LineBufferCandidate::Create(::hgl::render::vulkan::Device *dev,
+    bool LineBufferCandidate::Create(::hgl::vulkan::Device *dev,
                                      scene::BufferManager *bm,
                                      const scene::GeometryVertexFormat &format,
                                      const AnsiString &name,
@@ -121,9 +121,9 @@ namespace hgl::ecs::detail
                                          name,
                                          capacity_lines * 2u,
                                          0,
-                                         ::hgl::render::vulkan::IndexType::AUTO,
+                                         ::hgl::vulkan::IndexType::AUTO,
                                          bm,
-                                         ::hgl::render::vulkan::BufferAllocPolicy::StagedUpload);
+                                         ::hgl::vulkan::BufferAllocPolicy::StagedUpload);
         if (!geometry)
         {
             MLogErrorF(ECSLine,"{} Failed to create replacement LineBuffer geometry (capacity={})", log_tag, capacity_lines);
@@ -176,24 +176,24 @@ namespace hgl::ecs::detail
         draw_range  = nullptr;
     }
 
-    bool RecordGeometryReadUses(::hgl::render::vulkan::RenderCmdBuffer *cmd, const scene::Geometry *geometry)
+    bool RecordGeometryReadUses(::hgl::vulkan::RenderCmdBuffer *cmd, const scene::Geometry *geometry)
     {
         if (!cmd || !geometry)
             return true;
 
-        const auto record_read = [cmd](const ::hgl::render::vulkan::ResourceIdentity &key, const char *label)
+        const auto record_read = [cmd](const ::hgl::vulkan::ResourceIdentity &key, const char *label)
         {
-            if (!::hgl::render::vulkan::IsUsableResourceIdentity(key))
+            if (!::hgl::vulkan::IsUsableResourceIdentity(key))
             {
                 MLogErrorF(ECSLine,"[LineBuffer] {} 无可用本体身份，放弃本次绘制（用途证据不可缺失）", label);
                 return false;
             }
 
-            ::hgl::render::vulkan::ResourceLease lease;
-            const ::hgl::render::vulkan::FrameDiag diag =
-                cmd->RecordResourceUse(key, ::hgl::render::vulkan::ResourceUsage::Read, lease);
+            ::hgl::vulkan::ResourceLease lease;
+            const ::hgl::vulkan::FrameDiag diag =
+                cmd->RecordResourceUse(key, ::hgl::vulkan::ResourceUsage::Read, lease);
 
-            if (!diag.Ok() && diag.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)
+            if (!diag.Ok() && diag.status != ::hgl::vulkan::FrameSubmitStatus::Already)
             {
                 MLogErrorF(ECSLine,"[LineBuffer] {} 用途登记被拒({})，放弃本次绘制",
                           label,
@@ -208,7 +208,7 @@ namespace hgl::ecs::detail
 
         for (uint32_t i = 0; i < vab_count; ++i)
         {
-            ::hgl::render::vulkan::VertexAttribBuffer *const vab = geometry->GetVertexAttribBuffer(static_cast<int>(i));
+            ::hgl::vulkan::VertexAttribBuffer *const vab = geometry->GetVertexAttribBuffer(static_cast<int>(i));
 
             if (!vab)
                 continue;
@@ -219,7 +219,7 @@ namespace hgl::ecs::detail
 
         // 索引缓冲同样由 shader 通过 mesh_draw_params.addr_index 按 BDA 读取；
         // 它不在 VertexAttribBuffer 列表中，漏登记会让索引缓冲在仍被使用时被回收复用。
-        if (::hgl::render::vulkan::IndexBuffer *const ibo = geometry->GetIBO())
+        if (::hgl::vulkan::IndexBuffer *const ibo = geometry->GetIBO())
         {
             if (!record_read(ibo->GetResourceIdentity(), "IBO"))
                 return false;
@@ -228,25 +228,25 @@ namespace hgl::ecs::detail
         return true;
     }
 
-    bool RecordBufferReadUse(::hgl::render::vulkan::RenderCmdBuffer *cmd,
-                             const ::hgl::render::vulkan::ResourceIdentity &identity,
+    bool RecordBufferReadUse(::hgl::vulkan::RenderCmdBuffer *cmd,
+                             const ::hgl::vulkan::ResourceIdentity &identity,
                              const char *what)
     {
         if (!cmd)
             return false;
 
-        if (!::hgl::render::vulkan::IsUsableResourceIdentity(identity))
+        if (!::hgl::vulkan::IsUsableResourceIdentity(identity))
         {
             MLogErrorF(ECSLine,"[LineBuffer] {} 无可用本体身份，放弃本次绘制",
                       what ? what : "buffer");
             return false;
         }
 
-        ::hgl::render::vulkan::ResourceLease lease;
-        const ::hgl::render::vulkan::FrameDiag diag =
-            cmd->RecordResourceUse(identity, ::hgl::render::vulkan::ResourceUsage::Read, lease);
+        ::hgl::vulkan::ResourceLease lease;
+        const ::hgl::vulkan::FrameDiag diag =
+            cmd->RecordResourceUse(identity, ::hgl::vulkan::ResourceUsage::Read, lease);
 
-        if (!diag.Ok() && diag.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)
+        if (!diag.Ok() && diag.status != ::hgl::vulkan::FrameSubmitStatus::Already)
         {
             MLogErrorF(ECSLine,"[LineBuffer] {} 用途登记被拒({})，放弃本次绘制",
                       what ? what : "buffer",

@@ -35,7 +35,7 @@
 #include <cstring>
 
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl;
 using hgl::scene::BufferLifecycleBook;
 using hgl::scene::BufferLifecycleStats;

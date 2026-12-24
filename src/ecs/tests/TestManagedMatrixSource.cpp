@@ -21,7 +21,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::scene;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
@@ -43,7 +43,7 @@ namespace
         return actual && std::strcmp(actual, expected) == 0;
     }
 
-    bool WaitComplete(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitComplete(hgl::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         for (int i = 0; i < 1000; ++i)
         {
@@ -54,7 +54,7 @@ namespace
         return false;
     }
 
-    bool MakeEmptySubmission(Device *device, hgl::render::vulkan::Queue *queue, CommandBuffer *cmd,
+    bool MakeEmptySubmission(Device *device, hgl::vulkan::Queue *queue, CommandBuffer *cmd,
                              GpuSubmissionToken &out_token,
                              Semaphore *signal = nullptr)
     {
@@ -106,8 +106,8 @@ int main()
         return 1;
     }
 
-    hgl::render::vulkan::Queue *queue = device->CreateQueue(ObjectNameBuilder("ManagedMatrixQueue"), 8);
-    hgl::render::vulkan::Queue *consumer_queue = device->CreateQueue(ObjectNameBuilder("ManagedMatrixConsumerQueue"), 4);
+    hgl::vulkan::Queue *queue = device->CreateQueue(ObjectNameBuilder("ManagedMatrixQueue"), 8);
+    hgl::vulkan::Queue *consumer_queue = device->CreateQueue(ObjectNameBuilder("ManagedMatrixConsumerQueue"), 4);
     RenderCmdBuffer *producer_cmd = device->CreateRenderCommandBuffer(
         ObjectNameBuilder("ManagedMatrixProducerCmd"));
     Check(queue && consumer_queue && producer_cmd, "real queue and producer command ready");

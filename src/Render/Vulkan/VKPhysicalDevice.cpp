@@ -8,7 +8,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 namespace
 {
     void debug_queue_family_properties_out(const char *front,const ValueArray<VkQueueFamilyProperties> &qfp_list)
@@ -430,5 +430,5 @@ uint32_t PhysicalDevice::GetTransferFamilyIndex(uint32_t graphics_family) const
     // 3. 回退为图形队列族（图形队列族强制隐式支持传输）
     return graphics_family;
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 

@@ -2,7 +2,7 @@
 #include<hgl/type/StrChar.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 namespace
 {
     //enum class ColorDataTypeEnum:uint8
@@ -339,4 +339,4 @@ const ColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs)
 
     return nullptr;
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -326,7 +326,7 @@ namespace hgl::scene
     {
     private:
 
-        ::hgl::render::vulkan::Device *   device           = nullptr;    ///<不拥有，可为空（只算计划不需要设备）
+        ::hgl::vulkan::Device *   device           = nullptr;    ///<不拥有，可为空（只算计划不需要设备）
 
         ValueArray<ModelAsset *> assets;                ///<句柄表（拥有）
 
@@ -357,12 +357,12 @@ namespace hgl::scene
     public:
 
         /// 绑定目标设备（设备起来之后才拿得到）；几何由 `GeometryAssetRegistry` 持有。
-        void SetTargets(::hgl::render::vulkan::Device *dev)
+        void SetTargets(::hgl::vulkan::Device *dev)
         {
             device = dev;
         }
 
-        ::hgl::render::vulkan::Device *   GetDevice         ()const { return device; }
+        ::hgl::vulkan::Device *   GetDevice         ()const { return device; }
 
     public:
 

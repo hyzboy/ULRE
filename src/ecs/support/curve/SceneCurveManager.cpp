@@ -121,7 +121,7 @@ namespace hgl::ecs
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
         hgl::scene::GeometryFactoryInternal::DestroyRef(geometry);
-        hgl::render::vulkan::BufferLifecycleAccess::Destroy(mesh_draw_params);
+        hgl::vulkan::BufferLifecycleAccess::Destroy(mesh_draw_params);
         mesh_draw_params = nullptr;
         line_count = 0;
         gpu_capacity = 0;
@@ -136,7 +136,7 @@ namespace hgl::ecs
 
     bool SceneCurveManager::LineBuffer::EnsureCapacity(
         const uint32_t needed,
-        ::hgl::render::vulkan::Device *dev,
+        ::hgl::vulkan::Device *dev,
         scene::BufferManager *bm,
         const uint32_t frame_serial,
         const uint32_t frame_slot,
@@ -212,8 +212,8 @@ namespace hgl::ecs
 
         bool replacement_installed = false;
         {
-            hgl::render::vulkan::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
-            hgl::render::vulkan::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
+            hgl::vulkan::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
+            hgl::vulkan::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
             TransformIDAccessor candidate_va_transform(candidate_geometry->GetVertexAttribBuffer(transform_idx));
             const bool pos_valid = candidate_va_pos.IsValid();
             const bool color_valid = candidate_va_color.IsValid();
@@ -225,8 +225,8 @@ namespace hgl::ecs
             }
             else
             {
-                va_pos = static_cast<hgl::render::vulkan::TypedArrayView3f &&>(candidate_va_pos);
-                va_color = static_cast<hgl::render::vulkan::TypedArrayView1u8 &&>(candidate_va_color);
+                va_pos = static_cast<hgl::vulkan::TypedArrayView3f &&>(candidate_va_pos);
+                va_color = static_cast<hgl::vulkan::TypedArrayView1u8 &&>(candidate_va_color);
                 va_transform = static_cast<TransformIDAccessor &&>(candidate_va_transform);
                 if (geometry || data_buffer || draw_range)
                 {
@@ -262,7 +262,7 @@ namespace hgl::ecs
         return true;
     }
 
-    void SceneCurveManager::LineBuffer::Draw(::hgl::render::vulkan::RenderCmdBuffer *cmd, const uint32_t max_group_count_x)
+    void SceneCurveManager::LineBuffer::Draw(::hgl::vulkan::RenderCmdBuffer *cmd, const uint32_t max_group_count_x)
     {
         if (!cmd)
             return;
@@ -870,12 +870,12 @@ namespace hgl::ecs
         buffer_dirty_ = !line_buffer_.draw_ready;
     }
 
-    void SceneCurveManager::Render(::hgl::render::vulkan::RenderCmdBuffer *cmd)
+    void SceneCurveManager::Render(::hgl::vulkan::RenderCmdBuffer *cmd)
     {
         if (!cmd || total_line_count_ == 0 || !initialized_ || !material_)
             return;
-        ::hgl::render::vulkan::IRenderTarget *active_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
-        ::hgl::render::vulkan::RenderPass *active_pass = active_target ? active_target->GetRenderPass() : nullptr;
+        ::hgl::vulkan::IRenderTarget *active_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
+        ::hgl::vulkan::RenderPass *active_pass = active_target ? active_target->GetRenderPass() : nullptr;
         if (!active_pass)
             return;
         if (context_->Runner().PassScope().IsCardShadowLayerPass())
@@ -898,7 +898,7 @@ namespace hgl::ecs
             if (auto *gc = rc->GetGraphicsContext())
                 gc->BindGlobalDescriptorSets(cmd, material_->GetPipelineLayout());
         line_buffer_.material = material_;
-        ::hgl::render::vulkan::GPUBuffer *l2w_gpu = nullptr;
+        ::hgl::vulkan::GPUBuffer *l2w_gpu = nullptr;
         if (bound_transform_data_buffer_)
             l2w_gpu = bound_transform_data_buffer_->GetGPUBuffer();
         const uint32_t active_cam_row = context_ ? context_->GetActiveCameraRow() : 0;

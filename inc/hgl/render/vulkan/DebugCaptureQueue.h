@@ -6,7 +6,7 @@
 #include<cstdio>
 #include<cstring>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class IRenderTarget;
     class Buffer;

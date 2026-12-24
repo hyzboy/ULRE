@@ -23,7 +23,7 @@ namespace hgl::ecs
         if (!render_target)
             return;
 
-        auto *swapchain_rt = dynamic_cast<::hgl::render::vulkan::SwapchainRenderTarget*>(render_target);
+        auto *swapchain_rt = dynamic_cast<::hgl::vulkan::SwapchainRenderTarget*>(render_target);
         if (!swapchain_rt)
             return;
 

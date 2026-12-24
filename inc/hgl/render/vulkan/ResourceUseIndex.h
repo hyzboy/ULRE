@@ -44,7 +44,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class ResourceUseSet;
     class ResourceUseIndexAccess;
@@ -961,6 +961,6 @@ namespace hgl::render::vulkan
 
         index = nullptr;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

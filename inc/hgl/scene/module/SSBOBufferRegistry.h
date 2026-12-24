@@ -22,7 +22,7 @@ struct SSBOBufferBinding
 {
     ::hgl::mtl::SSBOType ssbo_type = ::hgl::mtl::SSBOType::UserDefined;
     uint32_t ssbo_id = 0;
-    ::hgl::render::vulkan::Buffer *buffer = nullptr;
+    ::hgl::vulkan::Buffer *buffer = nullptr;
     uint32_t element_capacity = 0;
     uint32_t element_stride = 0;
 };
@@ -35,7 +35,7 @@ private:
 
     ManagedArray<MaterialTextureReferencePool> material_texture_reference_pools;
 
-    ::hgl::render::vulkan::Buffer *null_row_buffer  = nullptr;   ///< 64B 零填充"空行"
+    ::hgl::vulkan::Buffer *null_row_buffer  = nullptr;   ///< 64B 零填充"空行"
     uint64_t      null_row_address = 0;
 
 private:
@@ -62,7 +62,7 @@ public:
 
     bool Touch(const ::hgl::mtl::SSBOAddress &address);
 
-    bool RegisterBuffer(const ::hgl::mtl::SSBOAddress &address, ::hgl::render::vulkan::Buffer *buffer, uint32_t element_capacity = 0);
+    bool RegisterBuffer(const ::hgl::mtl::SSBOAddress &address, ::hgl::vulkan::Buffer *buffer, uint32_t element_capacity = 0);
 
     bool ClearDomain(const ::hgl::mtl::SSBOAddress &address);
 
@@ -98,7 +98,7 @@ public:
         const ::hgl::mtl::MaterialTextureReferenceLayout &layout);
 
     /// Backing buffer of the pool that owns an allocated texture configuration row.
-    ::hgl::render::vulkan::Buffer *GetMaterialTextureConfigurationBuffer(
+    ::hgl::vulkan::Buffer *GetMaterialTextureConfigurationBuffer(
         const MaterialTextureConfigurationAllocation &allocation) const;
 
     /**

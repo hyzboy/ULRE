@@ -6,7 +6,7 @@
 #include<cstdint>
 #include<cassert>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 const VkDeviceSize Device::GetUBOAlign   (){return attr->physical_device->GetUBOAlign();}
 const VkDeviceSize Device::GetSSBOAlign  (){return attr->physical_device->GetSSBOAlign();}
@@ -468,4 +468,4 @@ bool DeviceMemory::BindImage(VkImage image)
 
     return(vkBindImageMemory(device,image,memory,memory_offset)==VK_SUCCESS);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

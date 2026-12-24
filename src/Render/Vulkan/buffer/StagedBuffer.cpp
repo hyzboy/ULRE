@@ -6,7 +6,7 @@
 #include<string.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 StagedBuffer::StagedBuffer(const std::string &name,
                            VkDevice dev,
@@ -173,4 +173,4 @@ void StagedBuffer::ClearDirty()
     ClearTrackedDirty();
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

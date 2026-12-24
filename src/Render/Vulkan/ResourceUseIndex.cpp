@@ -5,7 +5,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     ResourceUseIndex::ResourceUseIndex(const int capacity, const int closed_capacity)
         : capacity_limit(capacity > 0 ? capacity : kDefaultCapacity),
@@ -1091,4 +1091,4 @@ namespace hgl::render::vulkan
             query_drain_cond.Wait(&lock, remaining);
         }
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

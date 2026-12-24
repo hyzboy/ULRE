@@ -1,8 +1,8 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
-#include<hgl/render/vulkan/VKSyncTrace.h>   // ::hgl::render::vulkan::SyncSubmitStatus（R3 结构化队列提交结果）
-#include<hgl/render/vulkan/VKSubmitResult.h> // ::hgl::render::vulkan::SubmitResult（R3-B：队列提交的结构化结果通道）
+#include<hgl/render/vulkan/VKSyncTrace.h>   // ::hgl::vulkan::SyncSubmitStatus（R3 结构化队列提交结果）
+#include<hgl/render/vulkan/VKSubmitResult.h> // ::hgl::vulkan::SubmitResult（R3-B：队列提交的结构化结果通道）
 #include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
@@ -21,7 +21,7 @@ namespace hgl::ecs
      * 供 trace、剔除历史提交与 R2 状态发布作为事实来源。
      *
      * R3-B：`LastSubmitResult()` 给出同一事实的结构化版本（status/token/reason/identity）。
-     * R3-D：交换链路径已接线 `::hgl::render::vulkan::IRenderTarget::SubmitDetailed`，因此这里承载的是
+     * R3-D：交换链路径已接线 `::hgl::vulkan::IRenderTarget::SubmitDetailed`，因此这里承载的是
      * `Queue::SubmitDetailed` 的确定性结果（含 reason），不再由适配层推导；
      * `WasSuccessful()` = `IsSubmitted() && LastPresentOk()`，与历史 bool 语义一致。
      */
@@ -31,9 +31,9 @@ namespace hgl::ecs
 
         bool last_submit_ok = true;
 
-        ::hgl::render::vulkan::SyncSubmitStatus last_queue_submit = ::hgl::render::vulkan::SyncSubmitStatus::Unknown;
+        ::hgl::vulkan::SyncSubmitStatus last_queue_submit = ::hgl::vulkan::SyncSubmitStatus::Unknown;
 
-        ::hgl::render::vulkan::SubmitResult last_submit_result;
+        ::hgl::vulkan::SubmitResult last_submit_result;
 
     public:
 
@@ -46,9 +46,9 @@ namespace hgl::ecs
 
         bool WasSuccessful() const { return last_submit_ok; }
 
-        ::hgl::render::vulkan::SyncSubmitStatus LastQueueSubmit() const { return last_queue_submit; }
+        ::hgl::vulkan::SyncSubmitStatus LastQueueSubmit() const { return last_queue_submit; }
 
         /// R3-B：最近一次队列提交的结构化结果（含 token 与可审计 reason）
-        const ::hgl::render::vulkan::SubmitResult& LastSubmitResult() const { return last_submit_result; }
+        const ::hgl::vulkan::SubmitResult& LastSubmitResult() const { return last_submit_result; }
     };
 }//namespace hgl::ecs

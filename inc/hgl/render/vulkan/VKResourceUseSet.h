@@ -9,7 +9,7 @@
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/util/hash/FNV1a.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class SubmissionCompletionOracle;
 class ResourceUseIndex;
@@ -898,6 +898,6 @@ void    UseSetAuditAddRecorded(int64_t delta);    ///<已录制未提交的命�
 int64_t UseSetAuditRecording();
 int64_t UseSetAuditRecorded();
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

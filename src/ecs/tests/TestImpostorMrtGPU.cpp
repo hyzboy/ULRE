@@ -18,7 +18,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
@@ -260,7 +260,7 @@ int main()
 
     bool ok = true;
     scene::GraphicsContext *gc = app.GetECSContext() ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
-    ::hgl::render::vulkan::Device *device = app.GetDevice();
+    ::hgl::vulkan::Device *device = app.GetDevice();
     scene::RenderTargetManager *rtm = gc ? gc->GetRenderTargetManager() : nullptr;
     const VkDevice dev = device ? device->GetDevice() : VK_NULL_HANDLE;
     ok = Check(gc && device && rtm && dev, "graphics context/device unavailable") && ok;
@@ -312,7 +312,7 @@ int main()
 
     if (rt_owned.get())
     {
-        const ::hgl::render::vulkan::DeviceCloseReport prepared = app.PrepareClose();
+        const ::hgl::vulkan::DeviceCloseReport prepared = app.PrepareClose();
         ok = Check(prepared.status == DeviceCloseStatus::GatePrepared, "device quiescence before target release") && ok;
     }
     if (dev != VK_NULL_HANDLE)

@@ -120,8 +120,8 @@ int main()
             ok = Check(snapshot->HasChannel(ImpostorChannel::ShadedColor)
                     && snapshot->HasChannel(ImpostorChannel::Depth)
                     && !snapshot->HasChannel(ImpostorChannel::BaseColor), "fixed snapshot channels") && ok;
-            ::hgl::render::vulkan::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
-            ::hgl::render::vulkan::Texture2DArray *depth = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+            ::hgl::vulkan::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
+            ::hgl::vulkan::Texture2DArray *depth = snapshot->GetChannelTexture(ImpostorChannel::Depth);
             ok = Check(shaded && depth, "snapshot channel textures") && ok;
             if (shaded)
                 ok = Check(shaded->GetWidth() == 64u && shaded->GetHeight() == 64u && shaded->GetLayer() == 4u

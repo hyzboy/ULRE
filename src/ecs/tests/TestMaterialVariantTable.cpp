@@ -1,9 +1,8 @@
 ﻿#include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
-using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -13,9 +12,9 @@ using namespace hgl::ecs;
 namespace
 {
     /// 造一个非空 program 占位指针（只验证"记录可读写"，不解引用）。
-    hgl::render::vulkan::ShaderProgram *FakeProgram(const uintptr_t v)
+    hgl::vulkan::ShaderProgram *FakeProgram(const uintptr_t v)
     {
-        return reinterpret_cast<hgl::render::vulkan::ShaderProgram *>(v);
+        return reinterpret_cast<hgl::vulkan::ShaderProgram *>(v);
     }
 }
 

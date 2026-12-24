@@ -5,7 +5,7 @@
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 class Surface;
 
 struct HardwareRequirement
@@ -356,6 +356,6 @@ inline Device *CreateRenderDeviceHDR(Instance *vi,
 {
     return CreateRenderDevice(vi,win,req,&PreferHDR,&PreferLinear,&PreferDepth);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

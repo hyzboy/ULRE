@@ -17,10 +17,10 @@ namespace
             return false;
         }
 
-        if(::hgl::render::vulkan::IsBlockCompressedFormat(format))
+        if(::hgl::vulkan::IsBlockCompressedFormat(format))
         {
             uint32_t bytes = 0;
-            if(!::hgl::render::vulkan::GetBlockCompressedLevelBytes(format,width,height,bytes) || bytes == 0)
+            if(!::hgl::vulkan::GetBlockCompressedLevelBytes(format,width,height,bytes) || bytes == 0)
             {
                 if(out_reason) *out_reason = "unsupported-block-format-level";
                 return false;
@@ -29,7 +29,7 @@ namespace
             return true;
         }
 
-        const uint32_t stride = ::hgl::render::vulkan::GetStrideByFormat(format);
+        const uint32_t stride = ::hgl::vulkan::GetStrideByFormat(format);
         if(stride == 0)
         {
             if(out_reason) *out_reason = "unsupported-format-stride";
@@ -74,7 +74,7 @@ bool BuildTextureCandidateSubresources(const TextureCandidateImageSpec &spec,
         return false;
     }
 
-    if(!::hgl::render::vulkan::CheckVulkanFormat(spec.format))
+    if(!::hgl::vulkan::CheckVulkanFormat(spec.format))
     {
         if(out_reason) *out_reason = "unknown-format";
         return false;
@@ -253,7 +253,7 @@ bool TextureCandidateTransactionCore::Prepare(const TextureCandidateImageSpec &s
     total_snapshot_bytes_ = total_bytes;
     subresources_ = subresources;
     submission_token_.Reset();
-    last_query_ = ::hgl::render::vulkan::SubmissionQueryResult::Pending;
+    last_query_ = ::hgl::vulkan::SubmissionQueryResult::Pending;
     completion_reported_ = false;
     state_ = TextureCandidateState::Prepared;
     reason_ = "prepared";
@@ -262,7 +262,7 @@ bool TextureCandidateTransactionCore::Prepare(const TextureCandidateImageSpec &s
     return true;
 }
 
-bool TextureCandidateTransactionCore::BindSubmitResult(const ::hgl::render::vulkan::SubmitResult &result)
+bool TextureCandidateTransactionCore::BindSubmitResult(const ::hgl::vulkan::SubmitResult &result)
 {
     if(state_ != TextureCandidateState::Prepared)
         return false;
@@ -272,7 +272,7 @@ bool TextureCandidateTransactionCore::BindSubmitResult(const ::hgl::render::vulk
     if(result.IsSubmitted())
     {
         submission_token_ = result.token;
-        last_query_ = ::hgl::render::vulkan::SubmissionQueryResult::Pending;
+        last_query_ = ::hgl::vulkan::SubmissionQueryResult::Pending;
         completion_reported_ = false;
 
         for(int i = 0; i < subresources_.GetCount(); ++i)
@@ -307,7 +307,7 @@ bool TextureCandidateTransactionCore::BindSubmitResult(const ::hgl::render::vulk
     return true;
 }
 
-bool TextureCandidateTransactionCore::ApplyCompletionQuery(const ::hgl::render::vulkan::SubmissionQueryResult query)
+bool TextureCandidateTransactionCore::ApplyCompletionQuery(const ::hgl::vulkan::SubmissionQueryResult query)
 {
     if(state_ != TextureCandidateState::Submitted)
         return false;
@@ -316,21 +316,21 @@ bool TextureCandidateTransactionCore::ApplyCompletionQuery(const ::hgl::render::
 
     switch(query)
     {
-        case ::hgl::render::vulkan::SubmissionQueryResult::Complete:
+        case ::hgl::vulkan::SubmissionQueryResult::Complete:
             state_ = TextureCandidateState::Complete;
             reason_ = "complete";
             return true;
 
-        case ::hgl::render::vulkan::SubmissionQueryResult::Pending:
+        case ::hgl::vulkan::SubmissionQueryResult::Pending:
             reason_ = "completion-pending";
             return false;
 
-        case ::hgl::render::vulkan::SubmissionQueryResult::Invalid:
-        case ::hgl::render::vulkan::SubmissionQueryResult::DeviceLost:
-        case ::hgl::render::vulkan::SubmissionQueryResult::Error:
+        case ::hgl::vulkan::SubmissionQueryResult::Invalid:
+        case ::hgl::vulkan::SubmissionQueryResult::DeviceLost:
+        case ::hgl::vulkan::SubmissionQueryResult::Error:
         default:
             state_ = TextureCandidateState::Quarantined;
-            reason_ = ::hgl::render::vulkan::SubmissionQueryResultName(query);
+            reason_ = ::hgl::vulkan::SubmissionQueryResultName(query);
             return false;
     }
 }
@@ -360,7 +360,7 @@ bool TextureCandidateTransactionCore::ValidatePublish(const uint64_t current_uni
     if(!completion_reported_)
         return fail("completion-not-reported");
 
-    if(last_query_ != ::hgl::render::vulkan::SubmissionQueryResult::Complete)
+    if(last_query_ != ::hgl::vulkan::SubmissionQueryResult::Complete)
         return fail("completion-not-proven");
 
     if(!submission_token_.IsValid())

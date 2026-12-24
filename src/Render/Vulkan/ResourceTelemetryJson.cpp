@@ -9,7 +9,7 @@
 #include <cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     // R1：资源大类的稳定文本名统一由 `hgl::GetResourceKindName` 提供，
     // 本文件不再维护第二份映射（枚举扩容后两份会静默分叉）。
@@ -613,4 +613,4 @@ namespace hgl::render::vulkan
 
         return AnsiString(document.dump().c_str());
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

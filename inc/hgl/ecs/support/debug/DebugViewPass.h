@@ -28,9 +28,9 @@ namespace hgl::ecs
         static uint64_t GetTargetID();
         static uint32_t GetTrackedCount();
         static AnsiString GetStatusJSON();
-        static void Record(ECSContext *,::hgl::render::vulkan::RenderCmdBuffer *,::hgl::render::vulkan::IRenderTarget *);
-        static void ProcessSubmitted(::hgl::render::vulkan::IRenderTarget *,uint64_t frame_id);
-        static void SubmissionFailed(::hgl::render::vulkan::IRenderTarget *,uint64_t frame_id);
+        static void Record(ECSContext *,::hgl::vulkan::RenderCmdBuffer *,::hgl::vulkan::IRenderTarget *);
+        static void ProcessSubmitted(::hgl::vulkan::IRenderTarget *,uint64_t frame_id);
+        static void SubmissionFailed(::hgl::vulkan::IRenderTarget *,uint64_t frame_id);
         static void Reset(ECSContext *);
     };
 }

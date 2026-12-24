@@ -5,7 +5,7 @@
 #include<hgl/type/String.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * 设备关闭仲裁（方案 A §4.4 状态机 / §4.6 接口；批次 R2-B）。
@@ -483,6 +483,6 @@ RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t tota
  */
 DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,DeviceCloseReport &report);
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

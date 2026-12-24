@@ -1,7 +1,7 @@
 #include <hgl/render/vulkan/VKQueryProfiler.h>
 #include <hgl/log/Log.h>
 
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {

@@ -12,7 +12,7 @@
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 // 命令单元所有者身份：进程内单调递增，绝不复用（防 ABA）。
 static hgl::atom<uint64_t> g_cmd_owner_seq{0u};
@@ -430,4 +430,4 @@ void CommandBuffer::InsertMarker(const char *name,const Color4f &color)
     dev_attr->debug_utils->CmdInsert(cmd_buf,name,color);
 }
 #endif//_DEBUG
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

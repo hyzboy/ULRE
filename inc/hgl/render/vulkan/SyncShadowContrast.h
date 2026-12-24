@@ -21,7 +21,7 @@
 #include<hgl/render/vulkan/VKSyncTrace.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     constexpr uint32_t kMaxSyncContrastDetails = 64;
 
@@ -70,6 +70,6 @@ namespace hgl::render::vulkan
                            const SyncTraceFrame *actual,
                            const SyncContrastOptions &options,
                            SyncContrastReport &out);
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -4,7 +4,7 @@
 #include<hgl/render/contracts/VertexAttribDef.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 #define PF_UNDEFINED   VK_FORMAT_UNDEFINED
 
@@ -642,6 +642,6 @@ struct ColorSpace
 
 const ColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs);
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

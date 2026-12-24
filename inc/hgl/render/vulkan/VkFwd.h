@@ -26,7 +26,7 @@ namespace hgl::graph
     struct CameraInfo;
 }
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     struct VulkanDeviceTestAccess;   // 测试侧友元（只在测试 TU 定义）
 

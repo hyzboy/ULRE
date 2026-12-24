@@ -53,7 +53,7 @@
 
 #include <cstring>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -284,7 +284,7 @@ namespace
         // ── 退休时钟（rh7-texture-bindless-clock-migration）──────────────────
         // 阈值与水位都取自「已成功提交」计数（R3-G）：空转 UpdateUploadQueue 不再
         // 推进任何回收。这里绑定真实队列，并用空提交把时钟往前推。
-        hgl::render::vulkan::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+        hgl::vulkan::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
                                                              : queue->GetTransferQueue();
         if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 Queue（失败即缺陷）"))
         {

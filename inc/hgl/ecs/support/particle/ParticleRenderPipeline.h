@@ -108,7 +108,7 @@ namespace hgl::ecs
         bool PrepareFrame() override { return true; }
         void RunCollect() override {}
         void RunBuild() override;
-        void Render(hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        void Render(hgl::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
         /// 世界 Tick 推进所有已发布发射器（每个发射器独立累积时间/步号/子步计划）。
@@ -152,12 +152,12 @@ namespace hgl::ecs
         uint32_t testing_limit_total_ = 0u;
 
         ECSContext *context_ = nullptr;
-        ::hgl::render::vulkan::Device *device_ = nullptr;
+        ::hgl::vulkan::Device *device_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
-        ::hgl::render::vulkan::ShaderProgram *material_ = nullptr;
-        ::hgl::render::vulkan::Pipeline *pipeline_ = nullptr;
-        ::hgl::render::vulkan::RenderPass *pipeline_render_pass_ = nullptr;
+        ::hgl::vulkan::ShaderProgram *material_ = nullptr;
+        ::hgl::vulkan::Pipeline *pipeline_ = nullptr;
+        ::hgl::vulkan::RenderPass *pipeline_render_pass_ = nullptr;
         PipelineHandle pipeline_handle_{};
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         ParticleRenderStats stats_{};
@@ -172,7 +172,7 @@ namespace hgl::ecs
 
         bool EnsureDevice();
         bool InitializeRenderResources();
-        bool EnsurePipeline(::hgl::render::vulkan::RenderPass *active_pass);
+        bool EnsurePipeline(::hgl::vulkan::RenderPass *active_pass);
 
         EmitterRecord *FindEmitter(const ComponentRow::Identity &identity);
         const EmitterRecord *FindEmitter(const ComponentRow::Identity &identity) const;

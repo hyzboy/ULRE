@@ -4,7 +4,7 @@
 #include<string>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 enum class BufferCommitPolicy
 {
@@ -119,6 +119,6 @@ struct BufferPolicy
     std::string         devNotes;                                                   // 开发备注
 };//struct BufferPolicy
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -1,7 +1,7 @@
 #include<hgl/render/vulkan/VkContractAliases.h>
 #include<hgl/render/vulkan/Device.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 DeviceMemory *Device::CreateMemory(VkImage image,const MemoryPropertyFlags flag, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     VkMemoryRequirements memReqs;
@@ -20,4 +20,4 @@ DeviceMemory *Device::CreateMemory(VkImage image,const MemoryPropertyFlags flag,
 
     return(mem);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

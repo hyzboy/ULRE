@@ -90,7 +90,7 @@ namespace hgl::scene
      *
      * 失败返回 nullptr，`error` 非空时写入原因（UTF-8，可直接用于 `%s`）。
      */
-    ::hgl::render::vulkan::Texture2D *ResolveRenderTargetAttachment(::hgl::render::vulkan::IRenderTarget *rt,const OSString &attachment,const char **error=nullptr);
+    ::hgl::vulkan::Texture2D *ResolveRenderTargetAttachment(::hgl::vulkan::IRenderTarget *rt,const OSString &attachment,const char **error=nullptr);
 
 // 格式名 ↔ VkFormat（TOML 友好）
 

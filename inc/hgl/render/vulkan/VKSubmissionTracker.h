@@ -9,7 +9,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 struct SubmissionRing;
 struct QueueDomain;
@@ -649,6 +649,6 @@ inline VkResult RunRawQueueOp(SubmissionTracker *tracker,const VkQueue queue,Op 
     return op();
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

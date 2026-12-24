@@ -5,7 +5,7 @@
 #include<string>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * Layer1: Pure GPU buffer container for UBO / SSBO / plain device buffers.
@@ -93,6 +93,6 @@ public:
 
 };//class Buffer
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

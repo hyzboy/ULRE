@@ -6,7 +6,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 Pipeline::~Pipeline()
 {
     MLogDebugF(Vulkan,"[Pipeline::~Pipeline] Destroying Pipeline '{}' (VkPipeline=0x{:x}, Pipeline*=0x{:x})",
@@ -39,4 +39,4 @@ Pipeline::~Pipeline()
         vkDestroyPipeline(device, pipeline, nullptr);
     }
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

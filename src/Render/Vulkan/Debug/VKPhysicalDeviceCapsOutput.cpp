@@ -6,7 +6,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 namespace
 {
     void DebugOut(const VkPhysicalDeviceFeatures &features)
@@ -413,4 +413,4 @@ void OutputPhysicalDeviceCaps(const PhysicalDevice *pd)
     if(pdp.apiVersion>=VK_MAKE_VERSION(1,3,0))DebugOut(pd->GetFeatures13());
     if(pdp.apiVersion>=VK_MAKE_VERSION(1,4,0))DebugOut(pd->GetFeatures14());
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -47,7 +47,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -107,14 +107,14 @@ namespace
             "[ImpostorPbrForwardGPU]");
     }
 
-    ::hgl::render::vulkan::Texture2DArray *CreateUploadedArray(TextureManager *tm, const char *name,
+    ::hgl::vulkan::Texture2DArray *CreateUploadedArray(TextureManager *tm, const char *name,
                                            const uint32_t layers, const ValueArray<uint8_t> &texels)
     {
-        ::hgl::render::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(
+        ::hgl::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(
             name, kTexSize, kTexSize, layers, PF_RGBA8UN, 1u);
         if (!array)
             return nullptr;
-        ::hgl::render::vulkan::BufferAutoDelete<::hgl::render::vulkan::Buffer> staging(
+        ::hgl::vulkan::BufferAutoDelete<::hgl::vulkan::Buffer> staging(
             tm->CreateTransferSourceBuffer(static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData()));
         if (!staging)
             return nullptr;
@@ -1658,7 +1658,7 @@ namespace
             {
                 out = 0u;
                 ValueArray<uint8_t> pixels;
-                ::hgl::render::vulkan::TextureReadbackInfo info;
+                ::hgl::vulkan::TextureReadbackInfo info;
                 if (!cascade || !ReadbackDepthTarget(cascade, pixels, &info) || !info.valid)
                     return false;
                 for (uint32_t y = 0u; y < info.height; ++y)

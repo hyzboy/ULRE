@@ -4,7 +4,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     AnsiString SyncObjectLedger::CloseReport::ToString() const
     {
@@ -263,4 +263,4 @@ namespace hgl::render::vulkan
 
         return report;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

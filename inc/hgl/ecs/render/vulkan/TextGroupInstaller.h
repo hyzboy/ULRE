@@ -2,7 +2,7 @@
 
 namespace hgl
 {
-    namespace render::vulkan
+    namespace vulkan
     {
         class IRenderTarget;
     }
@@ -11,6 +11,6 @@ namespace hgl
     {
         class ECSContext;
 
-        bool InstallTextGroup(ECSContext *ctx, render::vulkan::IRenderTarget *default_rt);
+        bool InstallTextGroup(ECSContext *ctx, vulkan::IRenderTarget *default_rt);
     }
 }

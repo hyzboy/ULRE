@@ -3,7 +3,7 @@
 #include"DebugOutProperties.h"
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 namespace
 {
@@ -104,4 +104,4 @@ const bool CheckInstanceExtensionSupport(const AnsiString &name)
 
     return(false);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

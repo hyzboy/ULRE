@@ -70,7 +70,7 @@ namespace
         return system;
     }
 
-    bool InstallPrimitiveGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
+    bool InstallPrimitiveGroup(hgl::ecs::ECSContext* ctx, hgl::vulkan::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -167,7 +167,7 @@ namespace
 
 namespace hgl::ecs
 {
-    void EnsureCoreEcsSystems(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt)
+    void EnsureCoreEcsSystems(ECSContext *ctx, ::hgl::vulkan::IRenderTarget *default_rt)
     {
         if (!ctx)
             return;
@@ -248,7 +248,7 @@ namespace hgl::ecs
 
     }
 
-    bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, ::hgl::render::vulkan::IRenderTarget *default_rt)
+    bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, ::hgl::vulkan::IRenderTarget *default_rt)
     {
         if (!ctx || group == SystemGroupID::None)
             return false;
@@ -268,7 +268,7 @@ namespace hgl::ecs
         return true;
     }
 
-    DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt)
+    DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, ::hgl::vulkan::IRenderTarget *default_rt)
     {
         DefaultEcsSystems systems;
         if (!ctx)

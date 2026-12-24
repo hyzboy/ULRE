@@ -51,7 +51,7 @@
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -2098,28 +2098,28 @@ namespace
                               "close_contributor_registered_ = true;"),
               "RegisterCloseContributor 之后必须置位，否则终态出口永远不会注销");
         Check(SegmentContains(ecs_src,"device->RegisterCloseContributor(this);",
-                              "::hgl::render::vulkan::DeviceCloseReport ECSContext::Close",
+                              "::hgl::vulkan::DeviceCloseReport ECSContext::Close",
                               "close_contributor_registered_ = true;"),
               "ECSContext 同样必须注册即置位，两个上下文口径一致");
 
         // ── 注销只发生在关闭终态出口，且按位判定后清位 ──
-        Check(SegmentContains(gc_src,"::hgl::render::vulkan::DeviceCloseReport GraphicsContext::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)",
+        Check(SegmentContains(gc_src,"::hgl::vulkan::DeviceCloseReport GraphicsContext::Close(const ::hgl::vulkan::DeviceClosePolicy &policy)",
                               "void GraphicsContext::Shutdown()",
                               "if (close_contributor_registered_)")
-               && SegmentContains(gc_src,"::hgl::render::vulkan::DeviceCloseReport GraphicsContext::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)",
+               && SegmentContains(gc_src,"::hgl::vulkan::DeviceCloseReport GraphicsContext::Close(const ::hgl::vulkan::DeviceClosePolicy &policy)",
                                   "void GraphicsContext::Shutdown()",
                                   "device->UnregisterCloseContributor(this);")
-               && SegmentContains(gc_src,"::hgl::render::vulkan::DeviceCloseReport GraphicsContext::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)",
+               && SegmentContains(gc_src,"::hgl::vulkan::DeviceCloseReport GraphicsContext::Close(const ::hgl::vulkan::DeviceClosePolicy &policy)",
                                   "void GraphicsContext::Shutdown()",
                                   "close_contributor_registered_ = false;"),
               "GraphicsContext::Close 终态出口必须按位注销并清位（否则重复注销掩盖真实状态）");
-        Check(SegmentContains(ecs_src,"::hgl::render::vulkan::DeviceCloseReport ECSContext::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)",
+        Check(SegmentContains(ecs_src,"::hgl::vulkan::DeviceCloseReport ECSContext::Close(const ::hgl::vulkan::DeviceClosePolicy &policy)",
                               "void ECSContext::Shutdown()",
                               "if (close_contributor_registered_)")
-               && SegmentContains(ecs_src,"::hgl::render::vulkan::DeviceCloseReport ECSContext::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)",
+               && SegmentContains(ecs_src,"::hgl::vulkan::DeviceCloseReport ECSContext::Close(const ::hgl::vulkan::DeviceClosePolicy &policy)",
                                   "void ECSContext::Shutdown()",
                                   "dev->UnregisterCloseContributor(this);")
-               && SegmentContains(ecs_src,"::hgl::render::vulkan::DeviceCloseReport ECSContext::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)",
+               && SegmentContains(ecs_src,"::hgl::vulkan::DeviceCloseReport ECSContext::Close(const ::hgl::vulkan::DeviceClosePolicy &policy)",
                                   "void ECSContext::Shutdown()",
                                   "close_contributor_registered_ = false;"),
               "ECSContext::Close 终态出口必须按位注销并清位");
@@ -2220,13 +2220,13 @@ void TestLineDrawUseEvidenceContract()
 
     // ① VertexAttribBuffer 有对象却拿不到本体身份 ⇒ 必须失败，不能 continue 静默跳过。
     Check(SegmentContains(common_src,
-                          "if (!::hgl::render::vulkan::IsUsableResourceIdentity(key))",
-                          "::hgl::render::vulkan::ResourceLease lease;",
+                          "if (!::hgl::vulkan::IsUsableResourceIdentity(key))",
+                          "::hgl::vulkan::ResourceLease lease;",
                           "return false;"),
           "L3-2a 无本体身份的 VertexAttribBuffer 必须 fail-closed，不得静默跳过（证据缺失=不可画）");
     Check(!SegmentContains(common_src,
-                           "if (!::hgl::render::vulkan::IsUsableResourceIdentity(key))",
-                           "::hgl::render::vulkan::ResourceLease lease;",
+                           "if (!::hgl::vulkan::IsUsableResourceIdentity(key))",
+                           "::hgl::vulkan::ResourceLease lease;",
                            "continue;"),
           "L3-2a 不得保留「查不到身份就 continue」的老行为");
 

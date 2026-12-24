@@ -23,7 +23,7 @@ namespace hgl::ecs
         SplineCandidateVersion &operator=(const SplineCandidateVersion &) = delete;
 
         bool RecordPass(ECSContext &world,
-                        hgl::render::vulkan::RenderCmdBuffer *cmd,
+                        hgl::vulkan::RenderCmdBuffer *cmd,
                         const SplineBatchDrawPassBinding &pass,
                         SplineBatchDrawSink &sink,
                         SplineBatchDrawExecutable *out_executable = nullptr,
@@ -53,10 +53,10 @@ namespace hgl::ecs
         SplineCandidateWorld(const SplineCandidateWorld &) = delete;
         SplineCandidateWorld &operator=(const SplineCandidateWorld &) = delete;
 
-        bool Init(hgl::render::vulkan::Device *device,
-                  hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                  hgl::render::vulkan::ArenaRangePool *curve_pool,
-                  hgl::render::vulkan::ArenaRangePool *section_pool);
+        bool Init(hgl::vulkan::Device *device,
+                  hgl::vulkan::SharedRangeLeaseManager *leases,
+                  hgl::vulkan::ArenaRangePool *curve_pool,
+                  hgl::vulkan::ArenaRangePool *section_pool);
 
         bool IsReady() const { return device_ != nullptr && residency_.IsReady(); }
         SplineCurveResidency *GetResidency() { return &residency_; }
@@ -93,7 +93,7 @@ namespace hgl::ecs
             uint64_t published_revision = 0u;
         };
 
-        hgl::render::vulkan::Device *device_ = nullptr;
+        hgl::vulkan::Device *device_ = nullptr;
         SplineCurveResidency residency_;
         hgl::UnorderedMap<EntityID, Record> records_;
     };

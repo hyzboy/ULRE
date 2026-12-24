@@ -27,7 +27,7 @@
 
 using namespace hgl::scene;
 using namespace hgl::mtl;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace hgl::ecs
 {
@@ -140,7 +140,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool ParticleRenderPipeline::EnsurePipeline(::hgl::render::vulkan::RenderPass *active_pass)
+    bool ParticleRenderPipeline::EnsurePipeline(::hgl::vulkan::RenderPass *active_pass)
     {
         if(!active_pass || !material_)
             return false;
@@ -721,7 +721,7 @@ namespace hgl::ecs
         testing_limit_x_ = testing_limit_y_ = testing_limit_z_ = testing_limit_total_ = 0u;
     }
 
-    void ParticleRenderPipeline::Render(::hgl::render::vulkan::RenderCmdBuffer *cmd)
+    void ParticleRenderPipeline::Render(::hgl::vulkan::RenderCmdBuffer *cmd)
     {
         if(!cmd || !context_)
             return;
@@ -754,8 +754,8 @@ namespace hgl::ecs
             return;
         }
 
-        ::hgl::render::vulkan::RenderPass *active_pass = nullptr;
-        if(::hgl::render::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
+        ::hgl::vulkan::RenderPass *active_pass = nullptr;
+        if(::hgl::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
             active_pass = target->GetRenderPass();
         if(!active_pass || active_pass->GetColorCount() == 0u)
         {
@@ -787,7 +787,7 @@ namespace hgl::ecs
 
         if(!testing_dispatch_limits_)
         {
-            const ::hgl::render::vulkan::PhysicalDevice *physical = device_
+            const ::hgl::vulkan::PhysicalDevice *physical = device_
                 ? device_->GetPhyDevice() : nullptr;
             const VkPhysicalDeviceMeshShaderPropertiesEXT &mesh_props =
                 physical ? physical->GetMeshShaderProperties()
@@ -840,7 +840,7 @@ namespace hgl::ecs
                 continue;
             }
 
-            ::hgl::render::vulkan::Device *sim_device = record->simulation->GetRenderDevice();
+            ::hgl::vulkan::Device *sim_device = record->simulation->GetRenderDevice();
             if(!sim_device || sim_device != device_)
             {
                 record_error(ParticleRenderStatus::DeviceMismatch);
@@ -859,10 +859,10 @@ namespace hgl::ecs
                 continue;
             }
 
-            ::hgl::render::vulkan::Buffer *state_buffer = record->simulation->GetRenderStateBuffer();
-            ::hgl::render::vulkan::Buffer *indirect_buffer = record->simulation->GetRenderIndirectBuffer();
-            ::hgl::render::vulkan::GPUBuffer *state_gpu = state_buffer ? state_buffer->GetGPUBuffer() : nullptr;
-            ::hgl::render::vulkan::GPUBuffer *indirect_gpu = indirect_buffer ? indirect_buffer->GetGPUBuffer() : nullptr;
+            ::hgl::vulkan::Buffer *state_buffer = record->simulation->GetRenderStateBuffer();
+            ::hgl::vulkan::Buffer *indirect_buffer = record->simulation->GetRenderIndirectBuffer();
+            ::hgl::vulkan::GPUBuffer *state_gpu = state_buffer ? state_buffer->GetGPUBuffer() : nullptr;
+            ::hgl::vulkan::GPUBuffer *indirect_gpu = indirect_buffer ? indirect_buffer->GetGPUBuffer() : nullptr;
             if(!state_gpu || !indirect_gpu)
             {
                 record_error(ParticleRenderStatus::ProducerNotInitialized);

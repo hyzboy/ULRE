@@ -35,15 +35,15 @@
 #include<cstdint>
 #include<cstdio>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
 namespace
 {
-    using DSQ=hgl::render::vulkan::DebugSnapshotQueue;
-    using DCQ=hgl::render::vulkan::DebugCaptureQueue;
-    using DSGPU=hgl::render::vulkan::DebugSnapshotGPU;
+    using DSQ=hgl::vulkan::DebugSnapshotQueue;
+    using DCQ=hgl::vulkan::DebugCaptureQueue;
+    using DSGPU=hgl::vulkan::DebugSnapshotGPU;
 
 #define CHECK(cond,code) \
     do{ if(!(cond)){ GLogError(u8"TestBufferSnapshotGPU: line %d failed: %s",__LINE__,#cond); return code; } }while(false)
@@ -122,7 +122,7 @@ namespace
         uint32_t pattern[64]{};
     };
 
-    bool RecordUpdate(hgl::render::vulkan::RenderCmdBuffer *cmd,void *user_data)
+    bool RecordUpdate(hgl::vulkan::RenderCmdBuffer *cmd,void *user_data)
     {
         RecordContext *ctx=static_cast<RecordContext *>(user_data);
         if(!cmd || !ctx || ctx->buffer==VK_NULL_HANDLE) return false;
@@ -135,11 +135,11 @@ namespace
     struct Fixture
     {
         hgl::Window *win=nullptr;
-        hgl::render::vulkan::Instance *inst=nullptr;
-        hgl::render::vulkan::Device *device=nullptr;
-        hgl::render::vulkan::Queue *queue=nullptr;
-        hgl::render::vulkan::RenderCmdBuffer *cmd=nullptr;
-        hgl::render::vulkan::Buffer *src=nullptr;
+        hgl::vulkan::Instance *inst=nullptr;
+        hgl::vulkan::Device *device=nullptr;
+        hgl::vulkan::Queue *queue=nullptr;
+        hgl::vulkan::RenderCmdBuffer *cmd=nullptr;
+        hgl::vulkan::Buffer *src=nullptr;
         hgl::ecs::FramePassScheduler scheduler;
         RecordContext ctx_a{},ctx_b{};
         uint64_t resource_id=0;
@@ -148,7 +148,7 @@ namespace
         uint64_t serial=100;
         // R2-F：自建宿主（不走 AppFramework）也必须经同一仲裁入口收尾，这几个字段
         // 就是把「设备自己说它关到哪一步」带回 main() 供断言的证据。
-        hgl::render::vulkan::DeviceCloseReport close_report{};
+        hgl::vulkan::DeviceCloseReport close_report{};
         bool closed_terminal=false;
         uint32_t live_before_close=0;
         uint32_t unclosed_before_close=0;
@@ -163,31 +163,31 @@ namespace
 
             // Debug 构建的设备扩展表无条件包含 VK_EXT_debug_marker，
             // 该扩展由验证层提供，故必须与 AppFramework 一样启用验证层。
-            hgl::render::vulkan::CreateInstanceLayerInfo cili{};
+            hgl::vulkan::CreateInstanceLayerInfo cili{};
             cili.lunarg.standard_validation=true;
             cili.khronos.validation=true;
-            hgl::render::vulkan::InitVulkanInstanceProperties();
-            inst=hgl::render::vulkan::CreateInstance(U8_TEXT("TestBufferSnapshotGPU"),nullptr,&cili);
+            hgl::vulkan::InitVulkanInstanceProperties();
+            inst=hgl::vulkan::CreateInstance(U8_TEXT("TestBufferSnapshotGPU"),nullptr,&cili);
             if(!inst) return false;
 
-            device=hgl::render::vulkan::CreateRenderDevice(inst,win,nullptr);
+            device=hgl::vulkan::CreateRenderDevice(inst,win,nullptr);
             if(!device) return false;
 
-            queue=device->CreateQueue(hgl::render::vulkan::ObjectNameBuilder("SnapshotTestQueue"),4);
-            cmd=device->CreateRenderCommandBuffer(hgl::render::vulkan::ObjectNameBuilder("SnapshotTestCmd"));
+            queue=device->CreateQueue(hgl::vulkan::ObjectNameBuilder("SnapshotTestQueue"),4);
+            cmd=device->CreateRenderCommandBuffer(hgl::vulkan::ObjectNameBuilder("SnapshotTestCmd"));
             if(!queue || !cmd) return false;
 
             // GPU-only：没有主机镜像，快照必须走真实 vkCmdCopyBuffer + staging 回读
-            src=device->CreateBuffer(hgl::render::vulkan::ObjectNameBuilder("SnapshotTestSrc"),
+            src=device->CreateBuffer(hgl::vulkan::ObjectNameBuilder("SnapshotTestSrc"),
                                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                      kBytes,kBytes,nullptr,
-                                     hgl::render::vulkan::BufferAllocPolicy::GPUOnly,
-                                     hgl::render::vulkan::SharingMode::Exclusive);
+                                     hgl::vulkan::BufferAllocPolicy::GPUOnly,
+                                     hgl::vulkan::SharingMode::Exclusive);
             if(!src) return false;
 
             resource_id=DCQ::RegisterBuffer(src,"SnapshotTest.Src",0,0,0,false,kWorld);
             if(!resource_id) return false;
-            hgl::render::vulkan::CaptureBufferInfo info{};
+            hgl::vulkan::CaptureBufferInfo info{};
             if(!DCQ::GetBufferInfo(resource_id,info)) return false;
             generation=info.generation;
             if(!info.transfer_src) return false;
@@ -296,7 +296,7 @@ namespace
             // 关闭报告的 untracked_ops 里；DEVICE_LOST 与旧 bool 语义一致地容忍。
             if(device)
             {
-                const VkResult idle = hgl::render::vulkan::RunRawQueueOp(
+                const VkResult idle = hgl::vulkan::RunRawQueueOp(
                     device->GetSubmissionTracker(),device->GetGraphicsQueue(),
                     [this](){ return device->WaitIdleResult(); });
                 if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)
@@ -309,17 +309,17 @@ namespace
             {
                 // R2-F：与宿主同一入口。先让设备自己走完阶段仲裁（唯一静默点在设备内），
                 // 再析构；Blocked/Error 时仲裁器不会销毁任何 Vk 句柄，析构仍作兜底。
-                live_before_close=hgl::render::vulkan::Device::GetLiveDeviceCount();
+                live_before_close=hgl::vulkan::Device::GetLiveDeviceCount();
                 // B-2 正向证据：设备存活且尚未 Close ⇒ 漏网宿主可被数出来
-                unclosed_before_close=hgl::render::vulkan::Device::CountUnclosedLiveDevices();
-                close_report=device->Close(hgl::render::vulkan::DeviceClosePolicy::Default());
+                unclosed_before_close=hgl::vulkan::Device::CountUnclosedLiveDevices();
+                close_report=device->Close(hgl::vulkan::DeviceClosePolicy::Default());
                 closed_terminal=close_report.IsTerminalSuccess();
                 if(!closed_terminal)
                     GLogError(u8"TestBufferSnapshotGPU: 设备关闭未达终态：%s",
                               close_report.ToString().c_str());
             }
             if(device) delete device;   // 已达终态 ⇒ ~Device 只剩纯内存释放（幂等）
-            live_after_delete=hgl::render::vulkan::Device::GetLiveDeviceCount();
+            live_after_delete=hgl::vulkan::Device::GetLiveDeviceCount();
             if(inst) delete inst;
             if(win) delete win;
         }
@@ -707,15 +707,15 @@ int main()
 
     {
         // 14. 多资源：单请求两个缓冲，同一点同一边界展开为每缓冲一个成员，各自独立回读。
-        hgl::render::vulkan::Buffer *src2=f.device->CreateBuffer(
-            hgl::render::vulkan::ObjectNameBuilder("SnapshotTestSrc2"),
+        hgl::vulkan::Buffer *src2=f.device->CreateBuffer(
+            hgl::vulkan::ObjectNameBuilder("SnapshotTestSrc2"),
             VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            kBytes,kBytes,nullptr,hgl::render::vulkan::BufferAllocPolicy::GPUOnly,
-            hgl::render::vulkan::SharingMode::Exclusive);
+            kBytes,kBytes,nullptr,hgl::vulkan::BufferAllocPolicy::GPUOnly,
+            hgl::vulkan::SharingMode::Exclusive);
         CHECK(src2!=nullptr,14);
         const uint64_t rid2=DCQ::RegisterBuffer(src2,"SnapshotTest.Src2",0,0,0,false,kWorld);
         CHECK(rid2!=0,14);
-        hgl::render::vulkan::CaptureBufferInfo info2{};
+        hgl::vulkan::CaptureBufferInfo info2{};
         CHECK(DCQ::GetBufferInfo(rid2,info2),14);
 
         DSQ::RequestInput in{};
@@ -800,15 +800,15 @@ int main()
         // 16. 同边界分块：>4MiB 缓冲在单一 after 边界拆成 2 块（4MiB + 256B），
         //     两块同 occurrence/边界、各自独立 vkCmdCopyBuffer 与回读，chunk_count=2。
         const uint64_t big_bytes=DSQ::kMaxChunkBytes+256;
-        hgl::render::vulkan::Buffer *big=f.device->CreateBuffer(
-            hgl::render::vulkan::ObjectNameBuilder("SnapshotTestBig"),
+        hgl::vulkan::Buffer *big=f.device->CreateBuffer(
+            hgl::vulkan::ObjectNameBuilder("SnapshotTestBig"),
             VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            big_bytes,big_bytes,nullptr,hgl::render::vulkan::BufferAllocPolicy::GPUOnly,
-            hgl::render::vulkan::SharingMode::Exclusive);
+            big_bytes,big_bytes,nullptr,hgl::vulkan::BufferAllocPolicy::GPUOnly,
+            hgl::vulkan::SharingMode::Exclusive);
         CHECK(big!=nullptr,16);
         const uint64_t ridb=DCQ::RegisterBuffer(big,"SnapshotTest.Big",0,0,0,false,kWorld);
         CHECK(ridb!=0,16);
-        hgl::render::vulkan::CaptureBufferInfo infob{};
+        hgl::vulkan::CaptureBufferInfo infob{};
         CHECK(DCQ::GetBufferInfo(ridb,infob),16);
 
         DSQ::PointCapability cap{};
@@ -879,8 +879,8 @@ int main()
     {
         // 17. 多队列包装（P3-5）：不同 Queue 提交产生不同 queue_token，
         //     成员清单按提交队列区分；fence ring slot 复用已由段 4 覆盖。
-        hgl::render::vulkan::Queue *q2=f.device->CreateQueue(
-            hgl::render::vulkan::ObjectNameBuilder("SnapshotTestQueue2"),4);
+        hgl::vulkan::Queue *q2=f.device->CreateQueue(
+            hgl::vulkan::ObjectNameBuilder("SnapshotTestQueue2"),4);
         CHECK(q2!=nullptr,17);
 
         DSQ::RequestInput in{};
@@ -964,12 +964,12 @@ int main()
     //     本夹具不经 AppFramework，必须与宿主走同一 Device::Close() 入口并收敛到
     //     终态；活动设备表随析构回落，且进程内不再留下未仲裁的设备（B-2 可发现化）。
     CHECK(f.closed_terminal,19);
-    CHECK(f.close_report.status==hgl::render::vulkan::DeviceCloseStatus::Closed,19);
-    CHECK(f.close_report.stage==hgl::render::vulkan::DeviceCloseStage::DestroyDevice,19);
+    CHECK(f.close_report.status==hgl::vulkan::DeviceCloseStatus::Closed,19);
+    CHECK(f.close_report.stage==hgl::vulkan::DeviceCloseStage::DestroyDevice,19);
     CHECK(f.live_before_close>=1,19);
     CHECK(f.unclosed_before_close>=1,19);
     CHECK(f.live_after_delete+1==f.live_before_close,19);
-    CHECK(hgl::render::vulkan::Device::CountUnclosedLiveDevices()==0,19);
+    CHECK(hgl::vulkan::Device::CountUnclosedLiveDevices()==0,19);
 
     hgl::debug::ClearOverrides();
     GLogInfo(u8"TestBufferSnapshotGPU: 全部 GPU 验收通过");

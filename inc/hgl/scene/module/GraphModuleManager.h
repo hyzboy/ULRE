@@ -31,7 +31,7 @@ public:
 
     GraphicsContext *   GetGraphicsContext  ()const{return graphics_context;}                                          ///<取得GraphicsContext
     void                SetGraphicsContext  (GraphicsContext *gc);                                                    ///<设置GraphicsContext
-    ::hgl::render::vulkan::Device *      GetDevice           ()const;                                                                    ///<取得GPU设备
+    ::hgl::vulkan::Device *      GetDevice           ()const;                                                                    ///<取得GPU设备
 
 public:
 

@@ -32,7 +32,7 @@
 #include <hgl/core/ResourceDependencyGraph.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /// 用途账本与帧事务的唯一身份类型（核心 128 位资源引用，无类型擦除损失）。
     using ResourceIdentity = hgl::ResourceRef;
@@ -98,6 +98,6 @@ namespace hgl::render::vulkan
     {
         return a.low == b.low && a.high == b.high;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

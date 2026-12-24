@@ -3,7 +3,7 @@
 #include<hgl/render/vulkan/buffer/BufferOwner.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * VertexAttribBuffer 的 VkBuffer usage 唯一口径 —— VertexAttribBuffer 的三条创建路径必须共用本函数。
@@ -99,6 +99,6 @@ public:
     VkBuffer GetVkBuffer() const { return GetGPUBuffer()->GetVkDeviceBuffer(); }
 };//class VertexAttribBuffer:public BufferOwner
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -3,7 +3,7 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/render/vulkan/ResourceIdentity.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * 共享缓冲子区间（SharedRangeTag）身份域登记（设备级，独立于 BufferRangePool 的
@@ -15,4 +15,4 @@ namespace hgl::render::vulkan
      */
     SharedRangeHandleId RegisterSharedRangeIdentity();
     void ReleaseSharedRangeIdentity(SharedRangeHandleId handle);
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

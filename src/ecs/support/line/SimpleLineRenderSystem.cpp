@@ -19,7 +19,7 @@ namespace hgl::ecs
         return context->PipelineRegistry().Get(SimpleLineRenderPipeline::kName);
     }
 
-    void SimpleLineRenderSystem::OnRender(RenderPipelineBase* pipeline, hgl::render::vulkan::RenderCmdBuffer* cmd)
+    void SimpleLineRenderSystem::OnRender(RenderPipelineBase* pipeline, hgl::vulkan::RenderCmdBuffer* cmd)
     {
         if (!pipeline)
         {

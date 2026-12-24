@@ -123,10 +123,10 @@ namespace hgl::ecs
         uint32_t     prepared_frame_    = UINT32_MAX;
 
         // ------- GPU resources (created in Initialize()) -------
-        ::hgl::render::vulkan::Device*    device_         = nullptr;
-        ::hgl::render::vulkan::ShaderProgram*        material_       = nullptr;
-        ::hgl::render::vulkan::Pipeline*        pipeline_       = nullptr;
-        ::hgl::render::vulkan::RenderPass*      pipeline_render_pass_ = nullptr;
+        ::hgl::vulkan::Device*    device_         = nullptr;
+        ::hgl::vulkan::ShaderProgram*        material_       = nullptr;
+        ::hgl::vulkan::Pipeline*        pipeline_       = nullptr;
+        ::hgl::vulkan::RenderPass*      pipeline_render_pass_ = nullptr;
 
         /// 管线的本体身份（由 `pipeline_render_pass_->HandleOfPipeline()` 取得）。
         PipelineHandle          pipeline_handle_;
@@ -137,7 +137,7 @@ namespace hgl::ecs
         // ------- Line buffer for one render-target frame slot -------
         struct LineBuffer
         {
-            using TransformIDAccessor = hgl::render::vulkan::TypedArrayView<hgl::render::vulkan::RawDataAccess<uint32_t>>;
+            using TransformIDAccessor = hgl::vulkan::TypedArrayView<hgl::vulkan::RawDataAccess<uint32_t>>;
 
             uint32_t line_count   = 0;
             uint32_t gpu_capacity = 0;   ///< current VertexAttribBuffer capacity in line-count
@@ -147,11 +147,11 @@ namespace hgl::ecs
             scene::Geometry*  geometry  = nullptr;
             scene::GeometryDataBuffer* data_buffer = nullptr;
             scene::GeometryDrawRange*  draw_range  = nullptr;
-            ::hgl::render::vulkan::ShaderProgram* material  = nullptr;   ///<SSBO 绑定用材质（SimpleLineRenderPipeline 设置）
-            ::hgl::render::vulkan::Buffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
+            ::hgl::vulkan::ShaderProgram* material  = nullptr;   ///<SSBO 绑定用材质（SimpleLineRenderPipeline 设置）
+            ::hgl::vulkan::Buffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
 
-            ::hgl::render::vulkan::TypedArrayView3f  va_pos;       ///< maps to ::hgl::render::vulkan::StagedBuffer for positions
-            ::hgl::render::vulkan::TypedArrayView1u8 va_color;     ///< maps to ::hgl::render::vulkan::StagedBuffer for color indices
+            ::hgl::vulkan::TypedArrayView3f  va_pos;       ///< maps to ::hgl::vulkan::StagedBuffer for positions
+            ::hgl::vulkan::TypedArrayView1u8 va_color;     ///< maps to ::hgl::vulkan::StagedBuffer for color indices
             TransformIDAccessor      va_transform; ///< per-vertex TransformID stream
             /// 注意：**没有宽度流**——LineList 恒 1px，顶点 ABI 无 Size 语义。
 
@@ -166,7 +166,7 @@ namespace hgl::ecs
             int FlushRetired(uint64_t proven_completed, bool proof_all);
 
             bool EnsureCapacity(uint32_t needed,
-                                ::hgl::render::vulkan::Device*     dev,
+                                ::hgl::vulkan::Device*     dev,
                                 scene::BufferManager*    bm,
                                 uint32_t                 frame_serial,
                                 uint32_t                 frame_slot,
@@ -175,7 +175,7 @@ namespace hgl::ecs
                             const hgl::math::Vector3f& to,
                             uint8_t                     color_index,
                             uint32_t                    transform_index);
-            void Draw(::hgl::render::vulkan::RenderCmdBuffer* cmd, uint32_t max_group_count_x);
+            void Draw(::hgl::vulkan::RenderCmdBuffer* cmd, uint32_t max_group_count_x);
         };
 
         // A slot may be reused only after its render target has waited for its previous submission.
@@ -187,7 +187,7 @@ namespace hgl::ecs
         SimpleLineCollectStats stats_;
         uint32_t total_line_count_ = 0;
         TransformAssignmentBuffer* bound_transform_buffer_ = nullptr;
-        ::hgl::render::vulkan::Buffer* bound_transform_data_buffer_ = nullptr;
+        ::hgl::vulkan::Buffer* bound_transform_data_buffer_ = nullptr;
 
     public:
         static const AnsiString kName;  ///< "SimpleLine"
@@ -205,7 +205,7 @@ namespace hgl::ecs
         void RunSort()        override {}   // Not used for lines
         void RunBuild()       override;
         void RunSync()        override {}   // Not used for lines
-        void Render(hgl::render::vulkan::RenderCmdBuffer* cmd) override;
+        void Render(hgl::vulkan::RenderCmdBuffer* cmd) override;
         void Shutdown()       override;
 
         // ---- Line-specific API ----

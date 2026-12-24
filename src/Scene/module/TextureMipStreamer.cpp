@@ -34,9 +34,9 @@ namespace hgl::scene
         TextureMipPlan plan;
         TextureMipStreamPhase phase = TextureMipStreamPhase::HeaderQueued;
         TextureMipError error = TextureMipError::None;
-        ::hgl::render::vulkan::Texture *texture = nullptr;
-        ::hgl::render::vulkan::Texture2D *texture2d = nullptr;
-        ::hgl::render::vulkan::TextureCube *texture_cube = nullptr;
+        ::hgl::vulkan::Texture *texture = nullptr;
+        ::hgl::vulkan::Texture2D *texture2d = nullptr;
+        ::hgl::vulkan::TextureCube *texture_cube = nullptr;
         bool discovered = false;
         bool active = false;
         bool auto_active = false;
@@ -80,7 +80,7 @@ namespace hgl::scene
         bool refinement_failed = false;
         bool is_array = false;
         TextureArraySpec *array_spec = nullptr;
-        ::hgl::render::vulkan::Texture2DArray *array_texture = nullptr;
+        ::hgl::vulkan::Texture2DArray *array_texture = nullptr;
         uint32 array_layers = 0;
         uint32 array_layer = 0;
         uint32 array_batch_base = 0;

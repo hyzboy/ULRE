@@ -43,7 +43,7 @@ namespace hgl::scene
      * `PrimitiveAsset::GetMaterialIndex()` 透给实例化层。
      */
     bool LoadModelAsPrimitiveAssets(
-        ::hgl::render::vulkan::Device                     *device,
+        ::hgl::vulkan::Device                     *device,
         GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
         const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -57,7 +57,7 @@ namespace hgl::scene
         ModelMeta                        *out_meta = nullptr);
 
     bool LoadModelAsPrimitiveAssets(
-        ::hgl::render::vulkan::Device                     *device,
+        ::hgl::vulkan::Device                     *device,
         GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
         const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -84,7 +84,7 @@ namespace hgl::scene
      *       `LoadModelAsPrimitiveAssets` 相同（可选多材质表）。
      */
     bool LoadModelFromMemory(
-        ::hgl::render::vulkan::Device                     *device,
+        ::hgl::vulkan::Device                     *device,
         GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
         const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -115,7 +115,7 @@ namespace hgl::scene
      * @note 流的读取位置会被推进到结尾；失败不影响流的可用性。
      */
     bool LoadModelFromStream(
-        ::hgl::render::vulkan::Device                     *device,
+        ::hgl::vulkan::Device                     *device,
         GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
         const ::hgl::mtl::MaterialRecipe        *recipe,

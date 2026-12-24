@@ -39,23 +39,23 @@ namespace hgl::scene
         const uint32_t count = static_cast<uint32_t>(rows.GetCount());
         const uint32_t byte_size = count * static_cast<uint32_t>(sizeof(ssbo::InstanceTransformRow));
 
-        const ::hgl::render::vulkan::BufferUsageFlags usage =
-            ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
-            | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
+        const ::hgl::vulkan::BufferUsageFlags usage =
+            ::hgl::vulkan::BufferUsageFlagBits::eStorageBuffer
+            | ::hgl::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
         const char *base_name = (debug_name && debug_name[0] != '\0')
                               ? debug_name : "InstanceBatch.Transform";
 
         if (!slot.buffer.IsValid())
         {
             const AnsiString slot_name = AnsiString(base_name) + ".Slot" + AnsiString::numberOf(frame_slot);
-            const ::hgl::render::vulkan::ObjectNameBuilder builder(slot_name.c_str());
+            const ::hgl::vulkan::ObjectNameBuilder builder(slot_name.c_str());
             slot.buffer = manager->CreateDeviceBuffer(
                 builder,
                 usage,
                 static_cast<VkDeviceSize>(capacity) * sizeof(ssbo::InstanceTransformRow),
                 rows.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto,
-                ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto,
+                ::hgl::vulkan::SharingMode::Exclusive);
 
             if (!slot.buffer.IsValid())
             {

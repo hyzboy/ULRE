@@ -18,7 +18,7 @@ namespace hgl::ecs
         render_context = ctx;
     }
 
-    void RenderTargetSystem::SetRenderTarget(::hgl::render::vulkan::IRenderTarget *rt)
+    void RenderTargetSystem::SetRenderTarget(::hgl::vulkan::IRenderTarget *rt)
     {
         render_target = rt;
         SyncSubsystems();

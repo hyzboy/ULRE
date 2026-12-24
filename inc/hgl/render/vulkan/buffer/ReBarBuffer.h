@@ -4,7 +4,7 @@
 #include<hgl/render/vulkan/buffer/DeviceMemory.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * ReBarBuffer — GPUBuffer implementation for ReBAR / CPUVisible memory.
@@ -113,6 +113,6 @@ public:
     }
 };//class ReBarBuffer
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

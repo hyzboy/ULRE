@@ -3,7 +3,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 BufferView::~BufferView()
 {
@@ -196,4 +196,4 @@ BufferViewAccess BufferView::BeginAccess()
     return access;
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

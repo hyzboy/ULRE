@@ -139,7 +139,7 @@ namespace hgl::scene
         return(true);
     }
 
-    ::hgl::render::vulkan::Texture2D *ResolveRenderTargetAttachment(::hgl::render::vulkan::IRenderTarget *rt,const OSString &attachment,const char **error)
+    ::hgl::vulkan::Texture2D *ResolveRenderTargetAttachment(::hgl::vulkan::IRenderTarget *rt,const OSString &attachment,const char **error)
     {
         if(!rt)
         {

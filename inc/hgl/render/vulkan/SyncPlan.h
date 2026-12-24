@@ -22,7 +22,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     constexpr uint32_t kMaxSyncPlanUses            = 4096;
     constexpr uint32_t kMaxSyncPlanBarriers        = 8192;
@@ -231,6 +231,6 @@ namespace hgl::render::vulkan
 
         void Reset();
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

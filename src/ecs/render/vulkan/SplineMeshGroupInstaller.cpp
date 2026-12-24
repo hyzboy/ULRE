@@ -22,7 +22,7 @@ namespace
 
 namespace hgl::ecs
 {
-    bool InstallSplineMeshGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt)
+    bool InstallSplineMeshGroup(ECSContext *ctx, ::hgl::vulkan::IRenderTarget *default_rt)
     {
         if (!ctx)
             return false;

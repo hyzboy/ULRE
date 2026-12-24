@@ -7,7 +7,7 @@
 #include<cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     struct FrameOutputConfig
     {
@@ -80,6 +80,6 @@ namespace hgl::render::vulkan
         static void ClearCacheForDevice(Device *device);
 
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

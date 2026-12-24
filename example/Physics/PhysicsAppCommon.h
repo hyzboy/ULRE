@@ -47,7 +47,7 @@
 using namespace hgl::app;
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 namespace hgl::example
@@ -204,7 +204,7 @@ namespace hgl::example
                 {::hgl::render::VertexSemantic::Position, VF_V3F},
                 {::hgl::render::VertexSemantic::Normal,   VF_V3F},
             });
-        if(pool_ == nullptr || !pool_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, ::hgl::render::vulkan::IndexType::U32))
+        if(pool_ == nullptr || !pool_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, ::hgl::vulkan::IndexType::U32))
         {
             GLogError("[PhysicsKit] shared vertex pool init failed");
             return false;

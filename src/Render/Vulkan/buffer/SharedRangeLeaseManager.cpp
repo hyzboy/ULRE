@@ -7,7 +7,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/LogModules.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {
@@ -459,4 +459,4 @@ namespace hgl::render::vulkan
     {
         return stats_;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

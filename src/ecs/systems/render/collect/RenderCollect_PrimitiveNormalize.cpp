@@ -102,7 +102,7 @@ namespace hgl::ecs
                 world->Runner().FrameCache().vram_readback_count += reads;
                 world->Runner().FrameCache().vram_readback_collect += reads;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-                ::hgl::render::vulkan::RenderHealthLedger::ReportVRAMReadback("CollectPhase", reads, "ModelPartRow PCIe read");
+                ::hgl::vulkan::RenderHealthLedger::ReportVRAMReadback("CollectPhase", reads, "ModelPartRow PCIe read");
 #endif
             }
 
@@ -312,7 +312,7 @@ namespace hgl::ecs
             world->Runner().FrameCache().vram_readback_count += (1 + tpl_row->part_count);
             world->Runner().FrameCache().vram_readback_collect += (1 + tpl_row->part_count);
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::RenderHealthLedger::ReportVRAMReadback("CollectPhase", 1 + tpl_row->part_count, "EnsurePrimitiveModelTemplate ModelPartRow PCIe read");
+            ::hgl::vulkan::RenderHealthLedger::ReportVRAMReadback("CollectPhase", 1 + tpl_row->part_count, "EnsurePrimitiveModelTemplate ModelPartRow PCIe read");
 #endif
 
             return mat_table->RegisterBinding(binding);

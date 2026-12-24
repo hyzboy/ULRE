@@ -36,10 +36,10 @@ namespace hgl::ecs
      */
     struct ShaderProgramPipelineKey
     {
-        hgl::render::vulkan::ShaderProgram* shader_program;
-        hgl::render::vulkan::Pipeline* pipeline;
-        hgl::render::vulkan::Pipeline* depth_prepass_pipeline;
-        hgl::render::vulkan::ShaderProgram* depth_prepass_program;
+        hgl::vulkan::ShaderProgram* shader_program;
+        hgl::vulkan::Pipeline* pipeline;
+        hgl::vulkan::Pipeline* depth_prepass_pipeline;
+        hgl::vulkan::ShaderProgram* depth_prepass_program;
         hgl::mtl::MaterialPipelineConfig pipeline_config;
         hgl::shader::contract::MaterialDepthPrepassRole depth_prepass_role;
 
@@ -59,11 +59,11 @@ namespace hgl::ecs
         PipelineHandle depth_prepass_pipeline_handle;
         RenderPassHandle depth_prepass_pass_handle;
 
-        ShaderProgramPipelineKey(hgl::render::vulkan::ShaderProgram* m = nullptr,
-                            hgl::render::vulkan::Pipeline* p = nullptr,
+        ShaderProgramPipelineKey(hgl::vulkan::ShaderProgram* m = nullptr,
+                            hgl::vulkan::Pipeline* p = nullptr,
                             const hgl::mtl::MaterialPipelineConfig& cfg = {},
-                            hgl::render::vulkan::Pipeline* depth_p = nullptr,
-                            hgl::render::vulkan::ShaderProgram* depth_m = nullptr,
+                            hgl::vulkan::Pipeline* depth_p = nullptr,
+                            hgl::vulkan::ShaderProgram* depth_m = nullptr,
                             hgl::shader::contract::MaterialDepthPrepassRole depth_role =
                                 hgl::shader::contract::MaterialDepthPrepassRole::None)
             : shader_program(m),
@@ -74,12 +74,12 @@ namespace hgl::ecs
               depth_prepass_role(depth_role) {}
 
         /// 生产路径构造：管线指针与它们的身份**同源取自通道**，不给调用方漏填的机会。
-        ShaderProgramPipelineKey(const hgl::render::vulkan::RenderPass* pass,
-                            hgl::render::vulkan::ShaderProgram* m,
-                            hgl::render::vulkan::Pipeline* p,
+        ShaderProgramPipelineKey(const hgl::vulkan::RenderPass* pass,
+                            hgl::vulkan::ShaderProgram* m,
+                            hgl::vulkan::Pipeline* p,
                             const hgl::mtl::MaterialPipelineConfig& cfg,
-                            hgl::render::vulkan::Pipeline* depth_p = nullptr,
-                            hgl::render::vulkan::ShaderProgram* depth_m = nullptr,
+                            hgl::vulkan::Pipeline* depth_p = nullptr,
+                            hgl::vulkan::ShaderProgram* depth_m = nullptr,
                             hgl::shader::contract::MaterialDepthPrepassRole depth_role =
                                 hgl::shader::contract::MaterialDepthPrepassRole::None,
                             PipelineHandle depth_handle = {},
@@ -105,7 +105,7 @@ namespace hgl::ecs
          * 深度管线必须通过其所属的深度通道核对。
          * 返回 false ⇒ 键已陈旧，任何基于它的缓存（批计划、拓扑快照）都必须作废。
          */
-        bool IsCurrent(const hgl::render::vulkan::RenderPass& pass,
+        bool IsCurrent(const hgl::vulkan::RenderPass& pass,
                        hgl::scene::RenderPassManager *manager) const
         {
             if (!pipeline || !pass.IsPipelineCurrent(pipeline_handle, pipeline))

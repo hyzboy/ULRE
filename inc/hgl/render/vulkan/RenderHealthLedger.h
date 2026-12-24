@@ -4,7 +4,7 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 enum class RenderHealthSeverity : uint32_t
 {
@@ -36,6 +36,6 @@ public:
     static const RenderHealthAlert *Get(uint32_t index);
     static AnsiString GetStatusJSON();
 };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

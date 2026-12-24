@@ -11,7 +11,7 @@
 #include<hgl/scene/geo/MeshletGeometryData.h>
 #include <hgl/render/vulkan/VkFwd.h>
 
-namespace hgl::render::vulkan { class Buffer; }
+namespace hgl::vulkan { class Buffer; }
 
 namespace hgl::scene{
 
@@ -193,8 +193,8 @@ protected:
     BoundingVolumes bounding_volumes;    ///<包围体
 
     /// 可选 CPU 蒙皮输入流（.geometry 的 skin_joints / skin_weights），仅蒙皮几何持有。
-    ::hgl::render::vulkan::Buffer *skin_joints_buffer = nullptr;
-    ::hgl::render::vulkan::Buffer *skin_weights_buffer = nullptr;
+    ::hgl::vulkan::Buffer *skin_joints_buffer = nullptr;
+    ::hgl::vulkan::Buffer *skin_weights_buffer = nullptr;
 
 protected:
 
@@ -225,13 +225,13 @@ public:
 
     const BoundingVolumes &GetBoundingVolumes()const{return bounding_volumes;}
 
-    void SetSkinBuffers(::hgl::render::vulkan::Buffer *joints, ::hgl::render::vulkan::Buffer *weights)
+    void SetSkinBuffers(::hgl::vulkan::Buffer *joints, ::hgl::vulkan::Buffer *weights)
     {
         skin_joints_buffer = joints;
         skin_weights_buffer = weights;
     }
-    ::hgl::render::vulkan::Buffer *GetSkinJointsBuffer() const { return skin_joints_buffer; }
-    ::hgl::render::vulkan::Buffer *GetSkinWeightsBuffer() const { return skin_weights_buffer; }
+    ::hgl::vulkan::Buffer *GetSkinJointsBuffer() const { return skin_joints_buffer; }
+    ::hgl::vulkan::Buffer *GetSkinWeightsBuffer() const { return skin_weights_buffer; }
     bool HasSkinBuffers() const { return skin_joints_buffer != nullptr && skin_weights_buffer != nullptr; }
 
 public:
@@ -246,15 +246,15 @@ public:
             const   uint32_t        GetVertexAttribBufferCount     ()const;
             const   int             GetVertexAttribBufferIndex     (const ::hgl::render::VertexSemantic semantic)const;
 
-            ::hgl::render::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const int)const;
-            ::hgl::render::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const ::hgl::render::VertexSemantic semantic)const;
+            ::hgl::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const int)const;
+            ::hgl::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const ::hgl::render::VertexSemantic semantic)const;
             VkBuffer        GetVkBuffer     (const int index)const;
             VkBuffer        GetVkBuffer     (const ::hgl::render::VertexSemantic semantic)const;
 
     const   int32_t         GetVertexOffset ()const;                        ///<取得顶点偏移(注意是顶点不是字节)
 
     const uint32_t        GetIndexCount   ()const;
-            ::hgl::render::vulkan::IndexBuffer *   GetIBO          ()const;
+            ::hgl::vulkan::IndexBuffer *   GetIBO          ()const;
             BufferHandle    GetIBOHandle    ()const;                          ///<托管句柄（无托管身份 ⇒ 无效）
     const   uint32_t        GetFirstIndex   ()const;                        ///<取得第一个索引
     const   GeometryVertexFormat &GetGeometryVertexFormat()const;
@@ -464,8 +464,8 @@ public:
      */
     bool                RetireDynamicDrawRow(uint64_t ready_epoch);
 
-    bool                RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, ::hgl::render::vulkan::Device *dev);
-    bool                EnsureMeshDrawParams(GlobalSSBOBufferRegistry *pool, ::hgl::render::vulkan::Device *dev)
+    bool                RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, ::hgl::vulkan::Device *dev);
+    bool                EnsureMeshDrawParams(GlobalSSBOBufferRegistry *pool, ::hgl::vulkan::Device *dev)
     {
         if (geometry_id != 0)
             return true;

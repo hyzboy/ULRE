@@ -42,7 +42,7 @@ namespace hgl::ecs
     bool detail::render_collect::ValidateMaterialRecipeForRuntime(
         const ::hgl::mtl::MaterialRecipe &recipe,
         const ::hgl::scene::GlobalSSBOBinding &material_binding,
-        const ::hgl::render::vulkan::ShaderProgram *material_program,
+        const ::hgl::vulkan::ShaderProgram *material_program,
         const ::hgl::mtl::ResolvedMaterial &definition,
         const char *owner_name)
     {
@@ -191,7 +191,7 @@ namespace hgl::ecs
         bool PrepareActivePlanResources(
             ECSContext *world,
             Entity *primitive_comp,
-            ::hgl::render::vulkan::ShaderProgram *material_program,
+            ::hgl::vulkan::ShaderProgram *material_program,
             const ::hgl::mtl::MaterialRecipe &active_recipe,
             const scene::GlobalSSBOBinding &material_binding)
         {
@@ -215,7 +215,7 @@ namespace hgl::ecs
                 : world->Environment().GetGraphicsContext();
             auto *bindless_mgr = graphics_context
                 ? graphics_context->
-                    GetManager<::hgl::render::vulkan::BindlessTextureManager>()
+                    GetManager<::hgl::vulkan::BindlessTextureManager>()
                 : nullptr;
             // T3a：材质绑定只存句柄；指针必须现场借用，这里取一次管理器供整段使用。
             auto *texture_manager = graphics_context
@@ -248,7 +248,7 @@ namespace hgl::ecs
                     : (texture_manager
                         ? texture_manager->ResolveTextureAssetByResourceId(binding.resource_id.c_str())
                         : nullptr);
-                ::hgl::render::vulkan::Texture *resource_texture =
+                ::hgl::vulkan::Texture *resource_texture =
                     (binding_asset && binding_asset->IsReady())
                     ? binding_asset->GetTexture()
                     : nullptr;
@@ -340,7 +340,7 @@ namespace hgl::ecs
 
         const MaterialVariantTable *variants = world->RenderData().Variants();
         const MaterialVariantRecord *variant = variants ? variants->Get(row->forward_variant) : nullptr;
-        ::hgl::render::vulkan::ShaderProgram *material_program = variant ? variant->program : nullptr;
+        ::hgl::vulkan::ShaderProgram *material_program = variant ? variant->program : nullptr;
 
         if (!material_program
          || !material_program->RequiresRecipeRuntimeRows())

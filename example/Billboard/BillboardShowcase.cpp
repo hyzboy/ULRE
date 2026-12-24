@@ -34,7 +34,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::scene;
 using namespace hgl::ecs;
 
@@ -57,7 +57,7 @@ namespace
             SetExecutionPhase(ExecutionPhase::RenderDrawSubmit);
         }
 
-        void RenderCommand(hgl::render::vulkan::RenderCmdBuffer *cmd, float /*delta_time*/) override
+        void RenderCommand(hgl::vulkan::RenderCmdBuffer *cmd, float /*delta_time*/) override
         {
             if (!cmd || injected || !frame_counter)
                 return;

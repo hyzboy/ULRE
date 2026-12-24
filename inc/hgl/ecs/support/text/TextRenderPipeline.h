@@ -94,7 +94,7 @@ namespace hgl
              */
             struct TextGPUGeneration
             {
-                ::hgl::render::vulkan::BufferRangeHandle range;
+                ::hgl::vulkan::BufferRangeHandle range;
                 VkDeviceSize info_offset = 0;
                 VkDeviceSize style_offset = 0;
                 VkDeviceSize instance_offset = 0;
@@ -121,23 +121,23 @@ namespace hgl
 
                 /// 本资源桶对应的字体聚合体身份（teardown 时用来归还壳体）。
                 hgl::FontAggregateHandle font_handle;
-                ::hgl::render::vulkan::ShaderProgram* material = nullptr;
-                ::hgl::render::vulkan::Pipeline* pipeline = nullptr;
+                ::hgl::vulkan::ShaderProgram* material = nullptr;
+                ::hgl::vulkan::Pipeline* pipeline = nullptr;
 
                 /// 管线的本体身份：绘制前据此登记 Read 用途（裸指针退休侧不可见）。
                 PipelineHandle pipeline_handle;
 
-                /// `pipeline` 是**按 ::hgl::render::vulkan::RenderPass 建**的（`VkPipelineRenderingCreateInfo` 里带着该
-                /// pass 的颜色附件数量/格式与深度格式，见 `::hgl::render::vulkan::RenderPass::CreatePipelineForProgram`）
+                /// `pipeline` 是**按 ::hgl::vulkan::RenderPass 建**的（`VkPipelineRenderingCreateInfo` 里带着该
+                /// pass 的颜色附件数量/格式与深度格式，见 `::hgl::vulkan::RenderPass::CreatePipelineForProgram`）
                 /// ⇒ 换 pass 必须换管线。此处记录建它时的 pass，绘制前判等重建。
-                ::hgl::render::vulkan::RenderPass* pipeline_render_pass = nullptr;
+                ::hgl::vulkan::RenderPass* pipeline_render_pass = nullptr;
 
                 /// EDS 1/2/3：管线不带渲染状态 ⇒ 建管线时的那份配置留在这里，绘制期下发
                 ///（见 `inc/hgl/render/vulkan/pipeline/VKPipeline.h`；`MakeAlpha2DConfig()`：2D overlay + alpha blend）。
                 ::hgl::mtl::MaterialPipelineConfig pipeline_config{};
                 scene::MaterialTextureConfigurationAllocation
                     texture_configuration;
-                ::hgl::render::vulkan::Buffer* material_instance_addresses_buffer =
+                ::hgl::vulkan::Buffer* material_instance_addresses_buffer =
                     nullptr;
                 uint64_t texture_pool_base = 0;
                 uint32_t bindless_atlas_handle = 0;
@@ -174,12 +174,12 @@ namespace hgl
             std::unordered_map<TextLayerKey, BatchInput, TextLayerKeyHash> frame_inputs;
             scene::GraphicsContext* frame_graphics_context = nullptr;
             scene::ShaderProgramManager* frame_material_manager = nullptr;
-            ::hgl::render::vulkan::RenderPass* frame_render_pass = nullptr;
+            ::hgl::vulkan::RenderPass* frame_render_pass = nullptr;
 
-            /// 当前生效的 ::hgl::render::vulkan::RenderPass（取 `world->Environment().GetRenderTarget()`，绘制/建管线期都按它判等）
-            ::hgl::render::vulkan::RenderPass* ResolveActiveRenderPass() const;
-            ::hgl::render::vulkan::Device* frame_device = nullptr;
-            ::hgl::render::vulkan::IRenderTarget* frame_render_target = nullptr;
+            /// 当前生效的 ::hgl::vulkan::RenderPass（取 `world->Environment().GetRenderTarget()`，绘制/建管线期都按它判等）
+            ::hgl::vulkan::RenderPass* ResolveActiveRenderPass() const;
+            ::hgl::vulkan::Device* frame_device = nullptr;
+            ::hgl::vulkan::IRenderTarget* frame_render_target = nullptr;
 
         public:
             TextRenderPipeline() = default;
@@ -195,11 +195,11 @@ namespace hgl
             void RunCollect()   override;
             void RunBuild()     override;
             void RunSync()      override;
-            void Render(::hgl::render::vulkan::RenderCmdBuffer* cmd) override;
+            void Render(::hgl::vulkan::RenderCmdBuffer* cmd) override;
 
             /// 只提交指定渲染分段的文本（UI2D → TextRenderSystem，
             /// Overlay → TextOverlayRenderSystem）。虚拟 Render 默认提交 UI2D。
-            void RenderLayer(::hgl::render::vulkan::RenderCmdBuffer* cmd, ::hgl::mtl::RenderLayer layer);
+            void RenderLayer(::hgl::vulkan::RenderCmdBuffer* cmd, ::hgl::mtl::RenderLayer layer);
 
             /// L3-4c：字体层资源 teardown。只有设备静默已证明或已丢失才真正销毁
             /// GPU 缓冲/材质引用；否则整体保留并记录（leak-and-report，可重试）。
@@ -229,23 +229,23 @@ namespace hgl
             bool teardown_deferred_ = false;
             uint32_t teardown_pending_layers_ = 0;
             int fail_next_rebuild_table_ = -1;
-            ::hgl::render::vulkan::BufferRangePool range_pool_;
+            ::hgl::vulkan::BufferRangePool range_pool_;
 
             RenderResources* GetOrCreateResources(const TextLayerKey& key, uint32_t estimate_chars);
-            bool EnsureRangePool(::hgl::render::vulkan::Device *device);
+            bool EnsureRangePool(::hgl::vulkan::Device *device);
 
             bool PrepareFrameResources(scene::GraphicsContext*& graphics_context,
                                        scene::ShaderProgramManager*& material_manager,
-                                       ::hgl::render::vulkan::RenderPass*& render_pass,
-                                       ::hgl::render::vulkan::Device*& device,
-                                       ::hgl::render::vulkan::IRenderTarget*& render_target);
+                                       ::hgl::vulkan::RenderPass*& render_pass,
+                                       ::hgl::vulkan::Device*& device,
+                                       ::hgl::vulkan::IRenderTarget*& render_target);
 
             void BuildInputs(ValueArray<TextComponent *> &texts,
                              std::unordered_map<TextLayerKey, BatchInput, TextLayerKeyHash>& inputs);
 
             void ProcessInputs(std::unordered_map<TextLayerKey, BatchInput, TextLayerKeyHash>& inputs,
-                               ::hgl::render::vulkan::RenderPass* render_pass,
-                               ::hgl::render::vulkan::Device* device);
+                               ::hgl::vulkan::RenderPass* render_pass,
+                               ::hgl::vulkan::Device* device);
 
             void ClearChanges(const ValueArray<TextComponent *> &texts);
         };

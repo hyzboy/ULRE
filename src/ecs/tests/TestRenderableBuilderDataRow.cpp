@@ -27,14 +27,14 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 using namespace hgl;
 
 namespace mtl = hgl::mtl;
 using hgl::scene::GlobalSSBOBinding;
 using hgl::scene::GlobalSSBOType;
-using hgl::render::vulkan::ActiveRowPool;
+using hgl::vulkan::ActiveRowPool;
 
 namespace
 {

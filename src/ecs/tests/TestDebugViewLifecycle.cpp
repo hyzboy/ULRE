@@ -18,7 +18,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
@@ -117,31 +117,31 @@ int main()
        || (ViewModeSystem::kUnboundModeMask
            & (1u << static_cast<uint32_t>(DebugViewMode::Wireframe)))==0u)
         return 48;
-    if(hgl::strcmp(hgl::render::vulkan::DebugViewState::EvaluateWireframeRaster(false,true),
+    if(hgl::strcmp(hgl::vulkan::DebugViewState::EvaluateWireframeRaster(false,true),
                    "fill_mode_non_solid_unavailable")!=0
-       || hgl::strcmp(hgl::render::vulkan::DebugViewState::EvaluateWireframeRaster(true,false),
+       || hgl::strcmp(hgl::vulkan::DebugViewState::EvaluateWireframeRaster(true,false),
                       "polygon_mode_dynamic_unavailable")!=0
-       || hgl::render::vulkan::DebugViewState::EvaluateWireframeRaster(false,false)==nullptr
-       || hgl::render::vulkan::DebugViewState::EvaluateWireframeRaster(true,true)!=nullptr)
+       || hgl::vulkan::DebugViewState::EvaluateWireframeRaster(false,false)==nullptr
+       || hgl::vulkan::DebugViewState::EvaluateWireframeRaster(true,true)!=nullptr)
         return 49;
-    hgl::render::vulkan::DebugViewState::SetWireRasterCapability(false,"fill_mode_non_solid_unavailable");
+    hgl::vulkan::DebugViewState::SetWireRasterCapability(false,"fill_mode_non_solid_unavailable");
     {
-        const hgl::AnsiString json=hgl::render::vulkan::DebugViewState::GetStatusJSON();
+        const hgl::AnsiString json=hgl::vulkan::DebugViewState::GetStatusJSON();
         if(json.FindString(hgl::AnsiString("\"wire_raster_available\":false"))<0
            || json.FindString(hgl::AnsiString(
                   "\"wire_raster_reason\":\"fill_mode_non_solid_unavailable\""))<0)
             return 50;
     }
-    hgl::render::vulkan::DebugViewState::SetWireRasterCapability(true,nullptr);
+    hgl::vulkan::DebugViewState::SetWireRasterCapability(true,nullptr);
     {
-        const hgl::AnsiString json=hgl::render::vulkan::DebugViewState::GetStatusJSON();
+        const hgl::AnsiString json=hgl::vulkan::DebugViewState::GetStatusJSON();
         if(json.FindString(hgl::AnsiString("\"wire_raster_available\":true"))<0
            || json.FindString(hgl::AnsiString("\"wire_raster_reason\":\"\""))<0)
             return 51;
     }
 
-    if(!hgl::render::vulkan::DebugViewState::SetPolicy(hgl::render::DebugViewPolicy::Partial)
-       || hgl::render::vulkan::DebugViewState::GetPolicy()!=hgl::render::DebugViewPolicy::Partial)
+    if(!hgl::vulkan::DebugViewState::SetPolicy(hgl::render::DebugViewPolicy::Partial)
+       || hgl::vulkan::DebugViewState::GetPolicy()!=hgl::render::DebugViewPolicy::Partial)
         return 43;
     {
         hgl::render::DebugViewPolicy parsed_policy=hgl::render::DebugViewPolicy::Strict;
@@ -155,13 +155,13 @@ int main()
     }
 
     int owner=0,other_owner=0;
-    hgl::render::vulkan::DebugViewState::RequestMode(DebugViewMode::WorldPosition);
+    hgl::vulkan::DebugViewState::RequestMode(DebugViewMode::WorldPosition);
     {
         char error_text[32];
         char detail_text[32];
         ::strcpy(error_text,"test_error");
         ::strcpy(detail_text,"test_detail");
-        hgl::render::vulkan::DebugViewReport report;
+        hgl::vulkan::DebugViewReport report;
         report.complete=false;
         report.skipped_batches=1;
         report.skipped_items=2;
@@ -169,19 +169,19 @@ int main()
         ::strcpy(report.skipped_reasons[0].reason,"domain_not_standard_opaque");
         report.skipped_reasons[0].batches=1;
         report.skipped_reasons[0].items=2;
-        hgl::render::vulkan::DebugViewState::SetStatus(&owner,DebugViewMode::WorldNormal,42,3,error_text,5,
+        hgl::vulkan::DebugViewState::SetStatus(&owner,DebugViewMode::WorldNormal,42,3,error_text,5,
                                            detail_text,&report);
         ::strcpy(error_text,"overwritten");
         ::strcpy(detail_text,"overwritten");
     }
-    hgl::render::vulkan::DebugViewState::ClearStatus(&other_owner,true);
-    if(hgl::render::vulkan::DebugViewState::GetRequestedMode()!=DebugViewMode::WorldPosition
-       || hgl::render::vulkan::DebugViewState::GetAppliedMode()!=DebugViewMode::WorldNormal
-       || hgl::render::vulkan::DebugViewState::GetTargetID()!=42
-       || hgl::render::vulkan::DebugViewState::GetTrackedCount()!=5)
+    hgl::vulkan::DebugViewState::ClearStatus(&other_owner,true);
+    if(hgl::vulkan::DebugViewState::GetRequestedMode()!=DebugViewMode::WorldPosition
+       || hgl::vulkan::DebugViewState::GetAppliedMode()!=DebugViewMode::WorldNormal
+       || hgl::vulkan::DebugViewState::GetTargetID()!=42
+       || hgl::vulkan::DebugViewState::GetTrackedCount()!=5)
         return 13;
     {
-        const hgl::AnsiString json=hgl::render::vulkan::DebugViewState::GetStatusJSON();
+        const hgl::AnsiString json=hgl::vulkan::DebugViewState::GetStatusJSON();
         if(json.FindString(hgl::AnsiString("\"policy\":\"partial\""))<0
            || json.FindString(hgl::AnsiString("\"complete\":false"))<0
            || json.FindString(hgl::AnsiString("\"error\":\"test_error\""))<0
@@ -191,11 +191,11 @@ int main()
            || json.FindString(hgl::AnsiString("domain_not_standard_opaque"))<0)
             return 45;
     }
-    hgl::render::vulkan::DebugViewState::ClearStatus(&owner,true);
-    if(hgl::render::vulkan::DebugViewState::GetRequestedMode()!=DebugViewMode::Off
-       || hgl::render::vulkan::DebugViewState::GetAppliedMode()!=DebugViewMode::Off
-       || hgl::render::vulkan::DebugViewState::GetTargetID()!=0
-       || hgl::render::vulkan::DebugViewState::GetTrackedCount()!=0)
+    hgl::vulkan::DebugViewState::ClearStatus(&owner,true);
+    if(hgl::vulkan::DebugViewState::GetRequestedMode()!=DebugViewMode::Off
+       || hgl::vulkan::DebugViewState::GetAppliedMode()!=DebugViewMode::Off
+       || hgl::vulkan::DebugViewState::GetTargetID()!=0
+       || hgl::vulkan::DebugViewState::GetTrackedCount()!=0)
         return 14;
 
     if(hgl::ecs::DebugViewPass::ClassifyBatchReject("domain_not_standard_opaque")
@@ -211,28 +211,28 @@ int main()
     // D1(U11)：`cull_identity` 首错发生在建目标/批次阶段时，`SetStatus(Off, error)`
     // 会把 requested 复位；下一帧 Off 路径的 ClearStatus 又抹掉 error 与 target_id，
     // 桥接侧只能看到 off/0 而丢失原因。last_error 必须活过逐帧清理，直到下次成功。
-    hgl::render::vulkan::DebugViewState::RequestMode(DebugViewMode::CullIdentity);
-    hgl::render::vulkan::DebugViewState::SetStatus(&owner,DebugViewMode::Off,0,0,"identity_format_unavailable",
+    hgl::vulkan::DebugViewState::RequestMode(DebugViewMode::CullIdentity);
+    hgl::vulkan::DebugViewState::SetStatus(&owner,DebugViewMode::Off,0,0,"identity_format_unavailable",
                                        0,"identity_format_unavailable_detail");
-    if(::strcmp(hgl::render::vulkan::DebugViewState::GetLastError().c_str(),
+    if(::strcmp(hgl::vulkan::DebugViewState::GetLastError().c_str(),
                 "identity_format_unavailable")!=0)
         return 28;
-    hgl::render::vulkan::DebugViewState::ClearStatus(&owner,false);
-    if(hgl::render::vulkan::DebugViewState::GetTargetID()!=0
-       || ::strcmp(hgl::render::vulkan::DebugViewState::GetLastError().c_str(),
+    hgl::vulkan::DebugViewState::ClearStatus(&owner,false);
+    if(hgl::vulkan::DebugViewState::GetTargetID()!=0
+       || ::strcmp(hgl::vulkan::DebugViewState::GetLastError().c_str(),
                    "identity_format_unavailable")!=0)
         return 29;
     {
-        const hgl::AnsiString json=hgl::render::vulkan::DebugViewState::GetStatusJSON();
+        const hgl::AnsiString json=hgl::vulkan::DebugViewState::GetStatusJSON();
         if(json.FindString(hgl::AnsiString("\"last_error\":\"identity_format_unavailable\""))<0
            || json.FindString(hgl::AnsiString("\"last_error_detail\":\"identity_format_unavailable_detail\""))<0)
             return 30;
     }
-    hgl::render::vulkan::DebugViewState::SetStatus(&owner,DebugViewMode::CullIdentity,9,1,nullptr,3);
-    if(!hgl::render::vulkan::DebugViewState::GetLastError().IsEmpty()
-       || hgl::render::vulkan::DebugViewState::GetTargetID()!=9)
+    hgl::vulkan::DebugViewState::SetStatus(&owner,DebugViewMode::CullIdentity,9,1,nullptr,3);
+    if(!hgl::vulkan::DebugViewState::GetLastError().IsEmpty()
+       || hgl::vulkan::DebugViewState::GetTargetID()!=9)
         return 31;
-    hgl::render::vulkan::DebugViewState::ClearStatus(&owner,true);
+    hgl::vulkan::DebugViewState::ClearStatus(&owner,true);
 
     MaterialRecipe coverage;
     coverage.domain=MaterialDomain::StandardOpaque;
@@ -488,7 +488,7 @@ int main()
            || !SegmentContains(rtm_src,"bool RenderTargetManager::Destroy(","\n}",
                                "retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token")
            || !::strstr(rtm_hdr.c_str(),
-                        "bool Destroy(::hgl::render::vulkan::IRenderTarget *rt, const ::hgl::render::vulkan::GpuSubmissionToken *usage_token = nullptr);"))
+                        "bool Destroy(::hgl::vulkan::IRenderTarget *rt, const ::hgl::vulkan::GpuSubmissionToken *usage_token = nullptr);"))
             return 42;
         if(!::strstr(debug_pass_src.c_str(),"debug_pipeline_config.wireframe=true;")
            || !::strstr(debug_pass_src.c_str(),"debug_pipeline_config.line_width=1.0f;")

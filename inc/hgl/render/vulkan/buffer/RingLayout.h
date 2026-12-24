@@ -4,7 +4,7 @@
 #include<cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * RingLayout — 静态段 + 动态段×帧数 的**环形行布局算术**

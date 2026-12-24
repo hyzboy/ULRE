@@ -29,7 +29,7 @@
 #include <hgl/sync/Atomic.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     using hgl::ValueArray;
 
@@ -546,6 +546,6 @@ namespace hgl::render::vulkan
             return true;
         }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -3,7 +3,7 @@
 #include<hgl/sync/Atomic.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /* ── R3-D：进程级事务审计计数（见头文件说明）────────────────────────────── */
 static hgl::atom<uint64_t> g_tx_owner_seq{0u};
@@ -1461,4 +1461,4 @@ void FrameSubmission::BuildReportLocked(FrameSubmissionReport &out) const
     out.deps_live=live;
 }
 
-};//namespace hgl::render::vulkan
+};//namespace hgl::vulkan

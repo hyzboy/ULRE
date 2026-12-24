@@ -10,7 +10,7 @@
 #include<hgl/render/vulkan/VKTextureOwner.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 using TextureID=int;
 class Texture
@@ -278,5 +278,5 @@ public:
 //    uint32_t width,height,count;
 //};//class TextureCubeArray:public Texture
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_TEXTURE_INCLUDE

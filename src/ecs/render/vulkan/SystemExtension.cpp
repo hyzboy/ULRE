@@ -6,7 +6,7 @@
 namespace hgl::ecs
 {
     bool InvokeVulkanRenderCommand(System *system,
-                                   ::hgl::render::vulkan::RenderCmdBuffer *cmd,
+                                   ::hgl::vulkan::RenderCmdBuffer *cmd,
                                    const float deltaTime)
     {
         auto *capability = dynamic_cast<IVulkanRenderCommandSystem *>(system);

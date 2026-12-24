@@ -61,12 +61,12 @@ namespace hgl::ecs
 
         bool Init(scene::GraphicsContext *graphics);
         bool Shutdown();
-        bool Prepare(::hgl::render::vulkan::CommandBuffer *cmd, uint32_t frame_slot, bool late);
-        bool Record(::hgl::render::vulkan::CommandBuffer *cmd, const ClusterLodPush &push);
+        bool Prepare(::hgl::vulkan::CommandBuffer *cmd, uint32_t frame_slot, bool late);
+        bool Record(::hgl::vulkan::CommandBuffer *cmd, const ClusterLodPush &push);
         bool Declare(FramePassScheduler &scheduler, uint32_t frame_slot, bool late);
         /// 用真实队列提交结果收敛录制期标记：Submitted 提交已录制槽；NotSubmitted 撤销；
         /// Failed/Unknown 冻结，不猜成功也不回滚。
-        void CommitSubmission(::hgl::render::vulkan::SyncSubmitStatus status);
+        void CommitSubmission(::hgl::vulkan::SyncSubmitStatus status);
         bool IsFrozen() const { return frozen_; }
         uint64_t Address(uint32_t frame_slot, bool late) const;
         bool ReadStats(uint32_t frame_slot, bool late, ClusterLodStats &stats) const;
@@ -76,15 +76,15 @@ namespace hgl::ecs
     private:
         scene::GraphicsContext *graphics_ = nullptr;
         scene::BufferManager *buffers_ = nullptr;
-        ::hgl::render::vulkan::Buffer *scratch_[2]{};
-        ::hgl::render::vulkan::Buffer *stats_[2]{};
+        ::hgl::vulkan::Buffer *scratch_[2]{};
+        ::hgl::vulkan::Buffer *stats_[2]{};
         BufferHandle scratch_handle_[2], stats_handle_[2];
         uint64_t address_[2]{};
         bool recorded_[2][1]{};
         bool recorded_pending_[2][1]{};
         bool unknown_[2][1]{};
         bool frozen_ = false;
-        ::hgl::render::vulkan::ComputePipeline *select_ = nullptr, *finalize_ = nullptr;
+        ::hgl::vulkan::ComputePipeline *select_ = nullptr, *finalize_ = nullptr;
         PipelineHandle select_handle_, finalize_handle_;
         float pixel_threshold_ = 1.0f;
     };

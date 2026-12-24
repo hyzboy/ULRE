@@ -51,9 +51,9 @@ namespace hgl::ecs
         }
     }
 
-    bool SplineCurveResidency::Init(hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                                    hgl::render::vulkan::ArenaRangePool *curve_pool,
-                                    hgl::render::vulkan::ArenaRangePool *section_pool)
+    bool SplineCurveResidency::Init(hgl::vulkan::SharedRangeLeaseManager *leases,
+                                    hgl::vulkan::ArenaRangePool *curve_pool,
+                                    hgl::vulkan::ArenaRangePool *section_pool)
     {
         if (!leases || !curve_pool || !section_pool
             || !leases->IsReady() || !curve_pool->IsReady() || !section_pool->IsReady()
@@ -68,9 +68,9 @@ namespace hgl::ecs
         return true;
     }
 
-    bool SplineCurveResidency::IsFor(hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                                     hgl::render::vulkan::ArenaRangePool *curve_pool,
-                                     hgl::render::vulkan::ArenaRangePool *section_pool) const
+    bool SplineCurveResidency::IsFor(hgl::vulkan::SharedRangeLeaseManager *leases,
+                                     hgl::vulkan::ArenaRangePool *curve_pool,
+                                     hgl::vulkan::ArenaRangePool *section_pool) const
     {
         return leases_ == leases && curve_pool_ == curve_pool && section_pool_ == section_pool;
     }

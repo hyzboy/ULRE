@@ -186,8 +186,8 @@ int main()
     scene::GraphicsContext *gc = app.GetECSContext()
         ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
     scene::TextureManager *tm = gc ? gc->GetTextureManager() : nullptr;
-    ::hgl::render::vulkan::BindlessTextureManager *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
-    ::hgl::render::vulkan::Device *device = app.GetDevice();
+    ::hgl::vulkan::BindlessTextureManager *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
+    ::hgl::vulkan::Device *device = app.GetDevice();
     const VkDevice dev = device ? device->GetDevice() : VK_NULL_HANDLE;
     const VkQueue queue = device ? device->GetGraphicsQueue() : VK_NULL_HANDLE;
     ok = Check(tm != nullptr && bindless != nullptr && device != nullptr && dev && queue,
@@ -230,22 +230,22 @@ int main()
     }
 
     auto MakeArray = [&](const AnsiString &name, const VkFormat fmt, ValueArray<float> &data,
-                         uint32_t component_count, ::hgl::render::vulkan::Texture2DArray *&out_tex, uint32_t &out_handle) -> bool
+                         uint32_t component_count, ::hgl::vulkan::Texture2DArray *&out_tex, uint32_t &out_handle) -> bool
     {
         out_tex = tm->CreateTexture2DArray(name, kW, kH, 1u, fmt, 1u);
         if (!out_tex)
             return false;
-        ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
+        ::hgl::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
             name + ".Upload", static_cast<VkDeviceSize>(data.GetCount()) * sizeof(float),
-            data.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
-            ::hgl::render::vulkan::BufferUpdateClass::Default);
+            data.GetData(), ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive,
+            ::hgl::vulkan::BufferUpdateClass::Default);
         if (!upload)
             return false;
-        RectScope2ui scope;
+        hgl::math::RectScope2ui scope;
         scope.Width = kW;
         scope.Height = kH;
         const bool uploaded = tm->ChangeTexture2DArray(out_tex, upload, scope, 0u, 1u);
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload);
         if (!uploaded)
             return false;
         out_tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -254,10 +254,10 @@ int main()
         return out_handle != 0u;
     };
 
-    ::hgl::render::vulkan::Texture2DArray *t_depth1 = nullptr;
-    ::hgl::render::vulkan::Texture2DArray *t_owner1 = nullptr;
-    ::hgl::render::vulkan::Texture2DArray *t_depth2 = nullptr;
-    ::hgl::render::vulkan::Texture2DArray *t_owner2 = nullptr;
+    ::hgl::vulkan::Texture2DArray *t_depth1 = nullptr;
+    ::hgl::vulkan::Texture2DArray *t_owner1 = nullptr;
+    ::hgl::vulkan::Texture2DArray *t_depth2 = nullptr;
+    ::hgl::vulkan::Texture2DArray *t_owner2 = nullptr;
     uint32_t h_depth1 = 0u, h_owner1 = 0u, h_depth2 = 0u, h_owner2 = 0u;
     if (ok)
     {
@@ -267,16 +267,16 @@ int main()
         ok = Check(MakeArray("ShadowOwnerOwner2", PF_RGBA32F, owner2_data, 4u, t_owner2, h_owner2), "owner2 creation") && ok;
     }
 
-    ::hgl::render::vulkan::TextureCreateInfo *result_tci = nullptr;
-    ::hgl::render::vulkan::Texture2D *result_tex = nullptr;
+    ::hgl::vulkan::TextureCreateInfo *result_tci = nullptr;
+    ::hgl::vulkan::Texture2D *result_tex = nullptr;
     if (ok)
     {
         // CreateTexture2D(TextureCreateInfo*) takes ownership and deletes tci.
-        result_tci = new ::hgl::render::vulkan::TextureCreateInfo(PF_RGBA32F);
+        result_tci = new ::hgl::vulkan::TextureCreateInfo(PF_RGBA32F);
         result_tci->extent = { kW, kOutH, 1u };
         result_tci->usage = VkImageUsageFlags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         result_tci->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-        result_tci->tiling = ::hgl::render::vulkan::ImageTiling::Optimal;
+        result_tci->tiling = ::hgl::vulkan::ImageTiling::Optimal;
         result_tci->image_layout = VK_IMAGE_LAYOUT_UNDEFINED;
         result_tci->origin_mipmaps = 1u;
         result_tci->target_mipmaps = 1u;

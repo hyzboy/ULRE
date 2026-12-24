@@ -75,8 +75,8 @@ class MaterialTextureReferencePool
     uint32_t live_configuration_count = 0;
     uint64_t next_allocation_generation = 1;
 
-    ::hgl::render::vulkan::ActiveRowPool row_pool;                 ///< 行池：Buffer + 行号空间；行 0 = 预留零行
-    ::hgl::render::vulkan::ActiveRowView row_view;                 ///< 行池上的行视图（按字节访问）
+    ::hgl::vulkan::ActiveRowPool row_pool;                 ///< 行池：Buffer + 行号空间；行 0 = 预留零行
+    ::hgl::vulkan::ActiveRowView row_view;                 ///< 行池上的行视图（按字节访问）
     ValueArray<uint64_t> row_generations;   ///< 每行的分配代（0 = 无主）
 
     bool IsOwnedAllocation(
@@ -113,7 +113,7 @@ public:
         const ::hgl::mtl::ResolvedMaterial &definition,
         const ::hgl::mtl::MaterialTextureReferenceLayout &layout) const noexcept;
     bool Initialize(
-        ::hgl::render::vulkan::Device *device,
+        ::hgl::vulkan::Device *device,
         const ::hgl::mtl::ResolvedMaterial &definition,
         const ::hgl::mtl::MaterialTextureReferenceLayout &layout);
     void Release();
@@ -177,7 +177,7 @@ public:
 
     uint64_t GetPoolKey() const noexcept { return pool_key; }
     uint64_t GetLayoutHash() const noexcept { return layout_hash; }
-    ::hgl::render::vulkan::Buffer *GetBuffer() const noexcept
+    ::hgl::vulkan::Buffer *GetBuffer() const noexcept
     {
         return row_pool.GetBuffer();
     }

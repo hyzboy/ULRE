@@ -35,7 +35,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace hgl::ecs
 {
@@ -216,7 +216,7 @@ int main()
         }
     }
 
-    ::hgl::render::vulkan::Texture2DArray *array = tex_mgr
+    ::hgl::vulkan::Texture2DArray *array = tex_mgr
         ? tex_mgr->CreateTexture2DArray(AnsiString("CsmPartitionCardArray"), 8u, 8u, 1u, PF_RGBA8UN, 1u)
         : nullptr;
     TextureHandle array_handle = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
@@ -229,18 +229,18 @@ int main()
             const uint8_t pixel[4] = { 255u, 255u, 255u, 255u };
             texels.Add(pixel, 4);
         }
-        ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
+        ::hgl::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
             AnsiString("CsmPartitionCardUpload"),
             static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
-            ::hgl::render::vulkan::BufferUpdateClass::Default);
+            ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive,
+            ::hgl::vulkan::BufferUpdateClass::Default);
         RectScope2ui scope;
         scope.Width = 8u;
         scope.Height = 8u;
         ok = Check(upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, 1u),
                    "card texture upload failed") && ok;
         if (upload)
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload);
     }
 
     uint32_t card_batch = UINT32_MAX;

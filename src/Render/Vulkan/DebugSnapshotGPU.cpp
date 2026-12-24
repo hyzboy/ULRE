@@ -20,7 +20,7 @@
 #include<cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {
@@ -55,7 +55,7 @@ namespace hgl::render::vulkan
             uint32_t member_index=0;
             uint64_t frame_token=0;
             CommandBuffer *cmd=nullptr;
-            hgl::render::vulkan::BufferAutoDelete<Buffer> staging;
+            hgl::vulkan::BufferAutoDelete<Buffer> staging;
             uint64_t staging_bytes=0;
             Queue *queue=nullptr;
             SubmissionTracker *tracker=nullptr;
@@ -906,4 +906,4 @@ namespace hgl::render::vulkan
         state.next_frame_token=1;
         state.stats=Stats{};
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

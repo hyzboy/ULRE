@@ -65,7 +65,7 @@ namespace hgl::ecs
 
         /// 建世界私有行池（HOST_VISIBLE 持久映射 + BDA 行地址）。world_name 用于 buffer 命名（多世界可辨）。
         /// @note 槽账目（`slot_owners`）与行池无关：没有设备（未 Create）时账目照样可用。
-        bool Create(::hgl::render::vulkan::Device *device, const std::string &world_name);
+        bool Create(::hgl::vulkan::Device *device, const std::string &world_name);
 
         /// 释放行池并**清空槽账目**（回到未创建状态）：世界的全部相机随之失去槽，下次解析重新认领。
         void Reset();
@@ -111,15 +111,15 @@ namespace hgl::ecs
         /// 本世界相机行表的设备基址（写入 WorldAddresses.addr_camera_info）。
         uint64_t GetGPUBase() const { return pool.GetGPUBase(); }
 
-        ::hgl::render::vulkan::ActiveRowPool       &GetPool()       { return pool; }
-        const ::hgl::render::vulkan::ActiveRowPool &GetPool() const { return pool; }
+        ::hgl::vulkan::ActiveRowPool       &GetPool()       { return pool; }
+        const ::hgl::vulkan::ActiveRowPool &GetPool() const { return pool; }
 
         /// 本池 CommitRow 被拒次数（契约判据：正常运行恒 0）。
         uint64_t GetCommitRejectCount() const { return pool.GetCommitRejectCount(); }
 
     private:
 
-        ::hgl::render::vulkan::ActiveRowPool pool;
+        ::hgl::vulkan::ActiveRowPool pool;
 
         /// 槽 → 宿主（弱引用）：**唯一真源**；空 / 过期 = 空闲
         std::weak_ptr<CameraComponent> slot_owners[kSlotCapacity];

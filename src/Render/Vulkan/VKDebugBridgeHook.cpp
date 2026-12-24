@@ -1,7 +1,7 @@
 #include<hgl/render/vulkan/DebugBridgeHook.h>
 #include<hgl/sync/Mutex.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {

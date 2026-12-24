@@ -5,7 +5,7 @@ using namespace hgl::render;
 namespace
 {
     using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
     constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     constexpr VkAccessFlags2 kShaderWrite = VK_ACCESS_2_SHADER_WRITE_BIT;
@@ -59,7 +59,7 @@ using namespace hgl::render::vulkan;
 int main()
 {
     using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
     // ── 1. 首帧：整链重写，discard ⇒ 无历史前驱，不发屏障 ────────────────
     {

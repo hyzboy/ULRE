@@ -52,16 +52,16 @@ namespace hgl::ecs
         virtual glm::mat4 GetWorldMatrix() const = 0;
 
         // For material batching support
-        virtual hgl::render::vulkan::ShaderProgram* GetShaderProgram() const = 0;
+        virtual hgl::vulkan::ShaderProgram* GetShaderProgram() const = 0;
         // 管线按 RenderPass 维度解析：同一世界渲染到多个 RT（如 ShadowMap 的
         // depth-only 离屏 Pass）时，各 RT 使用各自格式匹配的管线。
-        virtual hgl::render::vulkan::Pipeline* GetPipeline(hgl::render::vulkan::RenderPass* render_pass) const = 0;
+        virtual hgl::vulkan::Pipeline* GetPipeline(hgl::vulkan::RenderPass* render_pass) const = 0;
         // EDS 1/2/3：管线只由「Shader Stages + FBO 附件格式」决定，**不保存**渲染状态
         //（见 `inc/hgl/render/vulkan/pipeline/VKPipeline.h`）。动态渲染状态（cull/depth/blend/overlay）
         // 按「每实例 × 每 pass」与管线同源解析，随此接口取用；合批键带上它 ⇒
         // 形态不同的图元自然拆到不同批（一批只下发一次动态状态）。
         virtual hgl::mtl::MaterialPipelineConfig GetPipelineConfig(
-            hgl::render::vulkan::RenderPass* render_pass) const = 0;
+            hgl::vulkan::RenderPass* render_pass) const = 0;
 
         // A5（2026-10-14）：原先这里还有两个带默认实现的虚接口（"位置来源"与"朝向策略"）。
         // **全仓零 override** ⇒ 唯一消费者（批处理管线里的行号赋值）那两组

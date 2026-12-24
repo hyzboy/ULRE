@@ -18,7 +18,7 @@ namespace hgl::scene
     class GraphicsContext;
 }
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class Texture2DArray;
 }
@@ -187,7 +187,7 @@ namespace hgl::scene::impostor
         /// `channels[ImpostorChannel]` 的 `layer` 层。全程不回读或上传像素，
         /// 不产生 .Tex2D 文件；`channels` 由调用方预先创建。
         bool CaptureViewToTextures(const uint32_t layer,
-                                   ::hgl::render::vulkan::Texture2DArray *const *channels,
+                                   ::hgl::vulkan::Texture2DArray *const *channels,
                                    ImpostorStatusReason *out_reason = nullptr);
 
         enum class AsyncPollStatus : uint8_t
@@ -201,7 +201,7 @@ namespace hgl::scene::impostor
         /// Completion is polled via PollCaptureViewToTextures; the GPU convert and
         /// texture-queue publish remain a synchronous fallback at completion time.
         bool StartCaptureViewToTextures(const uint32_t layer,
-                                        ::hgl::render::vulkan::Texture2DArray *const *channels,
+                                        ::hgl::vulkan::Texture2DArray *const *channels,
                                         ImpostorStatusReason *out_reason = nullptr);
         AsyncPollStatus PollCaptureViewToTextures(ImpostorStatusReason *out_reason = nullptr);
         bool HasPendingCaptureView() const;

@@ -6,7 +6,7 @@
 
 namespace hgl::scene{
 
-::hgl::render::vulkan::Device *GraphModuleManager::GetDevice()const
+::hgl::vulkan::Device *GraphModuleManager::GetDevice()const
 {
     return graphics_context?graphics_context->GetDevice():nullptr;
 }

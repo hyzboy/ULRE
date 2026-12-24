@@ -5,7 +5,7 @@
 #include<cassert>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req, MemoryUsage usage, const ObjectNameBuilder &name, const std::source_location &loc, const VkMemoryAllocateFlags alloc_flags)
 {
@@ -190,4 +190,4 @@ StagedBuffer *Device::CreateStagedBuffer(BufferUsageFlags usage, VkDeviceSize si
     return CreateStagedBuffer(ObjectNameBuilder("StagedBuffer"), usage, size, data, sharing_mode, loc);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

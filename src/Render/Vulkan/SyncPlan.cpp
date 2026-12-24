@@ -1,7 +1,7 @@
 #include<hgl/render/vulkan/SyncPlan.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {
@@ -903,4 +903,4 @@ namespace hgl::render::vulkan
         barriers.Clear();
         failures.Clear();
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

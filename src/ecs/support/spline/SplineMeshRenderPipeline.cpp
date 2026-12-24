@@ -37,7 +37,7 @@
 
 using namespace hgl::scene;
 using namespace hgl::mtl;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace hgl::ecs
 {

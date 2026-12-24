@@ -32,7 +32,7 @@ SamplerManager::~SamplerManager()
     }
 }
 
-::hgl::render::vulkan::Sampler *SamplerManager::CreateSampler(VkSamplerCreateInfo *sci)
+::hgl::vulkan::Sampler *SamplerManager::CreateSampler(VkSamplerCreateInfo *sci)
 {
     auto dev = GetDevice();
 
@@ -42,7 +42,7 @@ SamplerManager::~SamplerManager()
     // sci 为 nullptr 时由设备侧使用其默认预设：本层不注入任何默认值，
     // 保证「预设行为不变」（调用方给什么就用什么）。
     // TrackObject 已在设备侧单点完成（c22-sampler），此处不再补登。
-    ::hgl::render::vulkan::Sampler *sampler = dev->CreateSampler(sci);
+    ::hgl::vulkan::Sampler *sampler = dev->CreateSampler(sci);
 
     if (!sampler)
         return nullptr;
@@ -59,7 +59,7 @@ SamplerManager::~SamplerManager()
     return sampler;
 }
 
-bool SamplerManager::Release(::hgl::render::vulkan::Sampler *s)
+bool SamplerManager::Release(::hgl::vulkan::Sampler *s)
 {
     if (!s)
         return false;
@@ -70,7 +70,7 @@ bool SamplerManager::Release(::hgl::render::vulkan::Sampler *s)
     if (!handle.IsValid())
         return false;
 
-    ::hgl::render::vulkan::Sampler *payload = nullptr;
+    ::hgl::vulkan::Sampler *payload = nullptr;
 
     switch (sampler_slots.ReleaseSlot(handle, payload))
     {
@@ -90,7 +90,7 @@ bool SamplerManager::Release(::hgl::render::vulkan::Sampler *s)
 
 void SamplerManager::DrainDeferredDestroy()
 {
-    ValueArray<::hgl::render::vulkan::Sampler *> pending;
+    ValueArray<::hgl::vulkan::Sampler *> pending;
 
     sampler_slots.TakePendingReleased(pending);
 
@@ -100,7 +100,7 @@ void SamplerManager::DrainDeferredDestroy()
 
 SamplerSlotMap::CloseResult SamplerManager::CloseAll(SamplerSlotMap::CloseBlockers *out_blockers)
 {
-    ValueArray<::hgl::render::vulkan::Sampler *> alive;
+    ValueArray<::hgl::vulkan::Sampler *> alive;
 
     const SamplerSlotMap::CloseResult result =
         sampler_slots.TryCloseAndTakeAlive(alive, nullptr, out_blockers);

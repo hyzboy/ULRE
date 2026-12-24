@@ -20,21 +20,21 @@ namespace hgl
         {
         protected:
 
-            ::hgl::render::vulkan::Device *device;
+            ::hgl::vulkan::Device *device;
 
             ObjectMap<Form *,ThemeForm> form_list;
 
-            ::hgl::render::vulkan::OffscreenRenderTarget *CreateRT(const uint32_t,const uint32_t,const VkFormat);
+            ::hgl::vulkan::OffscreenRenderTarget *CreateRT(const uint32_t,const uint32_t,const VkFormat);
 
         protected:
 
-            virtual ThemeForm *CreateForm(Form *,::hgl::render::vulkan::OffscreenRenderTarget *,::hgl::render::vulkan::RenderCmdBuffer *)=0;
+            virtual ThemeForm *CreateForm(Form *,::hgl::vulkan::OffscreenRenderTarget *,::hgl::vulkan::RenderCmdBuffer *)=0;
 
             virtual bool Render(ThemeForm *);
 
         public:
 
-            ThemeEngine(::hgl::render::vulkan::Device *dev){device=dev;}
+            ThemeEngine(::hgl::vulkan::Device *dev){device=dev;}
             virtual ~ThemeEngine()=default;
 
             virtual bool Init()=0;

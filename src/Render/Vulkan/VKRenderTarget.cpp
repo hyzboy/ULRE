@@ -2,7 +2,7 @@
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 Device *IRenderTarget::GetDevice  ()const
 {
@@ -43,4 +43,4 @@ void IRenderTarget::OnResize(const VkExtent2D &ext)
     //（见 `SyncViewportExtentForActiveRT`）。
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -4,7 +4,7 @@
 #include<hgl/render/contracts/VertexAttribDef.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     struct VertexInputFormat
     {
@@ -18,6 +18,6 @@ namespace hgl::render::vulkan
     };//struct VertexInputFormat
 
     using VIF=VertexInputFormat;
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

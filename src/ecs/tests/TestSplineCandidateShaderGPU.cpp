@@ -32,7 +32,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using hgl::curve::CurveArray;
 using hgl::curve::CurveStatus;
 using hgl::curve::SplineDeformParams;

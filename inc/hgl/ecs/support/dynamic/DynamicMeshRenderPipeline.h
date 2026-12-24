@@ -168,7 +168,7 @@ namespace hgl::ecs
         bool PrepareFrame() override;
         void RunCollect() override {}
         void RunBuild() override;
-        void Render(hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        void Render(hgl::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
         /// 挂载记录的独立入口：完整身份与 64 位请求修订。
@@ -235,11 +235,11 @@ namespace hgl::ecs
         {
             uint64_t mount_generation = 0u;
             uint32_t row_id = 0u;
-            ::hgl::render::vulkan::VertexAttribBuffer *position_vab = nullptr;
-            ::hgl::render::vulkan::VertexAttribBuffer *color_vab = nullptr;
-            ::hgl::render::vulkan::IndexBuffer *ibo = nullptr;
-            ::hgl::render::vulkan::Buffer *command_buffer = nullptr;
-            ::hgl::render::vulkan::Buffer *task_buffer = nullptr;
+            ::hgl::vulkan::VertexAttribBuffer *position_vab = nullptr;
+            ::hgl::vulkan::VertexAttribBuffer *color_vab = nullptr;
+            ::hgl::vulkan::IndexBuffer *ibo = nullptr;
+            ::hgl::vulkan::Buffer *command_buffer = nullptr;
+            ::hgl::vulkan::Buffer *task_buffer = nullptr;
             scene::BoundingVolumes bounds{};
             uint32_t vertex_capacity = 0u;
             uint32_t index_capacity = 0u;
@@ -249,7 +249,7 @@ namespace hgl::ecs
             uint64_t revision = 0u;
             bool identity_closed = false;
             bool composite = false;
-            ::hgl::render::vulkan::ResourceVersionCredential version_credential;
+            ::hgl::vulkan::ResourceVersionCredential version_credential;
 
             Version() = default;
             ~Version() {}
@@ -294,7 +294,7 @@ namespace hgl::ecs
                 other.task_buffer = nullptr;
                 other.identity_closed = false;
                 other.composite = false;
-                other.version_credential = ::hgl::render::vulkan::ResourceVersionCredential();
+                other.version_credential = ::hgl::vulkan::ResourceVersionCredential();
                 return *this;
             }
         };
@@ -341,29 +341,29 @@ namespace hgl::ecs
         bool shutdown_deferred_ = false;
         bool shutdown_requested_ = false;
         VersionUseMode version_use_mode_ = VersionUseMode::PerItem;
-        ::hgl::render::vulkan::ResourceVersionAuthority version_authority_;
-        ::hgl::render::vulkan::BufferRangePool transform_index_pool_;
+        ::hgl::vulkan::ResourceVersionAuthority version_authority_;
+        ::hgl::vulkan::BufferRangePool transform_index_pool_;
         uint32_t prepared_frame_ = UINT32_MAX;
 
-        ::hgl::render::vulkan::Device *device_ = nullptr;
-        ::hgl::render::vulkan::ShaderProgram *material_ = nullptr;
-        ::hgl::render::vulkan::Pipeline *pipeline_ = nullptr;
-        ::hgl::render::vulkan::RenderPass *pipeline_render_pass_ = nullptr;
+        ::hgl::vulkan::Device *device_ = nullptr;
+        ::hgl::vulkan::ShaderProgram *material_ = nullptr;
+        ::hgl::vulkan::Pipeline *pipeline_ = nullptr;
+        ::hgl::vulkan::RenderPass *pipeline_render_pass_ = nullptr;
         PipelineHandle pipeline_handle_{};
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
-        ::hgl::render::vulkan::Buffer *identity_l2w_ = nullptr;
-        ::hgl::render::vulkan::Buffer *identity_l2w_index_ = nullptr;
-        ::hgl::render::vulkan::Buffer *draw_count_buffer_ = nullptr;
+        ::hgl::vulkan::Buffer *identity_l2w_ = nullptr;
+        ::hgl::vulkan::Buffer *identity_l2w_index_ = nullptr;
+        ::hgl::vulkan::Buffer *draw_count_buffer_ = nullptr;
 
         struct PooledVertexAttribBuffer
         {
-            ::hgl::render::vulkan::VertexAttribBuffer *buffer = nullptr;
+            ::hgl::vulkan::VertexAttribBuffer *buffer = nullptr;
             uint32_t capacity = 0u;
         };
 
         struct PooledIBO
         {
-            ::hgl::render::vulkan::IndexBuffer *buffer = nullptr;
+            ::hgl::vulkan::IndexBuffer *buffer = nullptr;
             uint32_t capacity = 0u;
         };
 
@@ -382,8 +382,8 @@ namespace hgl::ecs
         ValueArray<PooledVertexAttribBuffer> pooled_position_vabs_;
         ValueArray<PooledVertexAttribBuffer> pooled_color_vabs_;
         ValueArray<PooledIBO> pooled_index_buffers_;
-        ValueArray<::hgl::render::vulkan::Buffer *> pooled_command_buffers_;
-        ValueArray<::hgl::render::vulkan::Buffer *> pooled_task_buffers_;
+        ValueArray<::hgl::vulkan::Buffer *> pooled_command_buffers_;
+        ValueArray<::hgl::vulkan::Buffer *> pooled_task_buffers_;
         uint64_t version_buffer_creations_ = 0u;
         uint64_t version_buffer_reuses_ = 0u;
         bool frame_telemetry_enabled_ = false;
@@ -401,12 +401,12 @@ namespace hgl::ecs
         bool VersionUseIsRetired(Version &version);
         void ForgetVersionIdentities(Version &version);
         void DestroyVersionResources(Version &version, bool forget_identities);
-        ::hgl::render::vulkan::VertexAttribBuffer *TakePooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, uint32_t capacity);
-        void ReturnPooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, ::hgl::render::vulkan::VertexAttribBuffer *buffer, uint32_t capacity);
-        ::hgl::render::vulkan::IndexBuffer *TakePooledIBO(uint32_t capacity);
-        void ReturnPooledIBO(::hgl::render::vulkan::IndexBuffer *buffer, uint32_t capacity);
-        ::hgl::render::vulkan::Buffer *TakePooledBuffer(ValueArray<::hgl::render::vulkan::Buffer *> &pool);
-        void ReturnPooledBuffer(ValueArray<::hgl::render::vulkan::Buffer *> &pool, ::hgl::render::vulkan::Buffer *buffer);
+        ::hgl::vulkan::VertexAttribBuffer *TakePooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, uint32_t capacity);
+        void ReturnPooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, ::hgl::vulkan::VertexAttribBuffer *buffer, uint32_t capacity);
+        ::hgl::vulkan::IndexBuffer *TakePooledIBO(uint32_t capacity);
+        void ReturnPooledIBO(::hgl::vulkan::IndexBuffer *buffer, uint32_t capacity);
+        ::hgl::vulkan::Buffer *TakePooledBuffer(ValueArray<::hgl::vulkan::Buffer *> &pool);
+        void ReturnPooledBuffer(ValueArray<::hgl::vulkan::Buffer *> &pool, ::hgl::vulkan::Buffer *buffer);
         void RecycleVersionResources(Version &version);
         void DestroyPooledResources();
         uint32_t CountPooledResources() const;

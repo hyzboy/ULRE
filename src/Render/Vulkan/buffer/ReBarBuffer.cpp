@@ -6,7 +6,7 @@
 // This translation unit exists so the vtable and type_info are emitted in a single .obj,
 // and so the destructor can reach Device for object-tracking cleanup.
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 ReBarBuffer::~ReBarBuffer()
 {
@@ -22,4 +22,4 @@ ReBarBuffer::~ReBarBuffer()
         vkDestroyBuffer(device, buffer, nullptr);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

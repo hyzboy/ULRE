@@ -3,7 +3,7 @@
 
 #include<hgl/render/vulkan/VKRenderPass.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 class Framebuffer
 {
     VkDevice device;
@@ -36,5 +36,5 @@ public:
     const   uint32_t        GetColorCount       ()const{return color_count;}                        ///<取得颜色成分数量
     const   bool            HasDepth            ()const{return has_depth;}                          ///<是否包含深度成分
 };//class Framebuffer
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_FRAMEBUFFER_INCLUDE

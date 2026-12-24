@@ -3,7 +3,7 @@
 #include<cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 ImageView::~ImageView()
 {
     Device *owner = Device::FromDevice(device);
@@ -94,4 +94,4 @@ ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,
         owner->TrackObject(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)(uintptr_t)img_view, "ImageView");
     return result;
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -3,7 +3,7 @@
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class CommandBuffer;
     class RenderCmdBuffer;
@@ -99,6 +99,6 @@ namespace hgl::render::vulkan
     private:
         DebugSnapshotGPU()=delete;
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

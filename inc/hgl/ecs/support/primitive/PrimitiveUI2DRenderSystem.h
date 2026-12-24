@@ -20,7 +20,7 @@ namespace hgl::ecs
         RenderPipelineBase* GetPipeline(ECSContext* context) override;
 
     private:
-        void OnRender(RenderPipelineBase* pipeline, hgl::render::vulkan::RenderCmdBuffer* cmd) override;
+        void OnRender(RenderPipelineBase* pipeline, hgl::vulkan::RenderCmdBuffer* cmd) override;
     };
 
 }  // namespace hgl::ecs

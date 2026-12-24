@@ -1,7 +1,7 @@
 ﻿#include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VKSampler.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 Sampler *Device::CreateSampler(VkSamplerCreateInfo *sci)
 {
     static VkSamplerCreateInfo default_sampler_create_info=
@@ -44,4 +44,4 @@ Sampler *Device::CreateSampler(VkSamplerCreateInfo *sci)
     return(new Sampler(attr->device,sampler));
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

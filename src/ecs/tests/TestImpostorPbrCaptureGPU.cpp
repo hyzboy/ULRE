@@ -81,7 +81,7 @@ namespace
         h.pixel_format.bits[1] = 8u;
         h.pixel_format.bits[2] = 8u;
         h.pixel_format.bits[3] = 8u;
-        h.pixel_format.datatype = static_cast<uint8_t>(hgl::render::vulkan::VulkanBaseType::UNORM);
+        h.pixel_format.datatype = static_cast<uint8_t>(hgl::vulkan::VulkanBaseType::UNORM);
         h.mipmaps = 1u;
 
         ValueArray<uint8_t> bytes;

@@ -4,7 +4,7 @@
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/render/vulkan/VkFwd.h>
 
-namespace hgl::render::vulkan { class Device; }
+namespace hgl::vulkan { class Device; }
 
 namespace hgl::scene
 {
@@ -33,7 +33,7 @@ namespace hgl::scene
         return VF_V2UN8;
     }
 
-    Geometry *CreateGeometryFromSpec(::hgl::render::vulkan::Device *device,
+    Geometry *CreateGeometryFromSpec(::hgl::vulkan::Device *device,
                                     BufferManager *bm,
                                     const GeometryAssetSpec &spec,
                                     const GeometryVertexFormat *gvf_override = nullptr);

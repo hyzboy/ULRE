@@ -27,7 +27,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 static bool Check(bool v,const char *m){ if(!v) GLogError("[MultiframeOffscreen] %s",m); return v; }
 
@@ -49,13 +49,13 @@ static bool Hash(IRenderTarget *rt,uint64_t &out)
 
 struct SubmittedClear
 {
-    hgl::render::vulkan::Queue *    queue = nullptr;
+    hgl::vulkan::Queue *    queue = nullptr;
     GpuSubmissionToken  token{};
     Texture2D *         color = nullptr;
     Texture2D *         depth = nullptr;
 };
 
-static bool WaitProven(hgl::render::vulkan::Queue &queue,const GpuSubmissionToken &token)
+static bool WaitProven(hgl::vulkan::Queue &queue,const GpuSubmissionToken &token)
 {
     if(!token.IsValid())
         return false;

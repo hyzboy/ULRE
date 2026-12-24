@@ -14,10 +14,10 @@
 namespace hgl::scene{
 
 /// 采样器身份表（c22-sampler）。设备/上下文重建后旧句柄必然失效，不会在同址新表里静默命中。
-using SamplerSlotMap = GenerationalSlotMap<SamplerTag,::hgl::render::vulkan::Sampler>;
+using SamplerSlotMap = GenerationalSlotMap<SamplerTag,::hgl::vulkan::Sampler>;
 
 /// 采样器借用：借用期内即使身份被释放，载荷也只在最后一次归还时销毁。
-using SamplerBorrow = ResourceBorrow<SamplerTag,::hgl::render::vulkan::Sampler>;
+using SamplerBorrow = ResourceBorrow<SamplerTag,::hgl::vulkan::Sampler>;
 
 /**
  * 采样器管理器。
@@ -50,12 +50,12 @@ public:
      *
      * 登记失败会回滚（销毁已创建的采样器），绝不返回无人持有的实例。
      */
-    ::hgl::render::vulkan::Sampler *CreateSampler(VkSamplerCreateInfo *sci = nullptr);
+    ::hgl::vulkan::Sampler *CreateSampler(VkSamplerCreateInfo *sci = nullptr);
 
 public: // 身份与借用
 
     /// 采样器 → 身份；不在本管理器内返回无效句柄。
-    SamplerHandle HandleOf(const ::hgl::render::vulkan::Sampler *s) const
+    SamplerHandle HandleOf(const ::hgl::vulkan::Sampler *s) const
     {
         return s ? sampler_slots.FindHandle(s) : SamplerHandle();
     }
@@ -63,7 +63,7 @@ public: // 身份与借用
     bool IsHandleAlive(const SamplerHandle handle) const { return sampler_slots.IsAlive(handle); }
 
     /// 诊断用无租约解析：不得跨帧持有返回值。
-    ::hgl::render::vulkan::Sampler *PeekForDiagnostics(const SamplerHandle handle)
+    ::hgl::vulkan::Sampler *PeekForDiagnostics(const SamplerHandle handle)
     {
         return handle.IsValid() ? sampler_slots.PeekForDiagnostics(handle) : nullptr;
     }
@@ -87,7 +87,7 @@ private:
      *       逐条归还只服务于本管理器自己的关闭/失败回滚。业务层要「不再用某个
      *       采样器」只需停止通过句柄借用，没有独立释放入口。
      */
-    bool Release(::hgl::render::vulkan::Sampler *s);
+    bool Release(::hgl::vulkan::Sampler *s);
 
 public:
 

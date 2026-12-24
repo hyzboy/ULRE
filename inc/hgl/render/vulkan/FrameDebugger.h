@@ -5,19 +5,13 @@
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl
-{
-namespace render
-{
-namespace vulkan
+namespace hgl::vulkan
 {
 class IRenderTarget;
 class Buffer;
 }
-}
-}
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 
 class FrameDebugger
@@ -298,6 +292,6 @@ public:
     static AnsiString TraceEntityPipelineJSON(const char *name_or_id,
                                                uint64_t world_id=0,uint32_t frame_serial=0);
 };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

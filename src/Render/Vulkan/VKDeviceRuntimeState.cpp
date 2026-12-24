@@ -14,7 +14,7 @@
 #include<iostream>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 namespace
 {
     hgl::atom_uint64 next_device_generation{1};
@@ -419,4 +419,4 @@ int DeviceRuntimeState::GetMemoryType(uint32_t typeBits,MemoryPropertyFlags prop
     return physical_device->GetMemoryType(typeBits,properties);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

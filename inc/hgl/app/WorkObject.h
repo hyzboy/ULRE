@@ -35,7 +35,7 @@ namespace hgl::render
     struct ViewportInfo;
 }
 
-namespace hgl::render::vulkan { class Device; }
+namespace hgl::vulkan { class Device; }
 
 namespace hgl::graph
 {
@@ -140,7 +140,7 @@ namespace hgl::app
         bool LoadRecipeFile(const OSString &path);
         bool LoadRecipeDirectory(const OSString &path);
 
-        ::hgl::render::vulkan::Device *       GetDevice           ()const;
+        ::hgl::vulkan::Device *       GetDevice           ()const;
 
         /// 几何资产注册器（设备级；`GetGeometry` / `GetGeometryAsset` 的真身）。
         /// 需要挂共享顶点池创建器时用 `scene::SharedCreaterScope`。

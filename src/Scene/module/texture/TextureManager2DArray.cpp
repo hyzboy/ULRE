@@ -13,7 +13,7 @@
 
 namespace hgl::scene{
 
-::hgl::render::vulkan::Texture2DArray *TextureManager::CreateTexture2DArray(::hgl::render::vulkan::TextureData *tex_data)
+::hgl::vulkan::Texture2DArray *TextureManager::CreateTexture2DArray(::hgl::vulkan::TextureData *tex_data)
 {
     if(!tex_data)
         return(nullptr);
@@ -22,7 +22,7 @@ namespace hgl::scene{
     if(!AdmissionsAllowed("TextureManager::CreateTexture2DArray(TextureData*)"))
         return(nullptr);
 
-    ::hgl::render::vulkan::Texture2DArray *tex=new ::hgl::render::vulkan::Texture2DArray(this,AcquireID(),tex_data);
+    ::hgl::vulkan::Texture2DArray *tex=new ::hgl::vulkan::Texture2DArray(this,AcquireID(),tex_data);
 
     if(Add(tex)<0)
     {
@@ -35,7 +35,7 @@ namespace hgl::scene{
     return tex;
 }
 
-::hgl::render::vulkan::Texture2DArray *TextureManager::CreateTexture2DArray(::hgl::render::vulkan::TextureCreateInfo *tci)
+::hgl::vulkan::Texture2DArray *TextureManager::CreateTexture2DArray(::hgl::vulkan::TextureCreateInfo *tci)
 {
     if(!tci)return(nullptr);
 
@@ -56,11 +56,11 @@ namespace hgl::scene{
         tci->target_mipmaps=(tci->origin_mipmaps>1?tci->origin_mipmaps:1);
 
     if(tci->target_mipmaps>1)           //多级数组：非压缩格式的逐级 blit 生成需要 TRANSFER_SRC
-        tci->usage |= ::hgl::render::vulkan::ImageUsageFlagBits::eTransferSrc;
+        tci->usage |= ::hgl::vulkan::ImageUsageFlagBits::eTransferSrc;
 
     if(!tci->image)
     {
-        ::hgl::render::vulkan::Image2DArrayCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
+        ::hgl::vulkan::Image2DArrayCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
         tci->image=CreateImage(&ici);
 
         if(!tci->image)
@@ -69,15 +69,15 @@ namespace hgl::scene{
             return(nullptr);
         }
 
-        tci->memory=GetDevice()->CreateMemory(tci->image, ::hgl::render::vulkan::MemoryPropertyFlagBits::eDeviceLocal, ::hgl::render::vulkan::ObjectNameBuilder(tci->name.IsEmpty() ? "Texture2DArrayMemory" : (const char*)tci->name.c_str()));
+        tci->memory=GetDevice()->CreateMemory(tci->image, ::hgl::vulkan::MemoryPropertyFlagBits::eDeviceLocal, ::hgl::vulkan::ObjectNameBuilder(tci->name.IsEmpty() ? "Texture2DArrayMemory" : (const char*)tci->name.c_str()));
     }
 
     if(!tci->image_view)
-        tci->image_view=::hgl::render::vulkan::CreateImageView2DArray(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
+        tci->image_view=::hgl::vulkan::CreateImageView2DArray(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
 
-    ::hgl::render::vulkan::TextureData *tex_data=new ::hgl::render::vulkan::TextureData(tci);
+    ::hgl::vulkan::TextureData *tex_data=new ::hgl::vulkan::TextureData(tci);
 
-    ::hgl::render::vulkan::Texture2DArray *tex=CreateTexture2DArray(tex_data);
+    ::hgl::vulkan::Texture2DArray *tex=CreateTexture2DArray(tex_data);
 
     if(!tex)
     {
@@ -92,15 +92,15 @@ namespace hgl::scene{
     return tex;
 }
 
-::hgl::render::vulkan::Texture2DArray *TextureManager::CreateTexture2DArray(const uint32_t w,const uint32_t h,const uint32 l,const VkFormat fmt,const uint32_t mip_levels)
+::hgl::vulkan::Texture2DArray *TextureManager::CreateTexture2DArray(const uint32_t w,const uint32_t h,const uint32 l,const VkFormat fmt,const uint32_t mip_levels)
 {
     if(w*h*l<=0)
         return(nullptr);
 
-    if(!::hgl::render::vulkan::CheckVulkanFormat(fmt))
+    if(!::hgl::vulkan::CheckVulkanFormat(fmt))
         return(nullptr);
 
-    ::hgl::render::vulkan::TextureCreateInfo *tci=new ::hgl::render::vulkan::TextureCreateInfo(fmt);
+    ::hgl::vulkan::TextureCreateInfo *tci=new ::hgl::vulkan::TextureCreateInfo(fmt);
 
     tci->extent.width   =w;
     tci->extent.height  =h;
@@ -116,7 +116,7 @@ namespace hgl::scene{
     return CreateTexture2DArray(tci);
 }
 
-bool TextureManager::ChangeTexture2DArray(::hgl::render::vulkan::Texture2DArray *tex,::hgl::render::vulkan::Buffer *buf_dev,const RectScope2ui &scope,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2DArray(::hgl::vulkan::Texture2DArray *tex,::hgl::vulkan::Buffer *buf_dev,const RectScope2ui &scope,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf_dev
         ||layer_count<=0
@@ -139,7 +139,7 @@ bool TextureManager::ChangeTexture2DArray(::hgl::render::vulkan::Texture2DArray 
     return copied&&submitted;
 }
 
-bool TextureManager::ChangeTexture2DArrayMipmaps(::hgl::render::vulkan::Texture2DArray *tex,::hgl::render::vulkan::Buffer *buf_dev,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2DArrayMipmaps(::hgl::vulkan::Texture2DArray *tex,::hgl::vulkan::Buffer *buf_dev,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf_dev
         ||layer_count<=0
@@ -183,9 +183,9 @@ bool TextureManager::ChangeTexture2DArrayMipmaps(::hgl::render::vulkan::Texture2
         const bool can_half_height =(height>1);
 
         uint32_t level_bytes=0;
-        if(::hgl::render::vulkan::IsBlockCompressedFormat(tex->GetFormat()))
+        if(::hgl::vulkan::IsBlockCompressedFormat(tex->GetFormat()))
         {
-            if(!::hgl::render::vulkan::GetBlockCompressedLevelBytes(tex->GetFormat(),width,height,level_bytes))
+            if(!::hgl::vulkan::GetBlockCompressedLevelBytes(tex->GetFormat(),width,height,level_bytes))
                 return(false);      //块压缩但字节布局未支持：明确失败，勿按非压缩规则静默推进
 
             offset+=level_bytes;
@@ -216,7 +216,7 @@ bool TextureManager::ChangeTexture2DArrayMipmaps(::hgl::render::vulkan::Texture2
     return copied&&submitted;
 }
 
-bool TextureManager::GenerateTexture2DArrayMipmaps(::hgl::render::vulkan::Texture2DArray *tex, const uint32_t layer)
+bool TextureManager::GenerateTexture2DArrayMipmaps(::hgl::vulkan::Texture2DArray *tex, const uint32_t layer)
 {
     if(!tex||!texture_cmd_buf||!texture_queue)
         return(false);
@@ -224,10 +224,10 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(::hgl::render::vulkan::Textur
     if(layer>=tex->GetLayer())
         return(false);
 
-    if(::hgl::render::vulkan::IsBlockCompressedFormat(tex->GetFormat()))       //块压缩格式不允许自动生成 mipmap
+    if(::hgl::vulkan::IsBlockCompressedFormat(tex->GetFormat()))       //块压缩格式不允许自动生成 mipmap
     {
         MLogErrorF(SceneModule,"[Texture2DArray] compressed format {} does not support mipmap auto-generation (layer={})",
-                  ::hgl::render::vulkan::GetVulkanFormatName(tex->GetFormat())?::hgl::render::vulkan::GetVulkanFormatName(tex->GetFormat()):"unknown",
+                  ::hgl::vulkan::GetVulkanFormatName(tex->GetFormat())?::hgl::vulkan::GetVulkanFormatName(tex->GetFormat()):"unknown",
                   layer);
         return(false);
     }
@@ -238,12 +238,12 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(::hgl::render::vulkan::Textur
     if(!CheckFormatSupport(tex->GetFormat(),VK_FORMAT_FEATURE_BLIT_DST_BIT))
     {
         MLogErrorF(SceneModule,"[Texture2DArray] format {} does not support blit dst mip generation (layer={})",
-                  ::hgl::render::vulkan::GetVulkanFormatName(tex->GetFormat())?::hgl::render::vulkan::GetVulkanFormatName(tex->GetFormat()):"unknown",
+                  ::hgl::vulkan::GetVulkanFormatName(tex->GetFormat())?::hgl::vulkan::GetVulkanFormatName(tex->GetFormat()):"unknown",
                   layer);
         return(false);
     }
 
-    ::hgl::render::vulkan::ImageSubresourceRange range(tex->GetAspect(), tex->GetMipLevel(), 1);
+    ::hgl::vulkan::ImageSubresourceRange range(tex->GetAspect(), tex->GetMipLevel(), 1);
     range.baseArrayLayer = layer;
 
     texture_cmd_buf->Begin();
@@ -257,7 +257,7 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(::hgl::render::vulkan::Textur
                                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                         range);
-    ::hgl::render::vulkan::GenerateMipmaps(texture_cmd_buf,
+    ::hgl::vulkan::GenerateMipmaps(texture_cmd_buf,
                     tex->GetImage(),
                     tex->GetAspect(),
                     *tex->GetExtent(),

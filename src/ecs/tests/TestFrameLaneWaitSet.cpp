@@ -2,7 +2,7 @@
 #include <hgl/log/Log.h>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 using namespace hgl;
 using namespace hgl::ecs;
@@ -10,9 +10,9 @@ using namespace hgl::ecs;
 namespace
 {
     // 仅作不透明句柄：状态机只搬运指针与值，不解引用
-    ::hgl::render::vulkan::Semaphore *FakeLane(uintptr_t tag)
+    ::hgl::vulkan::Semaphore *FakeLane(uintptr_t tag)
     {
-        return reinterpret_cast<::hgl::render::vulkan::Semaphore *>(tag);
+        return reinterpret_cast<::hgl::vulkan::Semaphore *>(tag);
     }
 }
 
@@ -43,7 +43,7 @@ int main()
         waits.SetSubmitWaitsFromFrameLanes();
 
         uint32_t count = 0;
-        const ::hgl::render::vulkan::SemaphoreSubmit *submit = waits.TakeSubmitWaits(count, false);
+        const ::hgl::vulkan::SemaphoreSubmit *submit = waits.TakeSubmitWaits(count, false);
 
         if (!submit || count != 2
             || submit[0].semaphore != FakeLane(2) || submit[0].value != 11
@@ -90,15 +90,15 @@ int main()
     {
         FrameLaneWaitSet waits;
 
-        const ::hgl::render::vulkan::SemaphoreSubmit mixed[3] = {
+        const ::hgl::vulkan::SemaphoreSubmit mixed[3] = {
             {nullptr, 0, 0},
-            ::hgl::render::vulkan::SemaphoreSubmit::Wait(FakeLane(5), 44),
+            ::hgl::vulkan::SemaphoreSubmit::Wait(FakeLane(5), 44),
             {nullptr, 0, 0},
         };
         waits.SetSubmitWaits(mixed, 3);
 
         uint32_t count = 0;
-        const ::hgl::render::vulkan::SemaphoreSubmit *submit = waits.TakeSubmitWaits(count, false);
+        const ::hgl::vulkan::SemaphoreSubmit *submit = waits.TakeSubmitWaits(count, false);
         if (!submit || count != 1 || submit[0].semaphore != FakeLane(5) || submit[0].value != 44)
         {
             GLogError(u8"FrameLaneWaitSet: 显式等待列表必须丢弃空信号量条目");
@@ -117,7 +117,7 @@ int main()
         waits.SetSubmitWaitsFromFrameLanes();
 
         uint32_t count = 0;
-        const ::hgl::render::vulkan::SemaphoreSubmit *submit = waits.TakeSubmitWaits(count, false);
+        const ::hgl::vulkan::SemaphoreSubmit *submit = waits.TakeSubmitWaits(count, false);
         if (!submit || count != FrameLaneWaitSet::kMaxLaneWaits)
         {
             GLogError(u8"FrameLaneWaitSet: 超限车道必须被丢弃（count=%u）", count);

@@ -30,7 +30,7 @@
 #include <type_traits>
 #include <utility>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -41,7 +41,7 @@ namespace
     using hgl::scene::GeometryVertexFormat;
 
     static_assert(
-        !std::is_constructible_v<GeometryBufferPool, hgl::render::vulkan::Device *, const GeometryVertexFormat &>,
+        !std::is_constructible_v<GeometryBufferPool, hgl::vulkan::Device *, const GeometryVertexFormat &>,
         "共享顶点池必须由 GeometryManager::CreateGeometryBufferPool 创建");
 
     static_assert(
@@ -58,27 +58,27 @@ namespace
         "CreateGeometryBufferPool 必须返回借用指针");
 
     // ── B-1：受管缓冲的物理销毁权只在 BufferManager 句柄入口 ─────────────
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::BufferOwner>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::BufferOwner>,
                   "BufferOwner 只能经 BufferManager 句柄退休销毁");
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::Buffer>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::Buffer>,
                   "Buffer 只能经 BufferManager 句柄退休销毁");
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::IndexBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::IndexBuffer>,
                   "IndexBuffer 只能经 ReleaseIBO / ReleaseByHandle 销毁");
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::VertexAttribBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::VertexAttribBuffer>,
                   "VertexAttribBuffer 只能经 ReleaseVertexAttribBuffer / ReleaseByHandle 销毁");
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::GPUBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::GPUBuffer>,
                   "GPUBuffer 视图只能由缓冲所有权一侧销毁");
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::StagedBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::StagedBuffer>,
                   "StagedBuffer 只能由引擎内部访问器销毁");
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::ReBarBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::ReBarBuffer>,
                   "ReBarBuffer 只能由引擎内部访问器销毁");
 
     // ── RT-3：渲染目标的物理销毁权只在管理器 ─────────────────────────────
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::IRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::IRenderTarget>,
                   "IRenderTarget 只能由 RenderTargetManager / SwapchainModule 销毁");
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::OffscreenRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::OffscreenRenderTarget>,
                   "离屏目标只能由 RenderTargetManager 销毁");
-    static_assert(!std::is_destructible_v<hgl::render::vulkan::SwapchainRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::vulkan::SwapchainRenderTarget>,
                   "交换链目标只能由 SwapchainModule 销毁");
 
     // ── FT-1：字体聚合体 / 图集壳体 / 点阵数据源的销毁权只在注册表 ──────────

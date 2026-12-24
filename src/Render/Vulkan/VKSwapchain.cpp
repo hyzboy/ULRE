@@ -8,7 +8,7 @@
 #include<cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 SwapchainImage::~SwapchainImage()
 {
     /* color/depth 的物理销毁归 `TextureOwner`（`TextureManager`），已由 `~Swapchain`
@@ -63,4 +63,4 @@ Swapchain::~Swapchain()
 
     image_count=0;
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

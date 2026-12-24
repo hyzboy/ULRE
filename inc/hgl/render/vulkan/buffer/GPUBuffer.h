@@ -7,7 +7,7 @@
 #include<algorithm>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * Layer2 统一接口 —— 外部开发者面向此接口，不直接接触底层实现
@@ -203,6 +203,6 @@ public:
     virtual VkDescriptorBufferInfo GetDescriptorBufferInfo() const = 0;
 };//class GPUBuffer
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

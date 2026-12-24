@@ -13,7 +13,7 @@
 #include<hgl/render/vulkan/VkContractAliases.h>
 
 #include<hgl/mtl/MtlIncludes.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 RenderPass::RenderPass(Device *dev,const AnsiString &n,VkRenderPass rp,const VkFormatList &cf,VkFormat df)
     : pipeline_retire_ring_(pipeline_slots, pipeline_retirement_, false)
 {
@@ -637,4 +637,4 @@ int RenderPass::PumpPipelineRetirement(const SubmissionCompletionOracle *oracle)
 
     return released;
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

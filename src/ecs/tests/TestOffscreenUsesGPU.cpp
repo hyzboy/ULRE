@@ -1,6 +1,6 @@
 // TestOffscreenUsesGPU.cpp — rh6-offscreen：离屏提交的完成回报与用途收敛真机验收
 //
-// 被测实现：`::hgl::render::vulkan::RenderTargetData::TxConvergeUseSet`（槽复用与 Clear 两条路径），
+// 被测实现：`::hgl::vulkan::RenderTargetData::TxConvergeUseSet`（槽复用与 Clear 两条路径），
 //           以及它在 `BeginRender` / `Clear` 中的接线（跑生产同一份代码）。
 //
 // 背景（本节点修复的真实缺口）：离屏提交经 `Queue::SubmitDetailed` 会把命令单元的
@@ -63,7 +63,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -159,7 +159,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -176,10 +176,10 @@ namespace
     /// 一轮真实离屏帧：BeginRender → 登记附件写用途 → EndRender → 提交 → 等完成。
     /// **刻意不做 ReportCompletion / ConfirmUseReset**：那正是生产路径的形态，
     /// 收敛必须由 RenderTargetData 自己在槽复用/关闭时完成。
-    bool RunUnreportedRound(IRenderTarget *rt, hgl::render::vulkan::Queue &queue, GpuSubmissionToken &token)
+    bool RunUnreportedRound(IRenderTarget *rt, hgl::vulkan::Queue &queue, GpuSubmissionToken &token)
     {
         RenderCmdBuffer *cmd = rt->BeginRender();
-        hgl::render::vulkan::Queue *submit_queue = rt->GetQueue();
+        hgl::vulkan::Queue *submit_queue = rt->GetQueue();
         if (!Check(cmd != nullptr && submit_queue != nullptr, "OS-1 离屏目标必须可 BeginRender"))
             return false;
 
@@ -210,7 +210,7 @@ namespace
     }
 
     // ── OS-1：多轮无手动收敛，槽位必然复用 ────────────────────────────────────
-    bool PhaseSlotReuse(IRenderTarget *rt, hgl::render::vulkan::Queue &queue)
+    bool PhaseSlotReuse(IRenderTarget *rt, hgl::vulkan::Queue &queue)
     {
         // 轮数远超帧槽数（离屏帧槽 <= 4），保证每个槽都被复用到；同时用命令缓冲指针
         // 识别「真的复用了同一槽」，避免把结论建立在假设的槽数上。
@@ -271,7 +271,7 @@ namespace
     }
 
     // ── OS-3：同一凭据的重复回报必须幂等（收敛实现依赖这条口径）─────────────────
-    bool PhaseIdempotent(IRenderTarget *rt, hgl::render::vulkan::Queue &queue)
+    bool PhaseIdempotent(IRenderTarget *rt, hgl::vulkan::Queue &queue)
     {
         GpuSubmissionToken token;
         if (!RunUnreportedRound(rt, queue, token))
@@ -414,7 +414,7 @@ int main()
                    "离屏颜色+深度目标必须创建成功且两类附件齐备"))
             break;
 
-        hgl::render::vulkan::Queue *queue = rt->GetQueue();
+        hgl::vulkan::Queue *queue = rt->GetQueue();
         if (!Check(queue != nullptr, "离屏目标必须自带提交队列"))
             break;
 

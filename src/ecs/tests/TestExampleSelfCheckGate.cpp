@@ -75,12 +75,12 @@ namespace
         }
 
     protected:
-        hgl::render::vulkan::IRenderTarget * GetActiveRenderTarget() override
+        hgl::vulkan::IRenderTarget * GetActiveRenderTarget() override
         {
             return nullptr;
         }
 
-        void InstallExampleSelfCheckHook(hgl::render::vulkan::IRenderTarget *,
+        void InstallExampleSelfCheckHook(hgl::vulkan::IRenderTarget *,
                                          bool should_install,
                                          const FrameDigest &,
                                          const char *) override

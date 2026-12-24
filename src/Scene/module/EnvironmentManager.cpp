@@ -40,7 +40,7 @@ namespace hgl::scene
     template<typename T>
     static bool MaterializeProfileSegment(GraphicsContext *gc,
                                           EnvironmentManager::Profile *profile,
-                                          ::hgl::render::vulkan::StructView<T> *&segment,
+                                          ::hgl::vulkan::StructView<T> *&segment,
                                           const T &init,
                                           const char *seg_name)
     {
@@ -63,15 +63,15 @@ namespace hgl::scene
         buf_name += ":";
         buf_name += profile->name;
 
-        auto *buf = buffer_manager->CreateSSBO(buf_name, ::hgl::render::vulkan::StructView<T>::GetSize());
+        auto *buf = buffer_manager->CreateSSBO(buf_name, ::hgl::vulkan::StructView<T>::GetSize());
         if (!buf)
         {
             MLogErrorF(SceneModule,"[EnvironmentManager] create {} UBO failed: {}", seg_name, profile->name.c_str());
             return false;
         }
 
-        buf->SetUpdateClass(::hgl::render::vulkan::BufferUpdateClass::Deferred);
-        segment = ::hgl::render::vulkan::StructView<T>::Create(buf, false);
+        buf->SetUpdateClass(::hgl::vulkan::BufferUpdateClass::Deferred);
+        segment = ::hgl::vulkan::StructView<T>::Create(buf, false);
         if (!segment)
         {
             const BufferHandle handle = buf->GetHandle();
@@ -110,7 +110,7 @@ namespace hgl::scene
 
     /// 解挂一个参数段的视图，返回供显式归还使用的句柄快照（不得在载荷退休后读取原指针）。
     template<typename T>
-    static BufferHandle DetachProfileSegment(::hgl::render::vulkan::StructView<T> *&segment)
+    static BufferHandle DetachProfileSegment(::hgl::vulkan::StructView<T> *&segment)
     {
         if (!segment)
             return BufferHandle();
@@ -123,7 +123,7 @@ namespace hgl::scene
 
     /// 归还一个参数段（运行期归还 / 初始化回滚共用；两个段同形）。
     template<typename T>
-    static void ReleaseProfileSegment(::hgl::render::vulkan::StructView<T> *&segment, BufferManager *buffer_manager)
+    static void ReleaseProfileSegment(::hgl::vulkan::StructView<T> *&segment, BufferManager *buffer_manager)
     {
         const BufferHandle handle = DetachProfileSegment(segment);
         if (!buffer_manager || !handle.IsValid())

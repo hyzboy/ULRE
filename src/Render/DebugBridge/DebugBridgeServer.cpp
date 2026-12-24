@@ -36,7 +36,7 @@
 
 namespace hgl::render::diagnostics
 {
-using namespace ::hgl::render::vulkan;
+using namespace ::hgl::vulkan;
 
 #ifdef _WIN32
 static nlohmann::json MakeMetricsJSON()

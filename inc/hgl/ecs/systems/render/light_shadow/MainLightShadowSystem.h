@@ -130,7 +130,7 @@ namespace hgl
             }
 
             scene::CascadedShadowController *GetShadowController() const { return shadow_controller.get(); }
-            ::hgl::render::vulkan::IRenderTarget *GetCascadeRenderTarget(uint32_t cascade_index) const;
+            ::hgl::vulkan::IRenderTarget *GetCascadeRenderTarget(uint32_t cascade_index) const;
 
             /// Internal/test switch for the P3C CSM card partition path. Public
             /// card-shadow policy remains legacy plus explicit exclude_self

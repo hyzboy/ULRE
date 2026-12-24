@@ -3,7 +3,7 @@
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 /**
  * `VkPipeline` 的**薄包装**（只管「句柄 + 名字 + 设备」）。
  *
@@ -64,6 +64,6 @@ public:
 
     operator VkPipeline(){return pipeline;}
 };//class Pipeline
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

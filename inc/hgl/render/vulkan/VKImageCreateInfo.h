@@ -2,7 +2,7 @@
 #include<hgl/render/vulkan/VKStruct.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 struct ImageCreateInfo:public vkstruct_flag<VkImageCreateInfo,VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO>
 {
 public:
@@ -183,6 +183,6 @@ public:
 
     ~ImageCubeArrayCreateInfo()=default;
 };//
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

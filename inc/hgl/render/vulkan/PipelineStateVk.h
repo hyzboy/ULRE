@@ -4,7 +4,7 @@
 
 #include <vulkan/vulkan.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /// 材质中立管线状态 → Vulkan 枚举的显式后端转换。
     inline VkCullModeFlags ToVkCullMode(const ::hgl::mtl::MaterialCullMode mode) noexcept

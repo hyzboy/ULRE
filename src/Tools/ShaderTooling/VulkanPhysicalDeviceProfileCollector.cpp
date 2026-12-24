@@ -76,7 +76,7 @@ namespace
         }
     }
 
-    static const char *CapabilityTier(const ::hgl::render::vulkan::PhysicalDevice &pd)
+    static const char *CapabilityTier(const ::hgl::vulkan::PhysicalDevice &pd)
     {
         const auto &limits = pd.GetLimits();
 
@@ -99,7 +99,7 @@ namespace
         return "low";
     }
 
-    static void WriteQueueFamilies(std::ostream &out, const ::hgl::render::vulkan::PhysicalDevice &pd)
+    static void WriteQueueFamilies(std::ostream &out, const ::hgl::vulkan::PhysicalDevice &pd)
     {
         const auto &families = pd.GetQueueFamilyProperties();
 
@@ -125,14 +125,14 @@ int main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    ::hgl::render::vulkan::Instance *instance = nullptr;
+    ::hgl::vulkan::Instance *instance = nullptr;
     {
         StdoutSilencer silencer;
 
-        ::hgl::render::vulkan::InitVulkanInstanceProperties();
+        ::hgl::vulkan::InitVulkanInstanceProperties();
 
         const hgl::U8String app_name((const hgl::u8char*)u8"ULRE.Render.VulkanPhysicalDeviceProfileCollector");
-        instance = ::hgl::render::vulkan::CreateInstance(app_name, nullptr, nullptr);
+        instance = ::hgl::vulkan::CreateInstance(app_name, nullptr, nullptr);
     }
 
     if (!instance)
@@ -158,7 +158,7 @@ int main(int argc, char **argv)
 
     for (int i = 0; i < device_count; ++i)
     {
-        const ::hgl::render::vulkan::PhysicalDevice *pd = devices[i];
+        const ::hgl::vulkan::PhysicalDevice *pd = devices[i];
         if (!pd)
             continue;
 

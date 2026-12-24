@@ -119,11 +119,11 @@ namespace hgl::world
         //    未达终态就不释放 world_，让整棵依赖树保活并可重试。
         if(impl_->world_)
         {
-            const ::hgl::render::vulkan::DeviceCloseReport report = impl_->world_->Close();
+            const ::hgl::vulkan::DeviceCloseReport report = impl_->world_->Close();
             if(!report.IsTerminalSuccess())
             {
                 io_reason = AnsiString("world close not terminal at stage ")
-                    + AnsiString(::hgl::render::vulkan::DeviceCloseStageName(report.stage))
+                    + AnsiString(::hgl::vulkan::DeviceCloseStageName(report.stage))
                     + ": " + report.reason;
                 return false;
             }
@@ -133,7 +133,7 @@ namespace hgl::world
 
         // Close above proves device quiescence. The shared managers must not
         // retain this target's queue after the target destroys it.
-        ::hgl::render::vulkan::Queue *queue = impl_->rt_ ? impl_->rt_->GetQueue() : nullptr;
+        ::hgl::vulkan::Queue *queue = impl_->rt_ ? impl_->rt_->GetQueue() : nullptr;
         if(queue && impl_->gc_)
         {
             if(auto *textures = impl_->gc_->GetTextureManager())
@@ -170,7 +170,7 @@ namespace hgl::world
         if(impl_->main_world_)
             impl_->render_context_ = impl_->main_world_->Environment().GetRenderContext();
 
-        ::hgl::render::vulkan::Device *device = gc->GetDevice();
+        ::hgl::vulkan::Device *device = gc->GetDevice();
         scene::RenderTargetManager *rtm = gc->GetRenderTargetManager();
 
         if(!device || !rtm)
@@ -236,7 +236,7 @@ namespace hgl::world
         if(desc.register_camera_system)
             impl_->camera_system_ = impl_->world_->EnsureCameraSystem();
 
-        ::hgl::render::vulkan::IRenderTarget *rt = impl_->rt_.get();
+        ::hgl::vulkan::IRenderTarget *rt = impl_->rt_.get();
 
         if(impl_->rt_system_)
         {
@@ -364,7 +364,7 @@ namespace hgl::world
         impl_->pending_frames_ = 0;
 
         // RT 重建后视口信息随之变化，需重新接线相机与收集系统
-        ::hgl::render::vulkan::IRenderTarget *rt = impl_->rt_.get();
+        ::hgl::vulkan::IRenderTarget *rt = impl_->rt_.get();
 
         if(impl_->rt_system_)
             impl_->rt_system_->SetRenderTarget(rt);
@@ -396,7 +396,7 @@ namespace hgl::world
         return impl_->content_ready_;
     }
 
-    ::hgl::render::vulkan::IRenderTarget *OffscreenWorld::GetRenderTarget() const
+    ::hgl::vulkan::IRenderTarget *OffscreenWorld::GetRenderTarget() const
     {
         return impl_->rt_.get();
     }
@@ -411,12 +411,12 @@ namespace hgl::world
         return impl_->camera_system_;
     }
 
-    ::hgl::render::vulkan::Texture2D *OffscreenWorld::GetColorTexture(const uint32_t index)const
+    ::hgl::vulkan::Texture2D *OffscreenWorld::GetColorTexture(const uint32_t index)const
     {
         return impl_->rt_ ? impl_->rt_->GetColorTexture(static_cast<int>(index)) : nullptr;
     }
 
-    ::hgl::render::vulkan::Texture2D *OffscreenWorld::GetDepthTexture()const
+    ::hgl::vulkan::Texture2D *OffscreenWorld::GetDepthTexture()const
     {
         return impl_->rt_ ? impl_->rt_->GetDepthTexture() : nullptr;
     }

@@ -6,7 +6,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * GPU 缓冲区读回（GPU → CPU）。

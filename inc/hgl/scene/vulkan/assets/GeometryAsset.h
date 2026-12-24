@@ -45,7 +45,7 @@ namespace hgl::scene
     private:
 
         GeometryAssetRegistry * registry        = nullptr;  ///<所属注册器(不拥有)
-        ::hgl::render::vulkan::Device *          device          = nullptr;  ///<创建设备(不拥有)
+        ::hgl::vulkan::Device *          device          = nullptr;  ///<创建设备(不拥有)
         BufferManager *         buffer_manager  = nullptr;  ///<缓冲管理器(不拥有，可为空)
 
         GeometryAssetSpec       spec;                       ///<资产规约(内置参数 / 文件路径 / 顶点格式)
@@ -82,7 +82,7 @@ namespace hgl::scene
 
     public:
 
-        GeometryAsset(GeometryAssetRegistry *reg,::hgl::render::vulkan::Device *dev,BufferManager *bm);
+        GeometryAsset(GeometryAssetRegistry *reg,::hgl::vulkan::Device *dev,BufferManager *bm);
         ~GeometryAsset() override;
 
     public:     // 构造入口
@@ -116,7 +116,7 @@ namespace hgl::scene
     public:     // 只读观察
 
         GeometryAssetRegistry * GetRegistry     ()const{return registry;}
-        ::hgl::render::vulkan::Device *          GetDevice       ()const{return device;}
+        ::hgl::vulkan::Device *          GetDevice       ()const{return device;}
         BufferManager *         GetBufferManager()const{return buffer_manager;}
 
         const GeometryAssetSpec & GetSpec          ()const{return spec;}

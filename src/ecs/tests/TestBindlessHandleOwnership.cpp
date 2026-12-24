@@ -19,9 +19,9 @@
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
-using hgl::render::vulkan::BindlessHandleOwnership;
+using hgl::vulkan::BindlessHandleOwnership;
 
 namespace
 {

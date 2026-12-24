@@ -4,7 +4,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 constexpr const uint32_t ERROR_FAMILY_INDEX=UINT32_MAX;
 
@@ -62,6 +62,6 @@ public:
     void RefreshCaps();
 };//class Surface
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

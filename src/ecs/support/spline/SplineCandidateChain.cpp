@@ -12,7 +12,7 @@ namespace hgl::ecs
     }
 
     bool SplineCandidateVersion::RecordPass(ECSContext &world,
-                                            hgl::render::vulkan::RenderCmdBuffer *cmd,
+                                            hgl::vulkan::RenderCmdBuffer *cmd,
                                             const SplineBatchDrawPassBinding &pass,
                                             SplineBatchDrawSink &sink,
                                             SplineBatchDrawExecutable *out_executable,
@@ -30,10 +30,10 @@ namespace hgl::ecs
         return true;
     }
 
-    bool SplineCandidateWorld::Init(hgl::render::vulkan::Device *device,
-                                    hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                                    hgl::render::vulkan::ArenaRangePool *curve_pool,
-                                    hgl::render::vulkan::ArenaRangePool *section_pool)
+    bool SplineCandidateWorld::Init(hgl::vulkan::Device *device,
+                                    hgl::vulkan::SharedRangeLeaseManager *leases,
+                                    hgl::vulkan::ArenaRangePool *curve_pool,
+                                    hgl::vulkan::ArenaRangePool *section_pool)
     {
         if (!device || !leases || !curve_pool || !section_pool)
             return false;

@@ -684,20 +684,20 @@ void main()
         };
 
         GraphicsContext *gc = nullptr;
-        ::hgl::render::vulkan::Device *device = nullptr;
+        ::hgl::vulkan::Device *device = nullptr;
         scene::RenderTargetManager *rtm = nullptr;
         scene::TextureManager *tm = nullptr;
         VkDevice dev = VK_NULL_HANDLE;
 
         bool shared_ready = false;
-        ::hgl::render::vulkan::Texture2D *dummy_white = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_normal = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_orm = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_emissive = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_opacity = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_roughness = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_metallic = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_occlusion = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_white = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_normal = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_orm = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_emissive = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_opacity = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_roughness = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_metallic = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_occlusion = nullptr;
         VkSampler sampler = VK_NULL_HANDLE;
         VkSampler material_sampler = VK_NULL_HANDLE;
         VkDescriptorSetLayout frame_layout = VK_NULL_HANDLE;
@@ -710,8 +710,8 @@ void main()
         VkDescriptorSetLayout convert_set_layout = VK_NULL_HANDLE;
         VkDescriptorPool convert_pool = VK_NULL_HANDLE;
         VkDescriptorSet convert_set = VK_NULL_HANDLE;
-        AutoDelete<::hgl::render::vulkan::ComputeCmdBuffer> convert_cmd;
-        AutoDelete<::hgl::render::vulkan::Queue> convert_queue;
+        AutoDelete<::hgl::vulkan::ComputeCmdBuffer> convert_cmd;
+        AutoDelete<::hgl::vulkan::Queue> convert_queue;
 
         ManagedArray<TargetSlot> targets;
         ValueArray<PipelineSlot> pipelines;
@@ -768,12 +768,12 @@ void main()
             }
             if (tm)
             {
-                ::hgl::render::vulkan::TextureOwner *texture_owner = tm;
-                ::hgl::render::vulkan::Texture2D **dummies[8] = {
+                ::hgl::vulkan::TextureOwner *texture_owner = tm;
+                ::hgl::vulkan::Texture2D **dummies[8] = {
                     &dummy_white, &dummy_normal, &dummy_orm, &dummy_emissive,
                     &dummy_opacity, &dummy_roughness, &dummy_metallic, &dummy_occlusion
                 };
-                for (::hgl::render::vulkan::Texture2D **d : dummies)
+                for (::hgl::vulkan::Texture2D **d : dummies)
                 {
                     if (*d)
                     {
@@ -825,7 +825,7 @@ void main()
     {
         GraphicsContext *gc = nullptr;
         ImpostorCaptureScratchPool *pool = nullptr;
-        ::hgl::render::vulkan::Device *device = nullptr;
+        ::hgl::vulkan::Device *device = nullptr;
         scene::RenderTargetManager *rtm = nullptr;
         scene::TextureManager *tm = nullptr;
         VkDevice dev = VK_NULL_HANDLE;
@@ -846,14 +846,14 @@ void main()
         ValueArray<GeometryGpu> geometry_gpu;
         ValueArray<DrawItem> draw_items;
         ValueArray<scene::Geometry *> geometries_unique;
-        ::hgl::render::vulkan::Texture2D *dummy_white = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_normal = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_orm = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_emissive = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_opacity = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_roughness = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_metallic = nullptr;
-        ::hgl::render::vulkan::Texture2D *dummy_occlusion = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_white = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_normal = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_orm = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_emissive = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_opacity = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_roughness = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_metallic = nullptr;
+        ::hgl::vulkan::Texture2D *dummy_occlusion = nullptr;
         uint32_t color_attachment_count = 1u;
 
         VkSampler sampler = VK_NULL_HANDLE;
@@ -871,7 +871,7 @@ void main()
         VkDeviceMemory frame_ubo_memory = VK_NULL_HANDLE;
         FrameUniforms *frame_mapped = nullptr;
         scene::RenderTargetOwnership owned_rt;
-        ::hgl::render::vulkan::IRenderTarget *rt = nullptr;
+        ::hgl::vulkan::IRenderTarget *rt = nullptr;
         ImpostorCaptureScratchPool::Impl::TargetSlot *leased_target = nullptr;
         bool pool_context_mismatch = false;
 
@@ -880,14 +880,14 @@ void main()
         VkDescriptorSetLayout convert_set_layout = VK_NULL_HANDLE;
         VkDescriptorPool convert_pool = VK_NULL_HANDLE;
         VkDescriptorSet convert_set = VK_NULL_HANDLE;
-        AutoDelete<::hgl::render::vulkan::ComputeCmdBuffer> owned_convert_cmd;
-        AutoDelete<::hgl::render::vulkan::Queue> owned_convert_queue;
-        ::hgl::render::vulkan::ComputeCmdBuffer *convert_cmd = nullptr;
-        ::hgl::render::vulkan::Queue *convert_queue = nullptr;
+        AutoDelete<::hgl::vulkan::ComputeCmdBuffer> owned_convert_cmd;
+        AutoDelete<::hgl::vulkan::Queue> owned_convert_queue;
+        ::hgl::vulkan::ComputeCmdBuffer *convert_cmd = nullptr;
+        ::hgl::vulkan::Queue *convert_queue = nullptr;
         bool initialized = false;
         bool async_render_pending = false;
         uint32_t async_render_layer = 0u;
-        ::hgl::render::vulkan::Texture2DArray *async_render_channels[6] = {};
+        ::hgl::vulkan::Texture2DArray *async_render_channels[6] = {};
 
         void DestroyGpu()
         {
@@ -954,12 +954,12 @@ void main()
             }
             if (tm && !pool)
             {
-                ::hgl::render::vulkan::TextureOwner *texture_owner = tm;
-                ::hgl::render::vulkan::Texture2D **dummies[8] = {
+                ::hgl::vulkan::TextureOwner *texture_owner = tm;
+                ::hgl::vulkan::Texture2D **dummies[8] = {
                     &dummy_white, &dummy_normal, &dummy_orm, &dummy_emissive,
                     &dummy_opacity, &dummy_roughness, &dummy_metallic, &dummy_occlusion
                 };
-                for (::hgl::render::vulkan::Texture2D **d : dummies)
+                for (::hgl::vulkan::Texture2D **d : dummies)
                 {
                     if (*d)
                     {
@@ -990,7 +990,7 @@ void main()
             initialized = false;
         }
 
-        bool EnsureTextureReady(::hgl::render::vulkan::Texture2D *tex)
+        bool EnsureTextureReady(::hgl::vulkan::Texture2D *tex)
         {
             if (!tex || !tm) return false;
             if (tm->CountPendingUploadsForTexture(tex) > 0u)
@@ -1003,12 +1003,12 @@ void main()
             return tex->GetImageLayout() == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
 
-        bool CreateDummyTexture(const VkFormat fmt, const uint32_t pixel, const AnsiString &name, ::hgl::render::vulkan::Texture2D *&out)
+        bool CreateDummyTexture(const VkFormat fmt, const uint32_t pixel, const AnsiString &name, ::hgl::vulkan::Texture2D *&out)
         {
             if (!tm) return false;
             static uint32_t pixels[2] = { 0u, 0u };
             pixels[0] = pixel;
-            ::hgl::render::vulkan::TextureCreateInfo *tci = new ::hgl::render::vulkan::ColorTextureCreateInfo(fmt, VkExtent2D{ 1u, 1u },
+            ::hgl::vulkan::TextureCreateInfo *tci = new ::hgl::vulkan::ColorTextureCreateInfo(fmt, VkExtent2D{ 1u, 1u },
                 U8String((const u8char *)name.c_str()));
             tci->pixels = pixels;
             tci->total_bytes = sizeof(uint32_t);
@@ -1018,7 +1018,7 @@ void main()
             return EnsureTextureReady(out);
         }
 
-        ::hgl::render::vulkan::Texture2D *LoadMaterialTexture(const char *resource_id, bool &failed)
+        ::hgl::vulkan::Texture2D *LoadMaterialTexture(const char *resource_id, bool &failed)
         {
             if (!resource_id || !resource_id[0] || !tm)
                 return nullptr;
@@ -1027,7 +1027,7 @@ void main()
                 file = model_dir + OS_TEXT("/") + ToOSString(resource_id);
             else
                 file = ToOSString(resource_id);
-            ::hgl::render::vulkan::Texture2D *tex = tm->LoadTexture2D(file, false);
+            ::hgl::vulkan::Texture2D *tex = tm->LoadTexture2D(file, false);
             if (!tex || !EnsureTextureReady(tex))
             {
                 failed = true;
@@ -1036,7 +1036,7 @@ void main()
             return tex;
         }
 
-        ::hgl::render::vulkan::Texture2D *FindTexture(const mtl::MaterialRecipe &recipe, const char *name, bool &failed, bool &found)
+        ::hgl::vulkan::Texture2D *FindTexture(const mtl::MaterialRecipe &recipe, const char *name, bool &failed, bool &found)
         {
             found = false;
             for (const auto &b : recipe.textures)
@@ -1528,14 +1528,14 @@ void main()
 
                 bool texture_failed = false;
                 bool found = false;
-                ::hgl::render::vulkan::Texture2D *base = FindTexture(recipe, "base_color", texture_failed, found);
-                ::hgl::render::vulkan::Texture2D *normal = FindTexture(recipe, "normal", texture_failed, found);
-                ::hgl::render::vulkan::Texture2D *orm = FindTexture(recipe, "orm", texture_failed, found);
-                ::hgl::render::vulkan::Texture2D *emissive = FindTexture(recipe, "emissive", texture_failed, found);
-                ::hgl::render::vulkan::Texture2D *opacity = FindTexture(recipe, "opacity_mask", texture_failed, found);
-                ::hgl::render::vulkan::Texture2D *roughness = FindTexture(recipe, "roughness", texture_failed, found);
-                ::hgl::render::vulkan::Texture2D *metallic = FindTexture(recipe, "metallic", texture_failed, found);
-                ::hgl::render::vulkan::Texture2D *occlusion = FindTexture(recipe, "occlusion", texture_failed, found);
+                ::hgl::vulkan::Texture2D *base = FindTexture(recipe, "base_color", texture_failed, found);
+                ::hgl::vulkan::Texture2D *normal = FindTexture(recipe, "normal", texture_failed, found);
+                ::hgl::vulkan::Texture2D *orm = FindTexture(recipe, "orm", texture_failed, found);
+                ::hgl::vulkan::Texture2D *emissive = FindTexture(recipe, "emissive", texture_failed, found);
+                ::hgl::vulkan::Texture2D *opacity = FindTexture(recipe, "opacity_mask", texture_failed, found);
+                ::hgl::vulkan::Texture2D *roughness = FindTexture(recipe, "roughness", texture_failed, found);
+                ::hgl::vulkan::Texture2D *metallic = FindTexture(recipe, "metallic", texture_failed, found);
+                ::hgl::vulkan::Texture2D *occlusion = FindTexture(recipe, "occlusion", texture_failed, found);
                 if (texture_failed)
                 {
                     FLogErrorF("[Impostor] material texture unavailable or pending in material {}", mi);
@@ -1570,7 +1570,7 @@ void main()
                                       subsurface_strength);
 
                 MaterialGpu g{};
-                const VkCullModeFlags cull_flags = ::hgl::render::vulkan::ToVkCullMode(render_state.pipeline_config.cull_mode.value);
+                const VkCullModeFlags cull_flags = ::hgl::vulkan::ToVkCullMode(render_state.pipeline_config.cull_mode.value);
                 if (cull_flags == VK_CULL_MODE_NONE) g.cull_index = 0u;
                 else if (cull_flags == VK_CULL_MODE_FRONT_BIT) g.cull_index = 2u;
                 else if (cull_flags == VK_CULL_MODE_FRONT_AND_BACK) g.cull_index = 3u;
@@ -1615,7 +1615,7 @@ void main()
                 writes[0].descriptorCount = 1u;
                 writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
                 writes[0].pBufferInfo = &mbi;
-                ::hgl::render::vulkan::Texture2D *textures[8] = { base, normal, orm, emissive, opacity, roughness, metallic, occlusion };
+                ::hgl::vulkan::Texture2D *textures[8] = { base, normal, orm, emissive, opacity, roughness, metallic, occlusion };
                 VkDescriptorImageInfo image_infos[8]{};
                 for (uint32_t ti = 0u; ti < 8u; ++ti)
                 {
@@ -1939,9 +1939,9 @@ void main()
             }
 
             owned_convert_cmd = device->CreateComputeCommandBuffer(
-                ::hgl::render::vulkan::ObjectNameBuilder("ImpostorCaptureConvert"));
+                ::hgl::vulkan::ObjectNameBuilder("ImpostorCaptureConvert"));
             owned_convert_queue = device->CreateQueue(
-                ::hgl::render::vulkan::ObjectNameBuilder("ImpostorCaptureConvertQueue"), 1u);
+                ::hgl::vulkan::ObjectNameBuilder("ImpostorCaptureConvertQueue"), 1u);
             if (!owned_convert_cmd || !owned_convert_queue)
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
@@ -2065,17 +2065,17 @@ void main()
             fu.ambient = glm::vec4(spec.ambient_color[0], spec.ambient_color[1], spec.ambient_color[2], 1.0f);
             mem_copy(*frame_mapped, fu);
 
-            ::hgl::render::vulkan::RenderCmdBuffer *cmd = rt->BeginRender();
+            ::hgl::vulkan::RenderCmdBuffer *cmd = rt->BeginRender();
             if (!cmd)
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
             }
             ValueArray<VkBuffer> copied_buffers;
-            auto flush_owner = [&](::hgl::render::vulkan::BufferOwner *owner)
+            auto flush_owner = [&](::hgl::vulkan::BufferOwner *owner)
             {
                 if (!owner) return;
-                ::hgl::render::vulkan::GPUBuffer *gpu = owner->GetGPUBuffer();
+                ::hgl::vulkan::GPUBuffer *gpu = owner->GetGPUBuffer();
                 if (!gpu || !gpu->IsDirty()) return;
                 gpu->CopyToDevice(*cmd);
                 copied_buffers.Add(gpu->GetVkDeviceBuffer());
@@ -2118,7 +2118,7 @@ void main()
                 const bool material_target = spec.mode == ImpostorMaterialMode::PBRSurface && ci == 3u;
                 cmd->SetClearColor(ci, Color4f(0.0f, 0.0f, 0.0f, material_target ? 1.0f : 0.0f));
             }
-            ::hgl::render::vulkan::RenderPassOptions opts;
+            ::hgl::vulkan::RenderPassOptions opts;
             opts.bind_color = true;
             opts.bind_depth = true;
             opts.load_color = false;
@@ -2145,7 +2145,7 @@ void main()
                 if (mat_index >= materials_gpu.GetCount())
                     continue;
 
-                const ::hgl::render::vulkan::IndexBuffer *ibo = geo->GetIBO();
+                const ::hgl::vulkan::IndexBuffer *ibo = geo->GetIBO();
                 if (!ibo || ibo->GetStride() == 0u)
                     continue;
                 VkDescriptorSet gset = VK_NULL_HANDLE;
@@ -2175,7 +2175,7 @@ void main()
 
             cmd->EndRenderingPresent(rt);
             rt->EndRender();
-            const ::hgl::render::vulkan::SubmitResult sub = rt->SubmitDetailed();
+            const ::hgl::vulkan::SubmitResult sub = rt->SubmitDetailed();
             if (!sub.IsSubmitted() || (wait_for_render && !rt->WaitQueue()))
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
@@ -2184,20 +2184,20 @@ void main()
             return true;
         }
 
-        void DestroyOutputBuffers(::hgl::render::vulkan::Buffer *buffers[6])
+        void DestroyOutputBuffers(::hgl::vulkan::Buffer *buffers[6])
         {
             for (uint32_t i = 0u; i < 6u; ++i)
             {
                 if (buffers[i])
                 {
-                    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(buffers[i]);
+                    ::hgl::vulkan::BufferLifecycleAccess::Destroy(buffers[i]);
                     buffers[i] = nullptr;
                 }
             }
         }
 
         bool GpuConvertAndPublish(const uint32_t layer,
-                                  ::hgl::render::vulkan::Texture2DArray *const *out_channels,
+                                  ::hgl::vulkan::Texture2DArray *const *out_channels,
                                   ImpostorStatusReason *reason)
         {
             if (!initialized || !out_channels || !convert_cmd || !convert_queue
@@ -2223,13 +2223,13 @@ void main()
             const bool has_depth = spec.depth == ImpostorDepthEncoding::Unorm8;
             const uint32_t view_count = static_cast<uint32_t>(layout.views.GetCount());
 
-            ::hgl::render::vulkan::Texture2DArray *channel_ptrs[6] = {};
+            ::hgl::vulkan::Texture2DArray *channel_ptrs[6] = {};
             for (uint32_t ci = 0u; ci < required_color_count; ++ci)
             {
                 const ImpostorChannel ch = color_channels[ci];
                 const uint32_t idx = static_cast<uint32_t>(ch);
                 const VkFormat out_format = GetOutputVkFormat(spec.GetChannelFormat(ch));
-                ::hgl::render::vulkan::Texture2DArray *tex = out_channels[idx];
+                ::hgl::vulkan::Texture2DArray *tex = out_channels[idx];
                 if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
                  || tex->GetLayer() != view_count || tex->GetMipLevel() == 0u
                  || tex->GetFormat() != out_format)
@@ -2243,7 +2243,7 @@ void main()
             {
                 const uint32_t idx = static_cast<uint32_t>(ImpostorChannel::Depth);
                 const VkFormat depth_format = GetOutputVkFormat(spec.GetChannelFormat(ImpostorChannel::Depth));
-                ::hgl::render::vulkan::Texture2DArray *tex = out_channels[idx];
+                ::hgl::vulkan::Texture2DArray *tex = out_channels[idx];
                 if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
                  || tex->GetLayer() != view_count || tex->GetMipLevel() == 0u
                  || tex->GetFormat() != depth_format)
@@ -2254,7 +2254,7 @@ void main()
                 channel_ptrs[idx] = tex;
             }
 
-            ::hgl::render::vulkan::Buffer *buffers[6] = {};
+            ::hgl::vulkan::Buffer *buffers[6] = {};
             const VkBufferUsageFlags buffer_usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                  | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
                                                  | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -2268,9 +2268,9 @@ void main()
                 const VkDeviceSize channel_bytes = static_cast<VkDeviceSize>(spec.width) * spec.height
                                                  * GetImpostorOutputBytesPerPixel(spec.GetChannelFormat(ch));
                 buffers[idx] = device->CreateBuffer(
-                    ::hgl::render::vulkan::ObjectNameBuilder("ImpostorConvertOut"), buffer_usage,
+                    ::hgl::vulkan::ObjectNameBuilder("ImpostorConvertOut"), buffer_usage,
                     channel_bytes, channel_bytes, nullptr,
-                    ::hgl::render::vulkan::BufferAllocPolicy::GPUOnly);
+                    ::hgl::vulkan::BufferAllocPolicy::GPUOnly);
                 if (!buffers[idx])
                 {
                     DestroyOutputBuffers(buffers);
@@ -2279,8 +2279,8 @@ void main()
                 }
             }
 
-            ::hgl::render::vulkan::Texture2D *rt_color0 = rt->GetColorTexture(0);
-            ::hgl::render::vulkan::Texture2D *rt_depth = rt->GetDepthTexture();
+            ::hgl::vulkan::Texture2D *rt_color0 = rt->GetColorTexture(0);
+            ::hgl::vulkan::Texture2D *rt_depth = rt->GetDepthTexture();
             if (!rt_color0 || !buffers[0])
             {
                 DestroyOutputBuffers(buffers);
@@ -2291,7 +2291,7 @@ void main()
             VkDescriptorImageInfo image_infos[6]{};
             for (uint32_t i = 0u; i < 5u; ++i)
             {
-                ::hgl::render::vulkan::Texture2D *tex = i < color_attachment_count ? rt->GetColorTexture(static_cast<int>(i)) : rt_color0;
+                ::hgl::vulkan::Texture2D *tex = i < color_attachment_count ? rt->GetColorTexture(static_cast<int>(i)) : rt_color0;
                 if (!tex)
                     tex = rt_color0;
                 image_infos[i].sampler = sampler;
@@ -2305,7 +2305,7 @@ void main()
             VkDescriptorBufferInfo buffer_infos[6]{};
             for (uint32_t i = 0u; i < 6u; ++i)
             {
-                ::hgl::render::vulkan::Buffer *buf = buffers[i] ? buffers[i] : buffers[0];
+                ::hgl::vulkan::Buffer *buf = buffers[i] ? buffers[i] : buffers[0];
                 buffer_infos[i].buffer = buf->GetBuffer();
                 buffer_infos[i].offset = 0u;
                 buffer_infos[i].range = buf->GetBufferSize();
@@ -2337,7 +2337,7 @@ void main()
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
             }
-            auto barrier_rt_texture = [&](::hgl::render::vulkan::Texture2D *tex)
+            auto barrier_rt_texture = [&](::hgl::vulkan::Texture2D *tex)
             {
                 if (!tex) return;
                 VkImageSubresourceRange range{ tex->GetAspect(), 0u, 1u, 0u, 1u };
@@ -2393,7 +2393,7 @@ void main()
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
             }
-            ::hgl::render::vulkan::GpuSubmissionToken token{};
+            ::hgl::vulkan::GpuSubmissionToken token{};
             if (!convert_queue->Submit(convert_cmd, nullptr, 0, nullptr, 0, &token)
              || !convert_queue->WaitLastSubmitFence())
             {
@@ -2433,7 +2433,7 @@ void main()
         }
 
         bool StartCaptureViewToTextures(const uint32_t layer,
-                                        ::hgl::render::vulkan::Texture2DArray *const *out_channels,
+                                        ::hgl::vulkan::Texture2DArray *const *out_channels,
                                         ImpostorStatusReason *reason)
         {
             if (async_render_pending)
@@ -2468,7 +2468,7 @@ void main()
                 if (reason) *reason = ImpostorStatusReason::None;
                 return ImpostorCaptureRenderer::AsyncPollStatus::Ready;
             }
-            ::hgl::render::vulkan::Queue *render_queue = rt ? rt->GetQueue() : nullptr;
+            ::hgl::vulkan::Queue *render_queue = rt ? rt->GetQueue() : nullptr;
             if (!render_queue || !rt->HasValidQueueSubmission())
             {
                 async_render_pending = false;
@@ -2487,7 +2487,7 @@ void main()
         }
 
         bool CaptureViewToTextures(const uint32_t layer,
-                                   ::hgl::render::vulkan::Texture2DArray *const *out_channels,
+                                   ::hgl::vulkan::Texture2DArray *const *out_channels,
                                    ImpostorStatusReason *reason)
         {
             if (!initialized || !out_channels || layer >= static_cast<uint32_t>(layout.views.GetCount()))
@@ -2564,7 +2564,7 @@ void main()
                 return false;
 
             ValueArray<uint8_t> shaded_pixels;
-            ::hgl::render::vulkan::TextureReadbackInfo shaded_info;
+            ::hgl::vulkan::TextureReadbackInfo shaded_info;
             for (uint32_t ci = 0u; ci < color_attachment_count; ++ci)
             {
                 ImpostorChannelImage *target = data.GetChannel(color_channels[ci], layer);
@@ -2574,8 +2574,8 @@ void main()
                     return false;
                 }
                 ValueArray<uint8_t> pixels;
-                ::hgl::render::vulkan::TextureReadbackInfo info;
-                if (!::hgl::render::vulkan::ReadbackColorTarget(rt, pixels, ci, &info) || !info.valid
+                ::hgl::vulkan::TextureReadbackInfo info;
+                if (!::hgl::vulkan::ReadbackColorTarget(rt, pixels, ci, &info) || !info.valid
                  || info.width != spec.width || info.height != spec.height || info.pixel_size != 4u
                  || pixels.GetCount() < static_cast<int>(info.row_pitch * info.height))
                 {
@@ -2593,8 +2593,8 @@ void main()
             if (depth_img)
             {
                 ValueArray<uint8_t> depth_pixels;
-                ::hgl::render::vulkan::TextureReadbackInfo dinfo;
-                if (!::hgl::render::vulkan::ReadbackDepthTarget(rt, depth_pixels, &dinfo) || !dinfo.valid
+                ::hgl::vulkan::TextureReadbackInfo dinfo;
+                if (!::hgl::vulkan::ReadbackDepthTarget(rt, depth_pixels, &dinfo) || !dinfo.valid
                  || dinfo.width != spec.width || dinfo.height != spec.height || dinfo.pixel_size != 4u
                  || depth_pixels.GetCount() < static_cast<int>(dinfo.row_pitch * dinfo.height))
                 {
@@ -2775,7 +2775,7 @@ void main()
     }
 
     bool ImpostorCaptureRenderer::CaptureViewToTextures(const uint32_t layer,
-                                                         ::hgl::render::vulkan::Texture2DArray *const *channels,
+                                                         ::hgl::vulkan::Texture2DArray *const *channels,
                                                          ImpostorStatusReason *out_reason)
     {
         if (out_reason) *out_reason = ImpostorStatusReason::None;
@@ -2783,7 +2783,7 @@ void main()
     }
 
     bool ImpostorCaptureRenderer::StartCaptureViewToTextures(const uint32_t layer,
-                                                             ::hgl::render::vulkan::Texture2DArray *const *channels,
+                                                             ::hgl::vulkan::Texture2DArray *const *channels,
                                                              ImpostorStatusReason *out_reason)
     {
         if (out_reason) *out_reason = ImpostorStatusReason::None;

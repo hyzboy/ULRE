@@ -71,19 +71,19 @@ namespace hgl::ecs
     {
     public:
 
-        using PipelineStore = hgl::ResourceControlStore<PipelineTag, ::hgl::render::vulkan::Pipeline>;
+        using PipelineStore = hgl::ResourceControlStore<PipelineTag, ::hgl::vulkan::Pipeline>;
 
         struct PipelineBorrow
         {
             scene::RenderPassBorrow pass;
-            ::hgl::render::vulkan::RenderPass::PipelineBorrow pipeline;
+            ::hgl::vulkan::RenderPass::PipelineBorrow pipeline;
 
             PipelineBorrow() = default;
             PipelineBorrow(const PipelineBorrow &) = delete;
             PipelineBorrow &operator=(const PipelineBorrow &) = delete;
             PipelineBorrow(PipelineBorrow &&other) noexcept
                 : pass(static_cast<scene::RenderPassBorrow &&>(other.pass)),
-                  pipeline(static_cast<::hgl::render::vulkan::RenderPass::PipelineBorrow &&>(other.pipeline)) {}
+                  pipeline(static_cast<::hgl::vulkan::RenderPass::PipelineBorrow &&>(other.pipeline)) {}
             PipelineBorrow &operator=(PipelineBorrow &&other) noexcept
             {
                 if (this != &other)
@@ -91,18 +91,18 @@ namespace hgl::ecs
                     pipeline.Reset();
                     pass.Reset();
                     pass = static_cast<scene::RenderPassBorrow &&>(other.pass);
-                    pipeline = static_cast<::hgl::render::vulkan::RenderPass::PipelineBorrow &&>(other.pipeline);
+                    pipeline = static_cast<::hgl::vulkan::RenderPass::PipelineBorrow &&>(other.pipeline);
                 }
                 return *this;
             }
             explicit operator bool() const { return bool(pass) && bool(pipeline); }
-            ::hgl::render::vulkan::Pipeline *Get() const { return pipeline.Get(); }
+            ::hgl::vulkan::Pipeline *Get() const { return pipeline.Get(); }
             PipelineHandle GetHandle() const { return pipeline.GetHandle(); }
         };
 
         struct Entry
         {
-            ::hgl::render::vulkan::ShaderProgram *program = nullptr;
+            ::hgl::vulkan::ShaderProgram *program = nullptr;
             RenderPassHandle pass_handle;
             PipelineHandle pipeline_handle;
             SharedPtr<PipelineStore> pipeline_store;
@@ -116,7 +116,7 @@ namespace hgl::ecs
             PipelineHandle depth_prepass_pipeline_handle;
             RenderPassHandle depth_prepass_pass_handle;
             SharedPtr<PipelineStore> depth_prepass_pipeline_store;
-            ::hgl::render::vulkan::ShaderProgram *depth_prepass_program = nullptr;
+            ::hgl::vulkan::ShaderProgram *depth_prepass_program = nullptr;
             // 非空仅表示本条目拥有一次独立管理器借用。
             scene::ShaderProgramManager *depth_prepass_program_manager = nullptr;
             ::hgl::mtl::MaterialPipelineConfig depth_prepass_config;
@@ -125,10 +125,10 @@ namespace hgl::ecs
         };
 
         /// 登记本实例的指定组在 `pass` 下解析出的管线与配套渲染状态
-        void Set(EntityID id, ::hgl::render::vulkan::RenderPass *pass, scene::RenderPassManager *manager,
-                 ::hgl::render::vulkan::Pipeline *pipeline,
+        void Set(EntityID id, ::hgl::vulkan::RenderPass *pass, scene::RenderPassManager *manager,
+                 ::hgl::vulkan::Pipeline *pipeline,
                  const ::hgl::mtl::MaterialPipelineConfig &config, uint32_t shading_group = 0,
-                 ::hgl::render::vulkan::ShaderProgram *program = nullptr)
+                 ::hgl::vulkan::ShaderProgram *program = nullptr)
         {
             Entry &entry = entries[id][pass][shading_group];
             entry.pass_handle = manager ? manager->HandleOf(pass) : RenderPassHandle();
@@ -144,12 +144,12 @@ namespace hgl::ecs
             entry.config = config;
         }
 
-        void SetDepthPrepass(EntityID id, ::hgl::render::vulkan::RenderPass *pass,
+        void SetDepthPrepass(EntityID id, ::hgl::vulkan::RenderPass *pass,
                              scene::RenderPassManager *manager,
-                             MaterialDepthPrepassRole role, ::hgl::render::vulkan::RenderPass *depth_pass,
+                             MaterialDepthPrepassRole role, ::hgl::vulkan::RenderPass *depth_pass,
                              RenderPassHandle depth_pass_handle,
-                             ::hgl::render::vulkan::Pipeline *depth_prepass_pipeline,
-                             ::hgl::render::vulkan::ShaderProgram *depth_prepass_program,
+                             ::hgl::vulkan::Pipeline *depth_prepass_pipeline,
+                             ::hgl::vulkan::ShaderProgram *depth_prepass_program,
                              const ::hgl::mtl::MaterialPipelineConfig &config,
                              uint32_t shading_group = 0,
                              scene::ShaderProgramManager *owned_program_manager = nullptr)
@@ -175,7 +175,7 @@ namespace hgl::ecs
             entry.depth_prepass_config = config;
         }
 
-        ::hgl::render::vulkan::ShaderProgram *GetProgram(EntityID id, ::hgl::render::vulkan::RenderPass *pass,
+        ::hgl::vulkan::ShaderProgram *GetProgram(EntityID id, ::hgl::vulkan::RenderPass *pass,
                                           uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
@@ -183,7 +183,7 @@ namespace hgl::ecs
         }
 
         /// 取本实例在 `pass` 下的管线；未登记 / pass 不匹配 / 句柄已失效 ⇒ nullptr
-        PipelineBorrow Borrow(EntityID id, ::hgl::render::vulkan::RenderPass *pass,
+        PipelineBorrow Borrow(EntityID id, ::hgl::vulkan::RenderPass *pass,
                               scene::RenderPassManager *manager, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
@@ -193,7 +193,7 @@ namespace hgl::ecs
             result.pass = manager->BorrowRenderPass(entry->pass_handle);
             if (!result.pass || result.pass.Get() != pass)
                 return PipelineBorrow();
-            result.pipeline = ::hgl::render::vulkan::RenderPass::PipelineBorrow::Borrow(entry->pipeline_store,
+            result.pipeline = ::hgl::vulkan::RenderPass::PipelineBorrow::Borrow(entry->pipeline_store,
                                                                         entry->pipeline_handle);
             if (!result.pipeline)
                 return PipelineBorrow();
@@ -202,7 +202,7 @@ namespace hgl::ecs
 
         /// 取本实例在 `pass` 下的动态渲染状态；未登记 / pass 不匹配 ⇒ 默认配置
         ///（此时 `Get` 也必然返回 nullptr，该图元根本不会进批）。
-        ::hgl::mtl::MaterialPipelineConfig GetConfig(EntityID id, ::hgl::render::vulkan::RenderPass *pass,
+        ::hgl::mtl::MaterialPipelineConfig GetConfig(EntityID id, ::hgl::vulkan::RenderPass *pass,
                                                      uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
@@ -211,7 +211,7 @@ namespace hgl::ecs
         }
 
         MaterialDepthPrepassRole GetDepthPrepassRole(
-            EntityID id, ::hgl::render::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
+            EntityID id, ::hgl::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
             return entry ? entry->depth_prepass_role
@@ -219,7 +219,7 @@ namespace hgl::ecs
         }
 
         PipelineBorrow BorrowDepthPrepassPipeline(
-            EntityID id, ::hgl::render::vulkan::RenderPass *pass, scene::RenderPassManager *manager,
+            EntityID id, ::hgl::vulkan::RenderPass *pass, scene::RenderPassManager *manager,
             uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
@@ -232,7 +232,7 @@ namespace hgl::ecs
             result.pass = manager->BorrowRenderPass(entry->depth_prepass_pass_handle);
             if (!result.pass)
                 return PipelineBorrow();
-            result.pipeline = ::hgl::render::vulkan::RenderPass::PipelineBorrow::Borrow(
+            result.pipeline = ::hgl::vulkan::RenderPass::PipelineBorrow::Borrow(
                 entry->depth_prepass_pipeline_store, entry->depth_prepass_pipeline_handle);
             if (!result.pipeline)
                 return PipelineBorrow();
@@ -240,21 +240,21 @@ namespace hgl::ecs
         }
 
         RenderPassHandle GetDepthPrepassPassHandle(
-            EntityID id, ::hgl::render::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
+            EntityID id, ::hgl::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
             return entry ? entry->depth_prepass_pass_handle : RenderPassHandle();
         }
 
-        ::hgl::render::vulkan::ShaderProgram *GetDepthPrepassProgram(
-            EntityID id, ::hgl::render::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
+        ::hgl::vulkan::ShaderProgram *GetDepthPrepassProgram(
+            EntityID id, ::hgl::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
             return entry ? entry->depth_prepass_program : nullptr;
         }
 
         ::hgl::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
-            EntityID id, ::hgl::render::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
+            EntityID id, ::hgl::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
             return entry ? entry->depth_prepass_config
@@ -284,14 +284,14 @@ namespace hgl::ecs
         }
 
         /// 诊断/测试用：取缓存条目原始内容（含句柄）；未登记返回 nullptr。
-        const Entry *GetEntry(EntityID id, ::hgl::render::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
+        const Entry *GetEntry(EntityID id, ::hgl::vulkan::RenderPass *pass, uint32_t shading_group = 0) const
         {
             return FindEntry(id, pass, shading_group);
         }
 
     private:
 
-        UnorderedMap<EntityID, UnorderedMap<::hgl::render::vulkan::RenderPass *, UnorderedMap<uint32_t, Entry>>> entries;
+        UnorderedMap<EntityID, UnorderedMap<::hgl::vulkan::RenderPass *, UnorderedMap<uint32_t, Entry>>> entries;
 
         static void ReleaseDepthPrepassProgram(Entry &entry)
         {
@@ -303,7 +303,7 @@ namespace hgl::ecs
             entry.depth_prepass_program_manager = nullptr;
         }
 
-        const Entry *FindEntry(EntityID id, ::hgl::render::vulkan::RenderPass *pass, uint32_t shading_group) const
+        const Entry *FindEntry(EntityID id, ::hgl::vulkan::RenderPass *pass, uint32_t shading_group) const
         {
             const auto *passes = entries.GetValuePointer(id);
             const auto *groups = passes ? passes->GetValuePointer(pass) : nullptr;

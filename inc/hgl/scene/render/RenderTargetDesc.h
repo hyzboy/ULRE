@@ -158,7 +158,7 @@ public:
 
         for(const VkFormat fmt : color_formats)
         {
-            if(::hgl::render::vulkan::IsDepthFormat(fmt) || ::hgl::render::vulkan::IsStencilFormat(fmt))
+            if(::hgl::vulkan::IsDepthFormat(fmt) || ::hgl::vulkan::IsStencilFormat(fmt))
                 return(false);      // 深度/模板格式不能作为颜色附件
         }
 

@@ -3,7 +3,7 @@
 #include<hgl/render/vulkan/Flags.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 template<typename T,VkStructureType ST> struct vkstruct:public T
 {
 public:
@@ -263,6 +263,6 @@ public:
         pName               ="main";
     }
 };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -27,7 +27,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -125,14 +125,14 @@ namespace
             }
         }
 
-        ::hgl::render::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(
+        ::hgl::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(
             "ImpostorBillboardTest", kTexSize, kTexSize,
             static_cast<uint32_t>(layers), PF_RGBA8UN, 1u);
         if (!array)
             return SharedPtr<ImpostorSnapshot>();
         snapshot->channels[static_cast<uint32_t>(ImpostorChannel::ShadedColor)] = array;
 
-        ::hgl::render::vulkan::BufferAutoDelete<::hgl::render::vulkan::Buffer> staging(
+        ::hgl::vulkan::BufferAutoDelete<::hgl::vulkan::Buffer> staging(
             tm->CreateTransferSourceBuffer(static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData()));
         if (!staging)
             return SharedPtr<ImpostorSnapshot>();

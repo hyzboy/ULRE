@@ -4,7 +4,7 @@
 #include<cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class Semaphore;
 
@@ -36,6 +36,6 @@ namespace hgl::render::vulkan
         /// 当前上传车道的等待项（未就绪 ⇒ `IsValid()` 为假）
         virtual UploadLaneSignal GetUploadLaneSignal() const = 0;
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

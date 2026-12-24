@@ -214,27 +214,27 @@ namespace hgl::scene::particle
     class GPUParticleSimulation final
     {
         scene::GraphicsContext *graphics_ = nullptr;
-        ::hgl::render::vulkan::Device *device_ = nullptr;
+        ::hgl::vulkan::Device *device_ = nullptr;
         scene::ShaderProgramManager *shader_manager_ = nullptr;
-        AutoDelete<::hgl::render::vulkan::ComputeCmdBuffer> compute_cmd_;
-        AutoDelete<::hgl::render::vulkan::Queue> compute_queue_;
+        AutoDelete<::hgl::vulkan::ComputeCmdBuffer> compute_cmd_;
+        AutoDelete<::hgl::vulkan::Queue> compute_queue_;
 
-        ::hgl::render::vulkan::Buffer *state_a_ = nullptr;
-        ::hgl::render::vulkan::Buffer *state_b_ = nullptr;
-        ::hgl::render::vulkan::Buffer *control_ = nullptr;
-        ::hgl::render::vulkan::Buffer *indirect_ = nullptr;
-        ::hgl::render::vulkan::Buffer *modules_ = nullptr;
+        ::hgl::vulkan::Buffer *state_a_ = nullptr;
+        ::hgl::vulkan::Buffer *state_b_ = nullptr;
+        ::hgl::vulkan::Buffer *control_ = nullptr;
+        ::hgl::vulkan::Buffer *indirect_ = nullptr;
+        ::hgl::vulkan::Buffer *modules_ = nullptr;
 
-        ::hgl::render::vulkan::ComputePipeline *spawn_pipeline_ = nullptr;
-        ::hgl::render::vulkan::ComputePipeline *update_pipeline_ = nullptr;
-        ::hgl::render::vulkan::ComputePipeline *compact_pipeline_ = nullptr;
+        ::hgl::vulkan::ComputePipeline *spawn_pipeline_ = nullptr;
+        ::hgl::vulkan::ComputePipeline *update_pipeline_ = nullptr;
+        ::hgl::vulkan::ComputePipeline *compact_pipeline_ = nullptr;
 
         uint32_t capacity_ = 0u;
         uint32_t groups_x_ = 1u;
         uint32_t module_capacity_ = 32u;
         bool initialized_ = false;
         bool pending_submission_ = false;
-        ::hgl::render::vulkan::GpuSubmissionToken last_token_{};
+        ::hgl::vulkan::GpuSubmissionToken last_token_{};
 
     public:
         GPUParticleSimulation() = default;
@@ -271,9 +271,9 @@ namespace hgl::scene::particle
 
         /// 渲染消费者只读视图（不转移所有权）。ParticleQuad 直连要求 groups_x == 1：
         /// 间接命令解释为 {groupCountX=1, groupCountY=alive, groupCountZ=1}。
-        ::hgl::render::vulkan::Device *GetRenderDevice() const { return device_; }
-        ::hgl::render::vulkan::Buffer *GetRenderStateBuffer() const { return state_a_; }
-        ::hgl::render::vulkan::Buffer *GetRenderIndirectBuffer() const { return indirect_; }
+        ::hgl::vulkan::Device *GetRenderDevice() const { return device_; }
+        ::hgl::vulkan::Buffer *GetRenderStateBuffer() const { return state_a_; }
+        ::hgl::vulkan::Buffer *GetRenderIndirectBuffer() const { return indirect_; }
         uint32_t GetRenderCapacity() const { return capacity_; }
         uint32_t GetRenderGroupsX() const { return groups_x_; }
 

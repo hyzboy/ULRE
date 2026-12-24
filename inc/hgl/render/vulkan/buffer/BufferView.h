@@ -5,7 +5,7 @@
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class Device;
 
@@ -383,6 +383,6 @@ protected:
     bool HasStaleProof() const { return view_ && !view_->IsOwnerAlive(); }
 };//class BufferViewProof
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

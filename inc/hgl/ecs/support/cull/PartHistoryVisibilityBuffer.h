@@ -72,18 +72,18 @@ namespace hgl::ecs
     class PartHistoryVisibilityBuffer
     {
     public:
-        bool Initialize(::hgl::render::vulkan::Device *device,
+        bool Initialize(::hgl::vulkan::Device *device,
                         scene::BufferManager *buffer_manager,
                         uint32_t entity_capacity,
                         uint32_t part_row_capacity);
         /// Returns false and preserves failed buffer identities so teardown can be retried.
         bool Shutdown();
 
-        bool RecordClearWriteBuffer(::hgl::render::vulkan::RenderCmdBuffer *cmd);
+        bool RecordClearWriteBuffer(::hgl::vulkan::RenderCmdBuffer *cmd);
         bool MarkWriteContentsProduced();
         bool CommitFrame(bool submission_succeeded);
         /// 三态提交：Submitted 提交相位；NotSubmitted 撤销本录制；Failed/Unknown 冻结不猜。
-        bool CommitFrameStatus(::hgl::render::vulkan::SyncSubmitStatus status);
+        bool CommitFrameStatus(::hgl::vulkan::SyncSubmitStatus status);
         bool IsFrozen() const { return frozen_; }
         void Invalidate();
 
@@ -96,7 +96,7 @@ namespace hgl::ecs
         const PartHistoryVisibilityLayout &GetLayout() const { return layout_; }
         const PartHistoryFrameState &GetFrameState() const { return frame_state_; }
         /// S3：当前写入缓冲（只读访问，供同步声明使用；不参与清写）。
-        ::hgl::render::vulkan::Buffer *GetWriteBuffer() const
+        ::hgl::vulkan::Buffer *GetWriteBuffer() const
         {
             return initialized_ ? buffers_[GetWriteIndex()] : nullptr;
         }
@@ -146,9 +146,9 @@ namespace hgl::ecs
         }
 
     private:
-        ::hgl::render::vulkan::Device *device_ = nullptr;
+        ::hgl::vulkan::Device *device_ = nullptr;
         scene::BufferManager *buffer_manager_ = nullptr;
-        ::hgl::render::vulkan::Buffer *buffers_[2] = {};
+        ::hgl::vulkan::Buffer *buffers_[2] = {};
         BufferHandle handles_[2];
         uint64_t addresses_[2] = {};
         PartHistoryVisibilityLayout layout_;

@@ -7,7 +7,7 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class Device;
     class PhysicalDevice;
@@ -106,4 +106,4 @@ namespace hgl::render::vulkan
         DeviceMemoryPoolStats GetStats() const;
         void                Shutdown();
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

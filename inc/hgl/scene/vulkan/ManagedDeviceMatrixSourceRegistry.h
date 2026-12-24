@@ -43,15 +43,15 @@ namespace hgl::scene
         uint32_t instance_count = 0u;
         uint32_t layout_version = kManagedModelMatrixLayoutRowMajor4x4;
         uint64_t topology_generation = 0u;
-        hgl::render::vulkan::GpuSubmissionToken producer_completion{};
+        hgl::vulkan::GpuSubmissionToken producer_completion{};
         /// The producer command buffer must carry a registered Write use of
         /// `buffer` bound to producer_completion. A structural token or an
         /// unrelated command is not sufficient write evidence.
-        hgl::render::vulkan::CommandBuffer *producer_command = nullptr;
+        hgl::vulkan::CommandBuffer *producer_command = nullptr;
         /// Optional timeline signal included in the producer submission. When
         /// present its committed value must equal producer_signal_value; cross
         /// queue consumers must wait this value before reading the buffer.
-        hgl::render::vulkan::Semaphore *producer_signal = nullptr;
+        hgl::vulkan::Semaphore *producer_signal = nullptr;
         uint64_t producer_signal_value = 0u;
     };
 
@@ -59,15 +59,15 @@ namespace hgl::scene
     {
         bool valid = false;
         BufferHandle buffer{};
-        hgl::render::vulkan::ResourceIdentity buffer_identity{};
+        hgl::vulkan::ResourceIdentity buffer_identity{};
         uint64_t byte_offset = 0u;
         uint64_t device_address = 0u;
         uint32_t instance_count = 0u;
         uint32_t layout_version = 0u;
         uint64_t topology_generation = 0u;
-        hgl::render::vulkan::GpuSubmissionToken producer_completion{};
+        hgl::vulkan::GpuSubmissionToken producer_completion{};
         uint64_t producer_queue_instance = 0u;
-        hgl::render::vulkan::Semaphore *producer_semaphore = nullptr;
+        hgl::vulkan::Semaphore *producer_semaphore = nullptr;
         uint64_t producer_semaphore_value = 0u;
         bool same_queue = false;
         bool requires_cross_queue_wait = false;
@@ -115,12 +115,12 @@ namespace hgl::scene
         /// not-submitted work.
         bool AcquireRead(const ManagedDeviceMatrixPublication &publication,
                          uint32_t pass_index,
-                         hgl::render::vulkan::Queue *consumer_queue,
+                         hgl::vulkan::Queue *consumer_queue,
                          ResolvedManagedDeviceMatrixSource &out,
                          ManagedDeviceMatrixReadClaim &out_claim,
                          const char **out_reason = nullptr);
         bool CompleteRead(const ManagedDeviceMatrixReadClaim &claim,
-                          const hgl::render::vulkan::GpuSubmissionToken &consumer_completion,
+                          const hgl::vulkan::GpuSubmissionToken &consumer_completion,
                           const char **out_reason = nullptr);
         bool CancelRead(const ManagedDeviceMatrixReadClaim &claim,
                         const char **out_reason = nullptr);
@@ -145,7 +145,7 @@ namespace hgl::scene
             bool completion_attached = false;
             uint32_t claim_generation = 0u;
             uint64_t consumer_queue_instance = 0u;
-            hgl::render::vulkan::GpuSubmissionToken consumer_completion{};
+            hgl::vulkan::GpuSubmissionToken consumer_completion{};
         };
 
         struct Record
@@ -154,14 +154,14 @@ namespace hgl::scene
             bool published = false;
             uint32_t generation = 0u;
             BufferHandle buffer{};
-            hgl::render::vulkan::ResourceIdentity identity{};
+            hgl::vulkan::ResourceIdentity identity{};
             uint64_t byte_offset = 0u;
             uint64_t buffer_size = 0u;
             uint32_t instance_count = 0u;
             uint32_t layout_version = 0u;
             uint64_t topology_generation = 0u;
-            hgl::render::vulkan::GpuSubmissionToken producer_completion{};
-            hgl::render::vulkan::Semaphore *producer_signal = nullptr;
+            hgl::vulkan::GpuSubmissionToken producer_completion{};
+            hgl::vulkan::Semaphore *producer_signal = nullptr;
             uint64_t producer_signal_value = 0u;
             ReadSlot reads[kManagedModelMatrixPassCount];
         };
@@ -169,9 +169,9 @@ namespace hgl::scene
         GraphicsContext *graphics_ = nullptr;
         uint64_t instance_id_ = 0u;
         hgl::ValueArray<Record> records_;
-        hgl::render::vulkan::Queue *upload_queue_ = nullptr;
-        hgl::render::vulkan::Semaphore *upload_signal_ = nullptr;
-        hgl::AutoDelete<hgl::render::vulkan::Queue> upload_queue_owner_;
-        hgl::AutoDelete<hgl::render::vulkan::Semaphore> upload_signal_owner_;
+        hgl::vulkan::Queue *upload_queue_ = nullptr;
+        hgl::vulkan::Semaphore *upload_signal_ = nullptr;
+        hgl::AutoDelete<hgl::vulkan::Queue> upload_queue_owner_;
+        hgl::AutoDelete<hgl::vulkan::Semaphore> upload_signal_owner_;
     };
 }

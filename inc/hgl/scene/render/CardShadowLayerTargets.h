@@ -74,7 +74,7 @@ namespace hgl::scene::render
 
             for (uint32_t i = 0u; i < 2u; ++i)
             {
-                ::hgl::render::vulkan::IRenderTarget *rt = targets_[i].get();
+                ::hgl::vulkan::IRenderTarget *rt = targets_[i].get();
                 auto *owner = rt->GetColorTexture(0);
                 auto *depth = rt->GetDepthTexture();
                 if (!owner || !depth)
@@ -106,7 +106,7 @@ namespace hgl::scene::render
         uint32_t GetWidth() const { return width_; }
         uint32_t GetHeight() const { return height_; }
 
-        ::hgl::render::vulkan::IRenderTarget *GetTarget(uint32_t layer) const
+        ::hgl::vulkan::IRenderTarget *GetTarget(uint32_t layer) const
         {
             return (layer == 1u || layer == 2u) ? targets_[layer - 1u].get() : nullptr;
         }
@@ -121,15 +121,15 @@ namespace hgl::scene::render
             return (layer == 1u || layer == 2u) ? depth_handles_[layer - 1u] : 0u;
         }
 
-        ::hgl::render::vulkan::Texture2D *GetOwnerTexture(uint32_t layer) const
+        ::hgl::vulkan::Texture2D *GetOwnerTexture(uint32_t layer) const
         {
-            ::hgl::render::vulkan::IRenderTarget *rt = GetTarget(layer);
+            ::hgl::vulkan::IRenderTarget *rt = GetTarget(layer);
             return rt ? rt->GetColorTexture(0) : nullptr;
         }
 
-        ::hgl::render::vulkan::Texture2D *GetDepthTexture(uint32_t layer) const
+        ::hgl::vulkan::Texture2D *GetDepthTexture(uint32_t layer) const
         {
-            ::hgl::render::vulkan::IRenderTarget *rt = GetTarget(layer);
+            ::hgl::vulkan::IRenderTarget *rt = GetTarget(layer);
             return rt ? rt->GetDepthTexture() : nullptr;
         }
     };

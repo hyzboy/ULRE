@@ -88,7 +88,7 @@ inline const char* GetTagString(ObjectTypeTag tag)
         case ObjectTypeTag::VKShaderModule:           return "VKShaderModule";
         case ObjectTypeTag::VKSwapchain:              return "VKSwapchain";
         case ObjectTypeTag::RenderTarget:           return "RT";
-        case ObjectTypeTag::Texture:                return "::hgl::render::vulkan::Texture";
+        case ObjectTypeTag::Texture:                return "::hgl::vulkan::Texture";
         case ObjectTypeTag::Material:               return "Material";
         case ObjectTypeTag::MaterialInstance:       return "MaterialInstance";
         case ObjectTypeTag::Mesh:                   return "Mesh";

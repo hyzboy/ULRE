@@ -16,7 +16,7 @@ namespace hgl::mtl
     class ShaderBuildContext;
 }
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class GPUBuffer;
 
@@ -91,6 +91,6 @@ public:
 };//class ShaderProgram
 
 using ShaderProgramSet=std::unordered_set<ShaderProgram *>;
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

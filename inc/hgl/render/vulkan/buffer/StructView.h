@@ -5,7 +5,7 @@
 #include<type_traits>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * 结构化缓冲区访问器
@@ -292,6 +292,6 @@ public:
     }
 };
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

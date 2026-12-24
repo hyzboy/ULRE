@@ -19,13 +19,13 @@ namespace hgl
     {
         /// 目标借用（与 `hgl::scene::RenderTargetBorrow` 是同一类型）：此处只声明由
         /// core 模板实例化的同义别名，避免为一句返回类型引入管理器的重量级头文件。
-        using RenderTargetBorrow = hgl::ResourceBorrow<hgl::RenderTargetTag, hgl::render::vulkan::IRenderTarget>;
+        using RenderTargetBorrow = hgl::ResourceBorrow<hgl::RenderTargetTag, hgl::vulkan::IRenderTarget>;
 
         class WorldRenderEnvironment
         {
         private:
-            hgl::render::vulkan::Device *gpu_device = nullptr;
-            hgl::render::vulkan::IRenderTarget *render_target = nullptr;
+            hgl::vulkan::Device *gpu_device = nullptr;
+            hgl::vulkan::IRenderTarget *render_target = nullptr;
             /// 当前目标的**身份**（rh4-target-consumers）：离屏目标由
             /// `RenderTargetManager` 注册，因此有代际句柄；swapchain 目标归
             /// `SwapchainModule` 所有、不在该注册表内，句柄恒无效。
@@ -38,13 +38,13 @@ namespace hgl
             bool env_profile_owned = false;
 
         public:
-            hgl::render::vulkan::Device *GetGPUDevice() const { return gpu_device; }
-            void SetGPUDevice(hgl::render::vulkan::Device *device) { gpu_device = device; }
+            hgl::vulkan::Device *GetGPUDevice() const { return gpu_device; }
+            void SetGPUDevice(hgl::vulkan::Device *device) { gpu_device = device; }
 
-            hgl::render::vulkan::IRenderTarget *GetRenderTarget() const { return render_target; }
+            hgl::vulkan::IRenderTarget *GetRenderTarget() const { return render_target; }
 
             /// 设置当前目标，并同步刷新它的身份（离屏目标有身份，swapchain 目标没有）。
-            void SetRenderTarget(hgl::render::vulkan::IRenderTarget *target);
+            void SetRenderTarget(hgl::vulkan::IRenderTarget *target);
 
             /// 当前目标身份。无效 ⇒ 要么没有目标，要么目标是 swapchain（外部拥有）。
             const hgl::RenderTargetHandle &GetRenderTargetHandle() const { return render_target_handle; }
@@ -55,7 +55,7 @@ namespace hgl
             RenderTargetBorrow BorrowRenderTarget();
 
             /// 诊断用无租约解析（计入 unleased_peek）：不得跨帧持有。
-            hgl::render::vulkan::IRenderTarget *ResolveRenderTargetForDiagnostics();
+            hgl::vulkan::IRenderTarget *ResolveRenderTargetForDiagnostics();
 
             hgl::scene::GraphicsContext *GetGraphicsContext();
             void SetGraphicsContext(hgl::scene::GraphicsContext *context) { graphics_context = context; }

@@ -47,7 +47,7 @@
 #include <cfloat>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 
@@ -651,7 +651,7 @@ private:
     bool RunSubmissionEvidenceCase()
     {
         auto *device = GetGraphicsContext()->GetDevice();
-        hgl::AutoDelete<hgl::render::vulkan::Queue> queue(device->CreateQueue("ClusterCutProbe.Evidence", 2));
+        hgl::AutoDelete<hgl::vulkan::Queue> queue(device->CreateQueue("ClusterCutProbe.Evidence", 2));
         hgl::AutoDelete<Semaphore> gate(device->CreateTimelineSemaphore("ClusterCutProbe.Evidence.Gate"));
         if (!queue || !gate)
         {
@@ -830,8 +830,8 @@ private:
                                 const hgl::ecs::ClusterWorkItemGenInput &b)
     {
         auto *device = GetGraphicsContext()->GetDevice();
-        hgl::AutoDelete<hgl::render::vulkan::Queue> queue(device->CreateQueue("ClusterCutProbe.StreamLifecycle", 2));
-        hgl::AutoDelete<hgl::render::vulkan::Queue> other(device->CreateQueue("ClusterCutProbe.StreamOther", 1));
+        hgl::AutoDelete<hgl::vulkan::Queue> queue(device->CreateQueue("ClusterCutProbe.StreamLifecycle", 2));
+        hgl::AutoDelete<hgl::vulkan::Queue> other(device->CreateQueue("ClusterCutProbe.StreamOther", 1));
         hgl::AutoDelete<Semaphore> gate(device->CreateTimelineSemaphore("ClusterCutProbe.StreamGate"));
         if (!queue || !other || !gate)
             return false;
@@ -927,7 +927,7 @@ private:
     bool RunStreamTimeoutRecoveryCase(const hgl::ecs::ClusterWorkItemGenInput &in)
     {
         auto *device = GetGraphicsContext()->GetDevice();
-        hgl::AutoDelete<hgl::render::vulkan::Queue> queue(device->CreateQueue("ClusterCutProbe.TimeoutBlocker", 1));
+        hgl::AutoDelete<hgl::vulkan::Queue> queue(device->CreateQueue("ClusterCutProbe.TimeoutBlocker", 1));
         hgl::AutoDelete<Semaphore> gate(device->CreateTimelineSemaphore("ClusterCutProbe.TimeoutGate"));
         if (!queue || !gate)
             return false;
@@ -2239,7 +2239,7 @@ private:
         for (int chain = 0; chain < 2; ++chain)
         {
             auto *device = GetGraphicsContext()->GetDevice();
-            hgl::AutoDelete<hgl::render::vulkan::Queue> blocker(device->CreateQueue("ClusterCutProbe.CutTimeout", 1));
+            hgl::AutoDelete<hgl::vulkan::Queue> blocker(device->CreateQueue("ClusterCutProbe.CutTimeout", 1));
             hgl::AutoDelete<Semaphore> gate(device->CreateTimelineSemaphore("ClusterCutProbe.CutTimeoutGate"));
             const VkCommandBuffer cmd = device->CreateCommandBuffer("ClusterCutProbe.CutTimeout.Cmd");
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};

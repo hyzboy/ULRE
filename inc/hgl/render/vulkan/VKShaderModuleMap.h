@@ -4,7 +4,7 @@
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class ShaderModuleMap:public UnorderedMap<VkShaderStageFlagBits,const ShaderModule *>
 {
@@ -15,6 +15,6 @@ public:
 
     bool Add(const ShaderModule *sm);
 };//class ShaderModuleMap:public Map<VkShaderStageFlagBits,const ShaderModule *>
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

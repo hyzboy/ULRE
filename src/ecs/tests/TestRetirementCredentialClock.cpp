@@ -400,19 +400,19 @@ namespace
         // 2) 身份游标必须「只查不注册」：读取路径改状态会让同一输入序列产不同身份。
         if (!Check(SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::render::vulkan::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::vulkan::Texture2D *texture)",
                      "sync_registry.IsValid"),
                    "BufferUseIdentity 必须经 SyncResourceRegistry 校验身份"))
             ok = false;
         if (!Check(!SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::render::vulkan::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::vulkan::Texture2D *texture)",
                      "RegisterBuffer"),
                    "BufferUseIdentity 是只读游标，不得注册身份"))
             ok = false;
         if (!Check(!SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::render::vulkan::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::vulkan::Texture2D *texture)",
                      "sync_registry.Destroy"),
                    "BufferUseIdentity 不得销毁/重建注册项"))
             ok = false;
@@ -556,28 +556,28 @@ namespace
                      "0ull"),
                    "GetProvenCompletedEpoch 必须走 GetProvenCompletedSerial，未绑定返回 0"))
             ok = false;
-        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(::hgl::render::vulkan::Queue *queue)")
+        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(::hgl::vulkan::Queue *queue)")
                 && ContainsToken(tmh.text, "uint64_t ready_epoch=UINT64_MAX;"),
                    "TextureManager 必须公开时钟绑定口，待删记录默认永久 pin"))
             ok = false;
 
         // 4) 同一所有权切片共用同一个凭据：Destory 只算一次阈值，两边都拿它。
         if (!Check(SegmentContains(tm.text,
-                     "void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)",
+                     "void TextureManager::Destory(::hgl::vulkan::Texture *tex)",
                      "PendingTextureDelete pending;",
                      "TextureRetireEpochFromSubmit(GetRetireSubmitSerial())")
                 && SegmentContains(tm.text,
-                     "void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)",
+                     "void TextureManager::Destory(::hgl::vulkan::Texture *tex)",
                      "PendingTextureDelete pending;",
                      "bindless->UnregisterTexture(tex->GetUniqueID(),ready_epoch)"),
                    "Destory 必须只算一次阈值，并把它同时交给 bindless 与待删表"))
             ok = false;
         if (!Check(SegmentContains(tm.text,
-                     "void TextureManager::UpdateUploadQueue(::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)",
+                     "void TextureManager::UpdateUploadQueue(::hgl::vulkan::BindlessTextureManager *bindless_mgr)",
                      "if (!upload_queue)",
                      "ReclaimRetiredSlots(proven_epoch)")
                 && SegmentContains(tm.text,
-                     "void TextureManager::UpdateUploadQueue(::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)",
+                     "void TextureManager::UpdateUploadQueue(::hgl::vulkan::BindlessTextureManager *bindless_mgr)",
                      "if (!upload_queue)",
                      "TextureRetireEpochProven(pending.ready_epoch,proven_epoch)"),
                    "退休泵必须用同一个已证明完成水位回收槽位与纹理本体"))

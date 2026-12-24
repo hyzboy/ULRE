@@ -10,7 +10,7 @@
 #include<hgl/render/vulkan/VkContractAliases.h>
 #include<hgl/debug/DebugChannel.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 
 GpuQueryProfiler *GpuQueryProfiler::active = nullptr;
@@ -1012,4 +1012,4 @@ bool GpuQueryProfiler::GetFrameByKey(const uint64_t session,const uint64_t frame
     return false;
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -16,7 +16,7 @@
 #include <cmath>
 #include <cstdint>
 
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace hgl::ecs
 {

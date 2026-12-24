@@ -134,7 +134,7 @@ namespace hgl::ecs
         // 材质来源判据已收敛为实体级自由函数 HasAnyMaterialSource(Entity*)（support/PrimitiveState.h）。
 
         // 材质是否含 mesh stage（ShaderGen 材质恒是——mesh 为唯一顶点路径）
-        bool ProgramHasMeshStage(const ::hgl::render::vulkan::ShaderProgram *program)
+        bool ProgramHasMeshStage(const ::hgl::vulkan::ShaderProgram *program)
         {
             if (!program)
                 return false;
@@ -343,7 +343,7 @@ namespace hgl::ecs
             return true;
         }
 
-        uint32_t GetBatchDispatchMode(const ::hgl::render::vulkan::ShaderProgram *program)
+        uint32_t GetBatchDispatchMode(const ::hgl::vulkan::ShaderProgram *program)
         {
             if (!program)
                 return GPUCullSystem::kBatchDispatchDirect;
@@ -763,11 +763,11 @@ namespace hgl::ecs
                 prim_item
                     ? prim_item->GetDepthPrepassRole(current_render_pass)
                     : MaterialDepthPrepassRole::None;
-            ::hgl::render::vulkan::Pipeline *depth_prepass_pipeline =
+            ::hgl::vulkan::Pipeline *depth_prepass_pipeline =
                 prim_item
                     ? prim_item->GetDepthPrepassPipeline(current_render_pass)
                     : nullptr;
-            ::hgl::render::vulkan::ShaderProgram *depth_prepass_program =
+            ::hgl::vulkan::ShaderProgram *depth_prepass_program =
                 prim_item
                     ? prim_item->GetDepthPrepassProgram(current_render_pass)
                     : nullptr;
@@ -1229,7 +1229,7 @@ namespace hgl::ecs
 
         if (world && world->Runner().IsMainFrameTopologyPass())
         {
-            hgl::render::vulkan::FrameDebugger::PipelineInspectionSnapshot snapshot{};
+            hgl::vulkan::FrameDebugger::PipelineInspectionSnapshot snapshot{};
             snapshot.valid = true;
             snapshot.world_id = world->Runner().GetRenderDiagnosticWorldID();
             snapshot.frame_serial = cache.frame_serial;
@@ -1332,10 +1332,10 @@ namespace hgl::ecs
             snapshot.vram_readback_other = cache.vram_readback_other;
 #endif
 
-            hgl::render::vulkan::FrameDebugger::HoldPipelineInspection(snapshot);
+            hgl::vulkan::FrameDebugger::HoldPipelineInspection(snapshot);
 
 #if ULRE_ENABLE_PROFILING
-            hgl::render::vulkan::FrameDebugger::CpuProfileSnapshot cpu_profile;
+            hgl::vulkan::FrameDebugger::CpuProfileSnapshot cpu_profile;
             cpu_profile.valid = true;
             cpu_profile.frame_time_us = FrameProfiler::SumUs();
             cpu_profile.scene_prepass_us = snapshot.scene_prepass_us;
@@ -1362,7 +1362,7 @@ namespace hgl::ecs
             cpu_profile.vram_readback_collect = cache.vram_readback_collect;
             cpu_profile.vram_readback_batch = cache.vram_readback_batch;
             cpu_profile.vram_readback_other = cache.vram_readback_other;
-            hgl::render::vulkan::FrameDebugger::SetCpuProfile(cpu_profile);
+            hgl::vulkan::FrameDebugger::SetCpuProfile(cpu_profile);
 #endif
         }
 #endif

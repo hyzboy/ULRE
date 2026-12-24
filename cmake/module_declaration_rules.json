@@ -27,7 +27,7 @@
         "hgl/ecs/core/MainFrameTopologyState.h"
       ],
       "forbid_type_regexes": [
-        "hgl::render::vulkan",
+        "hgl::vulkan",
         "\\bVk[A-Z][A-Za-z0-9_]*\\b",
         "\\bExecutionPhase\\b",
         "\\bSystemGroupID\\b",
@@ -55,7 +55,7 @@
         "hgl/ecs/"
       ],
       "forbid_type_regexes": [
-        "hgl::render::vulkan",
+        "hgl::vulkan",
         "\\bVk[A-Z][A-Za-z0-9_]*\\b"
       ]
     },
@@ -74,7 +74,7 @@
       "forbid_type_regexes": [
         "hgl::scene",
         "hgl::ecs",
-        "hgl::render::vulkan",
+        "hgl::vulkan",
         "\\bVk[A-Z][A-Za-z0-9_]*\\b"
       ]
     },
@@ -95,7 +95,7 @@
       "forbid_type_regexes": [
         "hgl::scene",
         "hgl::ecs",
-        "hgl::render::vulkan",
+        "hgl::vulkan",
         "\\bVk[A-Z][A-Za-z0-9_]*\\b"
       ]
     },
@@ -114,7 +114,7 @@
         "hgl/ecs/"
       ],
       "forbid_type_regexes": [
-        "hgl::render::vulkan",
+        "hgl::vulkan",
         "hgl::scene::vulkan",
         "hgl::ecs",
         "\\bVk[A-Z][A-Za-z0-9_]*\\b"
@@ -134,7 +134,7 @@
         "hgl/ecs/"
       ],
       "forbid_type_regexes": [
-        "hgl::render::vulkan",
+        "hgl::vulkan",
         "hgl::scene::vulkan",
         "hgl::ecs",
         "\\bVk[A-Z][A-Za-z0-9_]*\\b"

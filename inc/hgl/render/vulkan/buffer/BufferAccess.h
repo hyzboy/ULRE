@@ -3,7 +3,7 @@
 #include<hgl/render/vulkan/buffer/BufferOwner.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 namespace vk_detail{
 
@@ -143,6 +143,6 @@ public:
     uint32_t     GetVersion() const { return version_; }
 };//class MappedWindow
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

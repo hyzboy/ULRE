@@ -45,13 +45,13 @@ namespace hgl::ecs
             *out_id = 0;
             *out_generation = 0;
 
-            ::hgl::render::vulkan::SyncResourceRegistry *registry =
-                reinterpret_cast<::hgl::render::vulkan::SyncResourceRegistry*>(context);
+            ::hgl::vulkan::SyncResourceRegistry *registry =
+                reinterpret_cast<::hgl::vulkan::SyncResourceRegistry*>(context);
             if(!registry)
                 return;
 
-            const ::hgl::render::vulkan::SyncResourceDesc *desc = registry->FindByNative(
-                native, static_cast<::hgl::render::vulkan::SyncResourceKind>(resource_kind));
+            const ::hgl::vulkan::SyncResourceDesc *desc = registry->FindByNative(
+                native, static_cast<::hgl::vulkan::SyncResourceKind>(resource_kind));
 
             if(desc)
             {
@@ -76,14 +76,14 @@ namespace hgl::ecs
     void FramePassScheduler::AttachSyncTraceIdentity()
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver,
+        ::hgl::vulkan::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver,
                                               &sync_registry,
                                               this);
     }
 
     void FramePassScheduler::DetachSyncTraceIdentity()
     {
-        ::hgl::render::vulkan::SyncTrace::SetIdentityResolver(nullptr, nullptr, this);
+        ::hgl::vulkan::SyncTrace::SetIdentityResolver(nullptr, nullptr, this);
 #endif
     }
 
@@ -264,8 +264,8 @@ namespace hgl::ecs
 
         // 先标记中止再落 trace：否则 record_status 会假报 Recorded。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::SyncTrace::MarkRecordAborted();
-        ::hgl::render::vulkan::SyncTrace::ClearPassIdentity();
+        ::hgl::vulkan::SyncTrace::MarkRecordAborted();
+        ::hgl::vulkan::SyncTrace::ClearPassIdentity();
 #endif
     }
 
@@ -285,19 +285,19 @@ namespace hgl::ecs
 
         for(int i=0;i<textures.GetCount();++i)
         {
-            ::hgl::render::vulkan::Texture2D *texture = textures[i].texture;
+            ::hgl::vulkan::Texture2D *texture = textures[i].texture;
 
             if(!texture)
                 continue;
 
-            ::hgl::render::vulkan::SyncResourceHandle handle;
+            ::hgl::vulkan::SyncResourceHandle handle;
             if(texture_handles.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture)),handle))
                 sync_registry.Destroy(handle);
         }
 
         for(int i=0;i<buffer_states.GetCount();++i)
         {
-            ::hgl::render::vulkan::SyncResourceHandle handle;
+            ::hgl::vulkan::SyncResourceHandle handle;
             if(buffer_handles.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer_states[i].buffer)),handle))
                 sync_registry.Destroy(handle);
         }
@@ -343,21 +343,21 @@ namespace hgl::ecs
             GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::SyncResource)));
     }
 
-    ::hgl::render::vulkan::SyncResourceHandle FramePassScheduler::EnsureTextureHandle(const uint32_t texture_index)
+    ::hgl::vulkan::SyncResourceHandle FramePassScheduler::EnsureTextureHandle(const uint32_t texture_index)
     {
         BindSyncIdentityDomainOnce();
 
         if(texture_index>=static_cast<uint32_t>(textures.GetCount()))
             return {};
 
-        ::hgl::render::vulkan::Texture2D *texture = textures[texture_index].texture;
+        ::hgl::vulkan::Texture2D *texture = textures[texture_index].texture;
 
         if(!texture || !texture->GetImage())
             return {};
 
         const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture));
 
-        ::hgl::render::vulkan::SyncResourceHandle handle;
+        ::hgl::vulkan::SyncResourceHandle handle;
         if(texture_handles.Get(key,handle))
         {
             if(sync_registry.IsValid(handle))
@@ -382,9 +382,9 @@ namespace hgl::ecs
         return handle;
     }
 
-    ::hgl::render::vulkan::SyncResourceHandle FramePassScheduler::EnsureBufferHandle(const VkBuffer buffer,
+    ::hgl::vulkan::SyncResourceHandle FramePassScheduler::EnsureBufferHandle(const VkBuffer buffer,
                                                                      const uint64_t byte_size,
-                                                                     const ::hgl::render::vulkan::ResourceIdentity &authority_identity)
+                                                                     const ::hgl::vulkan::ResourceIdentity &authority_identity)
     {
         BindSyncIdentityDomainOnce();
 
@@ -393,7 +393,7 @@ namespace hgl::ecs
 
         const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer));
 
-        ::hgl::render::vulkan::SyncResourceHandle handle;
+        ::hgl::vulkan::SyncResourceHandle handle;
         uint64_t known_size = 0;
 
         if(buffer_handles.Get(key,handle))
@@ -404,16 +404,16 @@ namespace hgl::ecs
             {
                 // 已登记且尺寸一致：未知身份可在获得生产者证据后收敛；若证据与
                 // 已登记身份不同，则 native handle 已进入新的本体生命周期，必须重建。
-                const ::hgl::render::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
+                const ::hgl::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
 
                 const bool known_authority =
-                    desc && ::hgl::render::vulkan::IsUsableResourceIdentity(desc->authority_identity);
+                    desc && ::hgl::vulkan::IsUsableResourceIdentity(desc->authority_identity);
                 const bool incoming_authority =
-                    ::hgl::render::vulkan::IsUsableResourceIdentity(authority_identity);
+                    ::hgl::vulkan::IsUsableResourceIdentity(authority_identity);
 
                 if((known_authority
                         && (!incoming_authority
-                            || ::hgl::render::vulkan::SameResourceIdentity(desc->authority_identity,authority_identity)))
+                            || ::hgl::vulkan::SameResourceIdentity(desc->authority_identity,authority_identity)))
                    || (!known_authority && !incoming_authority))
                     return handle;
 
@@ -441,10 +441,10 @@ namespace hgl::ecs
 
     bool FramePassScheduler::BufferUseIdentity(const ValueArray<BufferUse> &uses,
                                                const uint32_t use_index,
-                                               ::hgl::render::vulkan::ResourceIdentity &out_identity,
+                                               ::hgl::vulkan::ResourceIdentity &out_identity,
                                                bool &is_write) const
     {
-        out_identity = ::hgl::render::vulkan::ResourceIdentity();
+        out_identity = ::hgl::vulkan::ResourceIdentity();
         is_write     = false;
 
         if(use_index>=(uint32_t)uses.GetCount())
@@ -458,11 +458,11 @@ namespace hgl::ecs
         // 副作用，否则同一帧的登记顺序会受审计/合并时机影响，破坏可复现性。
         const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
 
-        ::hgl::render::vulkan::SyncResourceHandle handle;
+        ::hgl::vulkan::SyncResourceHandle handle;
         if(!buffer_handles.Get(key,handle) || !sync_registry.IsValid(handle))
             return false;
 
-        const ::hgl::render::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
+        const ::hgl::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
         if(desc==nullptr || !desc->alive)
             return false;
 
@@ -470,21 +470,21 @@ namespace hgl::ecs
         // 「这是哪条同步登记」，与用途账本的对象身份不是同一权威，拿它顶替会让
         // 同一个 buffer 在账本里出现两种身份。身份未知 ⇒ 游标失败，调用方据此
         // 把它记为「覆盖未知」，不得伪造。
-        if(!::hgl::render::vulkan::IsUsableResourceIdentity(desc->authority_identity))
+        if(!::hgl::vulkan::IsUsableResourceIdentity(desc->authority_identity))
             return false;
 
         out_identity = desc->authority_identity;
         // 读写按写计：覆盖归并的用途是「谁可能改过这块内存」，保守一侧才有意义。
-        is_write     = (use.intent!=::hgl::render::vulkan::SyncAccessIntent::Read);
+        is_write     = (use.intent!=::hgl::vulkan::SyncAccessIntent::Read);
         return true;
     }
 
-    FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::render::vulkan::Texture2D *texture)
+    FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::vulkan::Texture2D *texture)
     {
         return TrackTexture(texture,texture ? texture->GetImageLayout() : VK_IMAGE_LAYOUT_UNDEFINED);
     }
 
-    FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::render::vulkan::Texture2D *texture,
+    FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::vulkan::Texture2D *texture,
                                                              const VkImageLayout initial_layout)
     {
         if(!texture || !texture->GetImage())
@@ -554,13 +554,13 @@ namespace hgl::ecs
         return UseTexture(texture,stage,access,layout,DefaultImageRange(texture.index),false);
     }
 
-    ::hgl::render::vulkan::SyncImageSubresource FramePassScheduler::DefaultImageRange(const uint32_t texture_index) const
+    ::hgl::vulkan::SyncImageSubresource FramePassScheduler::DefaultImageRange(const uint32_t texture_index) const
     {
-        ::hgl::render::vulkan::SyncImageSubresource range;
+        ::hgl::vulkan::SyncImageSubresource range;
 
         if(texture_index<static_cast<uint32_t>(textures.GetCount()))
         {
-            ::hgl::render::vulkan::Texture2D *texture = textures[texture_index].texture;
+            ::hgl::vulkan::Texture2D *texture = textures[texture_index].texture;
 
             if(texture)
             {
@@ -581,7 +581,7 @@ namespace hgl::ecs
                                         const VkPipelineStageFlags2 stage,
                                         const VkAccessFlags2 access,
                                         const VkImageLayout layout,
-                                        const ::hgl::render::vulkan::SyncImageSubresource &range,
+                                        const ::hgl::vulkan::SyncImageSubresource &range,
                                         const bool discard)
     {
         if(!collecting_setup || !texture.IsValid()
@@ -594,18 +594,18 @@ namespace hgl::ecs
             return false;
         }
 
-        ::hgl::render::vulkan::Texture2D *tracked = textures[texture.index].texture;
+        ::hgl::vulkan::Texture2D *tracked = textures[texture.index].texture;
 
         if(tracked)
         {
-            // ::hgl::render::vulkan::Texture2D 单 layer；真实 layer 维度由 ::hgl::render::vulkan::Texture2DArray 提供，本层暂不跟踪。
+            // ::hgl::vulkan::Texture2D 单 layer；真实 layer 维度由 ::hgl::vulkan::Texture2DArray 提供，本层暂不跟踪。
             constexpr uint32_t layer_limit = 1u;
 
             if(range.aspect==0 || (range.aspect & ~tracked->GetAspect())!=0
             || range.base_mip + range.level_count > tracked->GetMipLevel()
             || range.base_layer + range.layer_count > layer_limit)
             {
-                MLogErrorF(ECSRender,"[FramePassScheduler] ::hgl::render::vulkan::Texture use range is not a subset of the resource");
+                MLogErrorF(ECSRender,"[FramePassScheduler] ::hgl::vulkan::Texture use range is not a subset of the resource");
                 return false;
             }
         }
@@ -623,10 +623,10 @@ namespace hgl::ecs
                                    | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
                                    | VK_ACCESS_2_TRANSFER_READ_BIT
                                    | VK_ACCESS_2_MEMORY_READ_BIT))!=0;
-        const ::hgl::render::vulkan::SyncAccessIntent intent = write
-                                             ? (read ? ::hgl::render::vulkan::SyncAccessIntent::ReadWrite
-                                                     : ::hgl::render::vulkan::SyncAccessIntent::Write)
-                                             : ::hgl::render::vulkan::SyncAccessIntent::Read;
+        const ::hgl::vulkan::SyncAccessIntent intent = write
+                                             ? (read ? ::hgl::vulkan::SyncAccessIntent::ReadWrite
+                                                     : ::hgl::vulkan::SyncAccessIntent::Write)
+                                             : ::hgl::vulkan::SyncAccessIntent::Read;
 
         for(int i=static_cast<int>(active_texture_use_begin);i<texture_uses.GetCount();++i)
         {
@@ -652,8 +652,8 @@ namespace hgl::ecs
 
             existing.state.stage |= stage;
             existing.state.access |= access;
-            existing.intent = (existing.intent==::hgl::render::vulkan::SyncAccessIntent::Read
-                            && intent!=::hgl::render::vulkan::SyncAccessIntent::Read)
+            existing.intent = (existing.intent==::hgl::vulkan::SyncAccessIntent::Read
+                            && intent!=::hgl::vulkan::SyncAccessIntent::Read)
                             ? intent
                             : existing.intent;
             existing.discard = existing.discard && discard;
@@ -681,7 +681,7 @@ namespace hgl::ecs
     }
 
     bool FramePassScheduler::UseBufferGroup(const FramePassBufferGroupHandle group,
-                                            ::hgl::render::vulkan::Buffer *buffer,
+                                            ::hgl::vulkan::Buffer *buffer,
                                             const uint64_t offset,
                                             const uint64_t size,
                                             const VkPipelineStageFlags2 stage,
@@ -693,13 +693,13 @@ namespace hgl::ecs
             return false;
         }
 
-        // 从 ::hgl::render::vulkan::Buffer 拿到真实容量：登记身份与归一化 size 都要用它。
+        // 从 ::hgl::vulkan::Buffer 拿到真实容量：登记身份与归一化 size 都要用它。
         const VkBuffer native = buffer->GetBuffer();
         const uint64_t byte_size = static_cast<uint64_t>(buffer->GetBufferSize());
 
         // 生产者身份沿声明传入：这是同一 buffer 在用途账本与同步路径上收敛的唯一来源。
         EnsureBufferHandle(native,byte_size,
-                           ::hgl::render::vulkan::MakeResourceIdentity(buffer->GetObjectHandle()));
+                           ::hgl::vulkan::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return UseBufferGroup(group,native,offset,size,stage,access);
     }
@@ -733,10 +733,10 @@ namespace hgl::ecs
                                    | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
                                    | VK_ACCESS_2_TRANSFER_READ_BIT
                                    | VK_ACCESS_2_MEMORY_READ_BIT))!=0;
-        const ::hgl::render::vulkan::SyncAccessIntent intent = write
-                                             ? (read ? ::hgl::render::vulkan::SyncAccessIntent::ReadWrite
-                                                     : ::hgl::render::vulkan::SyncAccessIntent::Write)
-                                             : ::hgl::render::vulkan::SyncAccessIntent::Read;
+        const ::hgl::vulkan::SyncAccessIntent intent = write
+                                             ? (read ? ::hgl::vulkan::SyncAccessIntent::ReadWrite
+                                                     : ::hgl::vulkan::SyncAccessIntent::Write)
+                                             : ::hgl::vulkan::SyncAccessIntent::Read;
 
         for(int i=static_cast<int>(active_buffer_use_begin);i<buffer_uses.GetCount();++i)
         {
@@ -751,8 +751,8 @@ namespace hgl::ecs
             existing.stage |= stage;
             existing.access |= access;
 
-            if(existing.intent==::hgl::render::vulkan::SyncAccessIntent::Read
-            && intent!=::hgl::render::vulkan::SyncAccessIntent::Read)
+            if(existing.intent==::hgl::vulkan::SyncAccessIntent::Read
+            && intent!=::hgl::vulkan::SyncAccessIntent::Read)
                 existing.intent = intent;
 
             return true;
@@ -812,16 +812,16 @@ namespace hgl::ecs
         if(ULRE_DEBUG_ON(DebugBridge)
            && (pass.type==PassType::Compute || pass.type==PassType::Graphics))
         {
-            ::hgl::render::vulkan::DebugSnapshotQueue::PointCapability capability{};
+            ::hgl::vulkan::DebugSnapshotQueue::PointCapability capability{};
             ::snprintf(capability.pass,sizeof(capability.pass),"%s",pass.name);
             capability.before_supported=true;
             capability.after_supported=true;
             capability.pass_type=(pass.type==PassType::Compute)
-                                 ?::hgl::render::vulkan::DebugSnapshotQueue::PassType::Compute
-                                 : ::hgl::render::vulkan::DebugSnapshotQueue::PassType::Graphics;
-            capability.pass_source=::hgl::render::vulkan::DebugSnapshotQueue::PassSource::Scheduler;
+                                 ?::hgl::vulkan::DebugSnapshotQueue::PassType::Compute
+                                 : ::hgl::vulkan::DebugSnapshotQueue::PassType::Graphics;
+            capability.pass_source=::hgl::vulkan::DebugSnapshotQueue::PassSource::Scheduler;
             capability.owner_world=0;
-            ::hgl::render::vulkan::DebugSnapshotQueue::RegisterPoint(capability);
+            ::hgl::vulkan::DebugSnapshotQueue::RegisterPoint(capability);
         }
 #endif
 
@@ -833,7 +833,7 @@ namespace hgl::ecs
                                                   const VkPipelineStageFlags2 stage,
                                                   const VkAccessFlags2 access,
                                                   const VkImageLayout layout,
-                                                  const ::hgl::render::vulkan::SyncImageSubresource &range,
+                                                  const ::hgl::vulkan::SyncImageSubresource &range,
                                                   const bool discard)
     {
         if(!collecting_setup || !texture.IsValid()
@@ -858,14 +858,14 @@ namespace hgl::ecs
                               | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
                               | VK_ACCESS_2_TRANSFER_WRITE_BIT
                               | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0
-                   ? ::hgl::render::vulkan::SyncAccessIntent::Write
-                   : ::hgl::render::vulkan::SyncAccessIntent::Read;
+                   ? ::hgl::vulkan::SyncAccessIntent::Write
+                   : ::hgl::vulkan::SyncAccessIntent::Read;
 
         shadow_texture_uses.Add(use);
         return true;
     }
 
-    bool FramePassScheduler::DeclareShadowBuffer(::hgl::render::vulkan::Buffer *buffer,
+    bool FramePassScheduler::DeclareShadowBuffer(::hgl::vulkan::Buffer *buffer,
                                                  const uint64_t offset,
                                                  const uint64_t size,
                                                  const VkPipelineStageFlags2 stage,
@@ -881,7 +881,7 @@ namespace hgl::ecs
         // 先按生产者身份登记同步条目，再走原生重载（它只做声明、不覆盖身份）。
         EnsureBufferHandle(buffer->GetBuffer(),
                            static_cast<uint64_t>(buffer->GetBufferSize()),
-                           ::hgl::render::vulkan::MakeResourceIdentity(buffer->GetObjectHandle()));
+                           ::hgl::vulkan::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return DeclareShadowBuffer(buffer->GetBuffer(),
                                    static_cast<uint64_t>(buffer->GetBufferSize()),
@@ -927,8 +927,8 @@ namespace hgl::ecs
                               | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
                               | VK_ACCESS_2_TRANSFER_WRITE_BIT
                               | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0
-                   ? ::hgl::render::vulkan::SyncAccessIntent::Write
-                   : ::hgl::render::vulkan::SyncAccessIntent::Read;
+                   ? ::hgl::vulkan::SyncAccessIntent::Write
+                   : ::hgl::vulkan::SyncAccessIntent::Read;
         use.discard = discard;
 
         shadow_buffer_uses.Add(use);
@@ -956,8 +956,8 @@ namespace hgl::ecs
     }
 
     bool FramePassScheduler::AddGraphicsPass(const char *name,
-                                             ::hgl::render::vulkan::IRenderTarget *render_target,
-                                             const ::hgl::render::vulkan::RenderPassOptions &options,
+                                             ::hgl::vulkan::IRenderTarget *render_target,
+                                             const ::hgl::vulkan::RenderPassOptions &options,
                                              PassSetupFn setup,
                                              GraphicsRecordFn record,
                                              void *user_data,
@@ -1041,7 +1041,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool FramePassScheduler::ApplyPassResources(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+    bool FramePassScheduler::ApplyPassResources(::hgl::vulkan::RenderCmdBuffer *cmd,
                                                 const ScheduledPass &pass,
                                                 const uint32_t pass_index)
     {
@@ -1139,7 +1139,7 @@ namespace hgl::ecs
                                             const uint32_t pass_index)
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        if(!::hgl::render::vulkan::SyncTrace::IsEnabled())
+        if(!::hgl::vulkan::SyncTrace::IsEnabled())
             return;
 
         // R7：采集开启时把身份解析器绑定到本调度器（所有者令牌见 AttachSyncTraceIdentity）。
@@ -1147,27 +1147,27 @@ namespace hgl::ecs
         // 时 barrier 身份保持 unknown，绝不复用旧身份或解引用悬空指针。
         AttachSyncTraceIdentity();
 
-        // read_write 角色统一在这里推导一次；::hgl::render::vulkan::SyncTrace 不再重算，避免两处规则漂移。
+        // read_write 角色统一在这里推导一次；::hgl::vulkan::SyncTrace 不再重算，避免两处规则漂移。
         // R9：分类逻辑收敛到 scene::ClassifySyncAccess（VKSyncTrace.h），可直接单测。
         auto make_access = [](const VkAccessFlags2 access) -> uint32_t
         {
-            return ::hgl::render::vulkan::ClassifySyncAccess(access);
+            return ::hgl::vulkan::ClassifySyncAccess(access);
         };
 
         auto emit_texture = [&](const TextureUse &use)
         {
-            const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+            const ::hgl::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
             if(!handle.IsValid())
                 return;
 
-            const ::hgl::render::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
+            const ::hgl::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
 
-            ::hgl::render::vulkan::SyncUseRecord record;
+            ::hgl::vulkan::SyncUseRecord record;
             record.resource_id        = desc ? desc->id : 0u;
             record.generation         = handle.generation;
             record.stage_mask         = use.state.stage;
             record.access_mask        = use.state.access;
-            record.resource_kind      = static_cast<uint32_t>(::hgl::render::vulkan::SyncResourceKind::Image);
+            record.resource_kind      = static_cast<uint32_t>(::hgl::vulkan::SyncResourceKind::Image);
             record.aspect_mask        = use.range.aspect;
             record.base_mip           = use.range.base_mip;
             record.level_count        = use.range.level_count;
@@ -1175,39 +1175,39 @@ namespace hgl::ecs
             record.layer_count        = use.range.layer_count;
             record.layout             = static_cast<uint32_t>(use.state.layout);
             record.read_write         = make_access(use.state.access);
-            record.declaration_source = static_cast<uint32_t>(::hgl::render::vulkan::SyncDeclarationSource::Declared);
+            record.declaration_source = static_cast<uint32_t>(::hgl::vulkan::SyncDeclarationSource::Declared);
             if(!desc)
-                record.flags |= ::hgl::render::vulkan::kSyncEventIdentityUnknown;
+                record.flags |= ::hgl::vulkan::kSyncEventIdentityUnknown;
 
-            ::hgl::render::vulkan::SyncTrace::RecordUse(record);
+            ::hgl::vulkan::SyncTrace::RecordUse(record);
         };
 
         auto emit_buffer = [&](const BufferUse &use)
         {
             uint64_t byte_size = 0;
             buffer_sizes.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer)),byte_size);
-            const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+            const ::hgl::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
             if(!handle.IsValid())
                 return;
 
-            const ::hgl::render::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
+            const ::hgl::vulkan::SyncResourceDesc *desc = sync_registry.Get(handle);
 
-            ::hgl::render::vulkan::SyncUseRecord record;
+            ::hgl::vulkan::SyncUseRecord record;
             record.resource_id        = desc ? desc->id : 0u;
             record.generation         = handle.generation;
             record.offset             = use.offset;
             record.size               = use.size;
             record.stage_mask         = use.stage;
             record.access_mask        = use.access;
-            record.resource_kind      = static_cast<uint32_t>(::hgl::render::vulkan::SyncResourceKind::Buffer);
+            record.resource_kind      = static_cast<uint32_t>(::hgl::vulkan::SyncResourceKind::Buffer);
             record.read_write         = make_access(use.access);
-            record.declaration_source = static_cast<uint32_t>(::hgl::render::vulkan::SyncDeclarationSource::Declared);
+            record.declaration_source = static_cast<uint32_t>(::hgl::vulkan::SyncDeclarationSource::Declared);
             if(!desc)
-                record.flags |= ::hgl::render::vulkan::kSyncEventIdentityUnknown;
+                record.flags |= ::hgl::vulkan::kSyncEventIdentityUnknown;
             if(use.size==VK_WHOLE_SIZE)
-                record.flags |= ::hgl::render::vulkan::kSyncEventWholeSize;
+                record.flags |= ::hgl::vulkan::kSyncEventWholeSize;
 
-            ::hgl::render::vulkan::SyncTrace::RecordUse(record);
+            ::hgl::vulkan::SyncTrace::RecordUse(record);
         };
 
         for(uint32_t i=0;i<pass.texture_use_count;++i)
@@ -1226,7 +1226,7 @@ namespace hgl::ecs
 #endif
     }
 
-    bool FramePassScheduler::ExecutePass(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+    bool FramePassScheduler::ExecutePass(::hgl::vulkan::RenderCmdBuffer *cmd,
                                          const ScheduledPass &pass,
                                          const uint32_t pass_index,
                                          const bool finalize_target)
@@ -1242,8 +1242,8 @@ namespace hgl::ecs
             profile::RenderProfileMetric::PassExecute, profile_pass_context);
 #endif
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::SyncTrace::SetPassIdentity(pass_index,pass.name);
-        ::hgl::render::vulkan::SyncTrace::SetOrigin(::hgl::render::vulkan::SyncBarrierOrigin::Automatic);
+        ::hgl::vulkan::SyncTrace::SetPassIdentity(pass_index,pass.name);
+        ::hgl::vulkan::SyncTrace::SetOrigin(::hgl::vulkan::SyncBarrierOrigin::Automatic);
 
         // S6：先把本 pass 的 use 声明记进 trace，再发 barrier。
         // 顺序决定审计能否把 barrier 归到正确的声明上。
@@ -1253,7 +1253,7 @@ namespace hgl::ecs
         const bool applied = ApplyPassResources(cmd,pass,pass_index);
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::SyncTrace::SetOrigin(::hgl::render::vulkan::SyncBarrierOrigin::Manual);
+        ::hgl::vulkan::SyncTrace::SetOrigin(::hgl::vulkan::SyncBarrierOrigin::Manual);
 #endif
 
         if(!applied)
@@ -1261,7 +1261,7 @@ namespace hgl::ecs
             MLogErrorF(ECSRender,"[FramePassScheduler] Resource transition failed for pass '{}'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::ApplyResourcesFailed;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::SyncTrace::ClearPassIdentity();
+            ::hgl::vulkan::SyncTrace::ClearPassIdentity();
 #endif
             return false;
         }
@@ -1269,14 +1269,14 @@ namespace hgl::ecs
         if(pass.type==PassType::Compute)
         {
 #if ULRE_ENABLE_PROFILING
-            ::hgl::render::vulkan::GpuQueryProfiler *profiler = ::hgl::render::vulkan::GpuQueryProfiler::GetActive();
+            ::hgl::vulkan::GpuQueryProfiler *profiler = ::hgl::vulkan::GpuQueryProfiler::GetActive();
             if(profiler)
                 profiler->PassBegin(*cmd,pass.name,0,0);
 #endif
 
             // P3：compute before_record 边界——资源准备/前置屏障之后、录制回调之前。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::DebugSnapshotGPU::RecordComputeBefore(cmd,pass.name,pass_index);
+            ::hgl::vulkan::DebugSnapshotGPU::RecordComputeBefore(cmd,pass.name,pass_index);
 #endif
 
             const bool record_ok = pass.compute_record && pass.compute_record(cmd,pass.user_data);
@@ -1295,11 +1295,11 @@ namespace hgl::ecs
             {
                 // P2：真实 compute after_record 边界（无活动快照请求时内部 no-op）
 #if ULRE_ENABLE_DEBUG_BRIDGE
-                ::hgl::render::vulkan::DebugSnapshotGPU::RecordComputeAfter(cmd,pass.name,pass_index);
+                ::hgl::vulkan::DebugSnapshotGPU::RecordComputeAfter(cmd,pass.name,pass_index);
 #endif
             }
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::SyncTrace::ClearPassIdentity();
+            ::hgl::vulkan::SyncTrace::ClearPassIdentity();
 #endif
             return record_ok;
         }
@@ -1310,17 +1310,17 @@ namespace hgl::ecs
             MLogErrorF(ECSRender,"[FramePassScheduler] Graphics before-rendering failed for pass '{}'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::BeforeGraphicsRecordFailed;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::SyncTrace::ClearPassIdentity();
+            ::hgl::vulkan::SyncTrace::ClearPassIdentity();
 #endif
             return false;
         }
 
-        ::hgl::render::vulkan::RenderPassOptions options = pass.render_options;
+        ::hgl::vulkan::RenderPassOptions options = pass.render_options;
         options.resources_prepared = true;
 
         // P3：graphics before_rendering 边界——资源准备之后、BeginRendering 之前（scope 之外）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::DebugSnapshotGPU::RecordGraphicsBefore(cmd,pass.name,pass_index);
+        ::hgl::vulkan::DebugSnapshotGPU::RecordGraphicsBefore(cmd,pass.name,pass_index);
 #endif
 
         if(!cmd->BeginRendering(pass.render_target,&options))
@@ -1330,7 +1330,7 @@ namespace hgl::ecs
             MLogErrorF(ECSRender,"[FramePassScheduler] Could not begin graphics pass '{}'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::BeginRenderingFailed;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::SyncTrace::ClearPassIdentity();
+            ::hgl::vulkan::SyncTrace::ClearPassIdentity();
 #endif
             return false;
         }
@@ -1348,13 +1348,13 @@ namespace hgl::ecs
             const uint32_t color_count = pass.render_target->GetColorCount();
             for(uint32_t color=0;color<color_count;++color)
             {
-                ::hgl::render::vulkan::Texture2D *texture = pass.render_target->GetColorTexture(color);
+                ::hgl::vulkan::Texture2D *texture = pass.render_target->GetColorTexture(color);
                 for(int i=0;i<textures.GetCount();++i)
                     if(textures[i].texture==texture)
                         textures[i].state = InitialTextureState(texture->GetImageLayout());
             }
 
-            ::hgl::render::vulkan::Texture2D *depth = pass.render_target->hasDepth()
+            ::hgl::vulkan::Texture2D *depth = pass.render_target->hasDepth()
                                     ? pass.render_target->GetDepthTexture()
                                     : nullptr;
             if(depth)
@@ -1367,7 +1367,7 @@ namespace hgl::ecs
         // （rendering scope 之外）；仅回调成功时记录，失败不得将 after 标成成功。
         if(record_ok)
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            ::hgl::render::vulkan::DebugSnapshotGPU::RecordGraphicsAfter(cmd,pass.name,pass_index);
+            ::hgl::vulkan::DebugSnapshotGPU::RecordGraphicsAfter(cmd,pass.name,pass_index);
 #endif
 
         if(!record_ok)
@@ -1376,7 +1376,7 @@ namespace hgl::ecs
             last_pass_abort_reason = FrameTransactionAbortReason::GraphicsRecordFailed;
         }
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::SyncTrace::ClearPassIdentity();
+        ::hgl::vulkan::SyncTrace::ClearPassIdentity();
 #endif
         return record_ok;
     }
@@ -1529,7 +1529,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool FramePassScheduler::GetAttachmentFrameLayout(::hgl::render::vulkan::Texture2D *texture,
+    bool FramePassScheduler::GetAttachmentFrameLayout(::hgl::vulkan::Texture2D *texture,
                                                       VkImageLayout &layout)
     {
         if(!texture)
@@ -1589,7 +1589,7 @@ namespace hgl::ecs
         return false;
     }
 
-    void FramePassScheduler::NoteBufferFinalLayout(::hgl::render::vulkan::Buffer *buffer,
+    void FramePassScheduler::NoteBufferFinalLayout(::hgl::vulkan::Buffer *buffer,
                                                    const VkPipelineStageFlags2 stage,
                                                    const VkAccessFlags2 access)
     {
@@ -1648,7 +1648,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool FramePassScheduler::DeclareShadowBufferRead(::hgl::render::vulkan::Buffer *buffer,
+    bool FramePassScheduler::DeclareShadowBufferRead(::hgl::vulkan::Buffer *buffer,
                                                      const uint64_t offset,
                                                      const uint64_t size,
                                                      const VkPipelineStageFlags2 stage,
@@ -1663,7 +1663,7 @@ namespace hgl::ecs
         // 同 DeclareShadowBuffer：先按生产者身份登记，再走原生重载做声明。
         EnsureBufferHandle(buffer->GetBuffer(),
                            static_cast<uint64_t>(buffer->GetBufferSize()),
-                           ::hgl::render::vulkan::MakeResourceIdentity(buffer->GetObjectHandle()));
+                           ::hgl::vulkan::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return DeclareShadowBufferRead(buffer->GetBuffer(),
                                        static_cast<uint64_t>(buffer->GetBufferSize()),
@@ -1709,7 +1709,7 @@ namespace hgl::ecs
         use.size = resolved_size;
         use.stage = stage;
         use.access = access;
-        use.intent = ::hgl::render::vulkan::SyncAccessIntent::Read;
+        use.intent = ::hgl::vulkan::SyncAccessIntent::Read;
         use.discard = false;
 
         shadow_buffer_uses.Add(use);
@@ -1728,13 +1728,13 @@ namespace hgl::ecs
         auto_builder.SetRegistry(&sync_registry);
         auto_barrier_pass.Clear();
         auto_attachment_index.Clear();
-        auto_status = ::hgl::render::vulkan::SyncPlanStatus::Ok;
+        auto_status = ::hgl::vulkan::SyncPlanStatus::Ok;
 
         // 1. 显式初态：来自跨帧收尾布局 + 调用方声明的初始布局，绝不读 legacy record.state。
         for(int i=0;i<textures.GetCount();++i)
         {
             const uint32_t index = static_cast<uint32_t>(i);
-            const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureTextureHandle(index);
+            const ::hgl::vulkan::SyncResourceHandle handle = EnsureTextureHandle(index);
 
             if(!handle.IsValid())
                 continue;
@@ -1764,7 +1764,7 @@ namespace hgl::ecs
             if(byte_size==0)
                 continue;
 
-            const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+            const ::hgl::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
             if(!handle.IsValid())
                 continue;
 
@@ -1787,11 +1787,11 @@ namespace hgl::ecs
             for(uint32_t i=0;i<pass.texture_use_count;++i)
             {
                 const TextureUse &use = texture_uses[pass.texture_use_begin+i];
-                const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+                const ::hgl::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
                 if(!handle.IsValid())
                     continue;
 
-                ::hgl::render::vulkan::SyncResourceUse planned;
+                ::hgl::vulkan::SyncResourceUse planned;
                 planned.resource    = handle;
                 planned.pass_index  = p;
                 planned.order       = order++;
@@ -1801,7 +1801,7 @@ namespace hgl::ecs
                 planned.layout      = use.state.layout;
                 planned.image_range = use.range;
                 planned.discard     = use.discard;
-                planned.origin      = ::hgl::render::vulkan::SyncBarrierOrigin::Automatic;
+                planned.origin      = ::hgl::vulkan::SyncBarrierOrigin::Automatic;
 
                 auto_builder.AddUse(planned);
                 use_pass.Add(p);
@@ -1811,11 +1811,11 @@ namespace hgl::ecs
             for(uint32_t i=0;i<pass.shadow_texture_use_count;++i)
             {
                 const TextureUse &use = shadow_texture_uses[pass.shadow_texture_use_begin+i];
-                const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+                const ::hgl::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
                 if(!handle.IsValid())
                     continue;
 
-                ::hgl::render::vulkan::SyncResourceUse planned;
+                ::hgl::vulkan::SyncResourceUse planned;
                 planned.resource    = handle;
                 planned.pass_index  = p;
                 planned.order       = order++;
@@ -1825,7 +1825,7 @@ namespace hgl::ecs
                 planned.layout      = use.state.layout;
                 planned.image_range = use.range;
                 planned.discard     = use.discard;
-                planned.origin      = ::hgl::render::vulkan::SyncBarrierOrigin::Automatic;
+                planned.origin      = ::hgl::vulkan::SyncBarrierOrigin::Automatic;
 
                 auto_builder.AddUse(planned);
                 use_pass.Add(p);
@@ -1842,11 +1842,11 @@ namespace hgl::ecs
                 if(byte_size==0)
                     continue;
 
-                const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+                const ::hgl::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
                 if(!handle.IsValid())
                     continue;
 
-                ::hgl::render::vulkan::SyncResourceUse planned;
+                ::hgl::vulkan::SyncResourceUse planned;
                 planned.resource      = handle;
                 planned.pass_index    = p;
                 planned.order         = order++;
@@ -1856,7 +1856,7 @@ namespace hgl::ecs
                 planned.buffer_offset = use.offset;
                 planned.buffer_size   = use.size;
                 planned.discard       = use.discard;
-                planned.origin        = ::hgl::render::vulkan::SyncBarrierOrigin::Automatic;
+                planned.origin        = ::hgl::vulkan::SyncBarrierOrigin::Automatic;
 
                 auto_builder.AddUse(planned);
                 use_pass.Add(p);
@@ -1864,7 +1864,7 @@ namespace hgl::ecs
         }
         auto_status = auto_builder.Build();
 
-        const ValueArray<::hgl::render::vulkan::SyncPlanBarrier> &barriers = auto_builder.GetBarriers();
+        const ValueArray<::hgl::vulkan::SyncPlanBarrier> &barriers = auto_builder.GetBarriers();
         auto_barrier_pass.Resize(barriers.GetCount());
 
         for(int i=0;i<barriers.GetCount();++i)
@@ -1875,7 +1875,7 @@ namespace hgl::ecs
                                  : 0xFFFFFFFFu;
         }
 
-        return auto_status==::hgl::render::vulkan::SyncPlanStatus::Ok;
+        return auto_status==::hgl::vulkan::SyncPlanStatus::Ok;
     }
 
     /*
@@ -1938,7 +1938,7 @@ namespace hgl::ecs
         return FrameSyncFallbackReason::None;
     }
 
-    bool FramePassScheduler::ApplyAutomaticBarriers(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+    bool FramePassScheduler::ApplyAutomaticBarriers(::hgl::vulkan::RenderCmdBuffer *cmd,
                                                        const uint32_t pass_index)
     {
         // C2 不变量：影子模式（shadow_enabled 且 auto_enabled==false）的产出只用于对照，
@@ -1951,10 +1951,10 @@ namespace hgl::ecs
             return false;
         }
 
-        if(!cmd || auto_status!=::hgl::render::vulkan::SyncPlanStatus::Ok)
+        if(!cmd || auto_status!=::hgl::vulkan::SyncPlanStatus::Ok)
             return false;
 
-        const ValueArray<::hgl::render::vulkan::SyncPlanBarrier> &barriers = auto_builder.GetBarriers();
+        const ValueArray<::hgl::vulkan::SyncPlanBarrier> &barriers = auto_builder.GetBarriers();
 
         ValueArray<VkImageMemoryBarrier2> image_barriers;
         ValueArray<VkBufferMemoryBarrier2> buffer_barriers;
@@ -1962,7 +1962,7 @@ namespace hgl::ecs
 
         for(int i=0;i<barriers.GetCount();++i)
         {
-            const ::hgl::render::vulkan::SyncPlanBarrier &barrier = barriers[i];
+            const ::hgl::vulkan::SyncPlanBarrier &barrier = barriers[i];
 
             if(auto_barrier_pass[i]!=pass_index)
                 continue;
@@ -2032,12 +2032,12 @@ namespace hgl::ecs
     {
         shadow_builder.Reset();
         shadow_builder.SetRegistry(&sync_registry);
-        shadow_status = ::hgl::render::vulkan::SyncPlanStatus::Ok;
+        shadow_status = ::hgl::vulkan::SyncPlanStatus::Ok;
 
         // 1. 初始状态：沿用 legacy 记录里的"上一帧收尾状态"。
         for(int i=0;i<textures.GetCount();++i)
         {
-            const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureTextureHandle(static_cast<uint32_t>(i));
+            const ::hgl::vulkan::SyncResourceHandle handle = EnsureTextureHandle(static_cast<uint32_t>(i));
 
             if(!handle.IsValid())
                 continue;
@@ -2058,7 +2058,7 @@ namespace hgl::ecs
             if(byte_size==0)
                 continue;
 
-            const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureBufferHandle(native,byte_size);
+            const ::hgl::vulkan::SyncResourceHandle handle = EnsureBufferHandle(native,byte_size);
 
             if(!handle.IsValid())
                 continue;
@@ -2076,12 +2076,12 @@ namespace hgl::ecs
             for(uint32_t i=0;i<pass.texture_use_count;++i)
             {
                 const TextureUse &use = texture_uses[pass.texture_use_begin+i];
-                const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+                const ::hgl::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
 
                 if(!handle.IsValid())
                     continue;
 
-                ::hgl::render::vulkan::SyncResourceUse planned;
+                ::hgl::vulkan::SyncResourceUse planned;
                 planned.resource    = handle;
                 planned.pass_index  = p;
                 planned.order       = order++;
@@ -2091,7 +2091,7 @@ namespace hgl::ecs
                 planned.layout      = use.state.layout;
                 planned.image_range = use.range;
                 planned.discard     = use.discard;
-                planned.origin      = ::hgl::render::vulkan::SyncBarrierOrigin::Automatic;
+                planned.origin      = ::hgl::vulkan::SyncBarrierOrigin::Automatic;
                 shadow_builder.AddUse(planned);
             }
 
@@ -2106,12 +2106,12 @@ namespace hgl::ecs
                 if(byte_size==0)
                     continue;
 
-                const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+                const ::hgl::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
 
                 if(!handle.IsValid())
                     continue;
 
-                ::hgl::render::vulkan::SyncResourceUse planned;
+                ::hgl::vulkan::SyncResourceUse planned;
                 planned.resource      = handle;
                 planned.pass_index    = p;
                 planned.order         = order++;
@@ -2120,19 +2120,19 @@ namespace hgl::ecs
                 planned.access        = use.access;
                 planned.buffer_offset = use.offset;
                 planned.buffer_size   = use.size;
-                planned.origin        = ::hgl::render::vulkan::SyncBarrierOrigin::Automatic;
+                planned.origin        = ::hgl::vulkan::SyncBarrierOrigin::Automatic;
                 shadow_builder.AddUse(planned);
             }
 
             for(uint32_t i=0;i<pass.shadow_texture_use_count;++i)
             {
                 const TextureUse &use = shadow_texture_uses[pass.shadow_texture_use_begin+i];
-                const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+                const ::hgl::vulkan::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
 
                 if(!handle.IsValid())
                     continue;
 
-                ::hgl::render::vulkan::SyncResourceUse planned;
+                ::hgl::vulkan::SyncResourceUse planned;
                 planned.resource    = handle;
                 planned.pass_index  = p;
                 planned.order       = order++;
@@ -2142,7 +2142,7 @@ namespace hgl::ecs
                 planned.layout      = use.state.layout;
                 planned.image_range = use.range;
                 planned.discard     = use.discard;
-                planned.origin      = ::hgl::render::vulkan::SyncBarrierOrigin::Automatic;
+                planned.origin      = ::hgl::vulkan::SyncBarrierOrigin::Automatic;
                 shadow_builder.AddUse(planned);
             }
 
@@ -2157,12 +2157,12 @@ namespace hgl::ecs
                 if(byte_size==0)
                     continue;
 
-                const ::hgl::render::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+                const ::hgl::vulkan::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
 
                 if(!handle.IsValid())
                     continue;
 
-                ::hgl::render::vulkan::SyncResourceUse planned;
+                ::hgl::vulkan::SyncResourceUse planned;
                 planned.resource      = handle;
                 planned.pass_index    = p;
                 planned.order         = order++;
@@ -2172,7 +2172,7 @@ namespace hgl::ecs
                 planned.buffer_offset = use.offset;
                 planned.buffer_size   = use.size;
                 planned.discard       = use.discard;
-                planned.origin        = ::hgl::render::vulkan::SyncBarrierOrigin::Automatic;
+                planned.origin        = ::hgl::vulkan::SyncBarrierOrigin::Automatic;
                 shadow_builder.AddUse(planned);
             }
         }
@@ -2181,7 +2181,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool FramePassScheduler::Execute(::hgl::render::vulkan::RenderCmdBuffer *cmd)
+    bool FramePassScheduler::Execute(::hgl::vulkan::RenderCmdBuffer *cmd)
     {
         if(!cmd || !cmd->IsBegin() || collecting_setup)
         {
@@ -2276,13 +2276,13 @@ namespace hgl::ecs
                 const uint32_t color_count = last_pass.render_target->GetColorCount();
                 for(uint32_t color=0;color<color_count;++color)
                 {
-                    ::hgl::render::vulkan::Texture2D *texture = last_pass.render_target->GetColorTexture(color);
+                    ::hgl::vulkan::Texture2D *texture = last_pass.render_target->GetColorTexture(color);
                     for(int i=0;i<textures.GetCount();++i)
                         if(textures[i].texture==texture)
                             textures[i].state = InitialTextureState(texture->GetImageLayout());
                 }
 
-                ::hgl::render::vulkan::Texture2D *depth = last_pass.render_target->hasDepth()
+                ::hgl::vulkan::Texture2D *depth = last_pass.render_target->hasDepth()
                                         ? last_pass.render_target->GetDepthTexture()
                                         : nullptr;
                 if(depth)
@@ -2302,7 +2302,7 @@ namespace hgl::ecs
         // "回退前后状态必须隔离"。跨帧状态只在 auto 模式被消费，legacy 帧回写无害。
         for(int i=0;i<textures.GetCount();++i)
         {
-            ::hgl::render::vulkan::Texture2D *texture = textures[i].texture;
+            ::hgl::vulkan::Texture2D *texture = textures[i].texture;
             if(!texture || !texture->GetImage())
                 continue;
 
@@ -2316,7 +2316,7 @@ namespace hgl::ecs
         {
             const BufferUse &use = shadow_buffer_uses[i];
 
-            if(use.intent==::hgl::render::vulkan::SyncAccessIntent::Read)
+            if(use.intent==::hgl::vulkan::SyncAccessIntent::Read)
                 continue;
 
             NoteBufferFinalLayout(use.buffer,use.stage,use.access);

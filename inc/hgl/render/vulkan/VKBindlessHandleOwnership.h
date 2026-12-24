@@ -4,7 +4,7 @@
 #include<cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * bindless 句柄归属表（rh5-material-runtime）

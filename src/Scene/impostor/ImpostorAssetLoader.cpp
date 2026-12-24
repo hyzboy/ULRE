@@ -428,7 +428,7 @@ namespace hgl::scene::impostor
                 array_name += AnsiString::numberOf(static_cast<int>(channel));
                 array_name += "_";
                 array_name += AnsiString::numberOf(static_cast<int>(g_next_atlas_serial.fetch_add(1u)));
-                ::hgl::render::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(
+                ::hgl::vulkan::Texture2DArray *array = tm->CreateTexture2DArray(
                     array_name, ch->width, ch->height, view_count, PF_RGBA8UN, 1u);
                 if (!array)
                 {
@@ -436,8 +436,8 @@ namespace hgl::scene::impostor
                     error = "cannot create repacked atlas texture array";
                     return false;
                 }
-                ::hgl::render::vulkan::TextureOwner *texture_owner = tm;
-                ::hgl::render::vulkan::BufferAutoDelete<::hgl::render::vulkan::Buffer> staging(
+                ::hgl::vulkan::TextureOwner *texture_owner = tm;
+                ::hgl::vulkan::BufferAutoDelete<::hgl::vulkan::Buffer> staging(
                     tm->CreateTransferSourceBuffer(repacked.GetCount(), repacked.GetData()));
                 RectScope2ui scope;
                 scope.Width = ch->width;
@@ -508,7 +508,7 @@ namespace hgl::scene::impostor
                 }
                 if (!asset->IsReady() || !asset->GetTexture())
                     continue;
-                ::hgl::render::vulkan::Texture2DArray *tex = static_cast<::hgl::render::vulkan::Texture2DArray *>(asset->GetTexture());
+                ::hgl::vulkan::Texture2DArray *tex = static_cast<::hgl::vulkan::Texture2DArray *>(asset->GetTexture());
                 const ImpostorBakedChannel *ch = nullptr;
                 if (!FindBakedChannel(baked, channel, ch) || !ch)
                 {

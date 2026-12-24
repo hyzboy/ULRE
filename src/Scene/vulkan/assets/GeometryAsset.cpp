@@ -14,7 +14,7 @@
 
 namespace hgl::scene
 {
-    GeometryAsset::GeometryAsset(GeometryAssetRegistry *reg,::hgl::render::vulkan::Device *dev,BufferManager *bm)
+    GeometryAsset::GeometryAsset(GeometryAssetRegistry *reg,::hgl::vulkan::Device *dev,BufferManager *bm)
         :registry(reg)
         ,device(dev)
         ,buffer_manager(bm)

@@ -20,7 +20,7 @@ namespace hgl::ecs
         return context->PipelineRegistry().Get("Primitive");
     }
 
-    void PrimitiveOverlayRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::render::vulkan::RenderCmdBuffer* cmdBuffer)
+    void PrimitiveOverlayRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::vulkan::RenderCmdBuffer* cmdBuffer)
     {
         PrimitiveRenderSystem::RenderBatches(context, cmdBuffer, hgl::mtl::RenderLayer::Gizmo);
     }

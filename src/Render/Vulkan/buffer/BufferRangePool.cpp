@@ -18,7 +18,7 @@
 #include <cstring>
 #include <limits>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {
@@ -1207,4 +1207,4 @@ namespace hgl::render::vulkan
         core_->FillStatsLocked();
         return core_->stats;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

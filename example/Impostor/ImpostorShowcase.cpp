@@ -81,7 +81,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
@@ -538,13 +538,13 @@ private:
         if (!forest_baked_ && buffer_manager)
         {
             matrix_buffer = buffer_manager->CreateDeviceBuffer(
-                ::hgl::render::vulkan::ObjectNameBuilder("ImpostorShowcase.ForestMatrices"),
-                ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
-                    | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress
-                    | ::hgl::render::vulkan::BufferUsageFlagBits::eTransferDst,
+                ::hgl::vulkan::ObjectNameBuilder("ImpostorShowcase.ForestMatrices"),
+                ::hgl::vulkan::BufferUsageFlagBits::eStorageBuffer
+                    | ::hgl::vulkan::BufferUsageFlagBits::eShaderDeviceAddress
+                    | ::hgl::vulkan::BufferUsageFlagBits::eTransferDst,
                 VkDeviceSize(matrices.GetCount()) * sizeof(math::Matrix4f),
-                nullptr, ::hgl::render::vulkan::BufferAllocPolicy::Auto,
-                ::hgl::render::vulkan::SharingMode::Exclusive);
+                nullptr, ::hgl::vulkan::BufferAllocPolicy::Auto,
+                ::hgl::vulkan::SharingMode::Exclusive);
             if (!matrix_buffer.IsValid())
             {
                 forest_batch_failed_ = true;

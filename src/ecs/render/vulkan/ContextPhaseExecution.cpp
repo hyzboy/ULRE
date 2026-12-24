@@ -20,7 +20,7 @@ namespace hgl::ecs
             float delta_time = 0.0f;
         };
 
-        bool RecordPhaseGraph(::hgl::render::vulkan::RenderCmdBuffer *,void *user_data)
+        bool RecordPhaseGraph(::hgl::vulkan::RenderCmdBuffer *,void *user_data)
         {
             auto *record = static_cast<PhaseGraphRecordContext *>(user_data);
             if(!record || !record->context || !record->graph)

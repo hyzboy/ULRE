@@ -140,7 +140,7 @@ namespace hgl::ecs
         bool ResolveRuntimePipelineForPrimitive(Entity *primitive_comp,
                                                 MaterialRuntimeSlot &slot,
                                                 bool shadow_pass,
-                                                ::hgl::render::vulkan::RenderPass *render_pass);
+                                                ::hgl::vulkan::RenderPass *render_pass);
 
         // D9：阴影 pass 跳过/失败路径的统一收敛入口。
         // 推进该实例 slot 的 shadow_retry_frames（A4 起归**每实例侧**；A3 曾记在共享变体
@@ -196,15 +196,15 @@ namespace hgl::ecs
         bool PreparePrimitiveSnapshot(
             EntityID source_entity_id,
             const ::hgl::mtl::OrientationMode *orientation_override,
-            ::hgl::render::vulkan::RenderPass *forward_render_pass,
-            ::hgl::render::vulkan::RenderPass *shadow_render_pass,
+            ::hgl::vulkan::RenderPass *forward_render_pass,
+            ::hgl::vulkan::RenderPass *shadow_render_pass,
             PreparedPrimitiveRenderSnapshot &out_snapshot);
 
         bool EnsurePrimitiveSnapshotPass(
             PreparedPrimitiveRenderSnapshot &snapshot,
             const ::hgl::mtl::OrientationMode *orientation_override,
             bool shadow_pass,
-            ::hgl::render::vulkan::RenderPass *render_pass);
+            ::hgl::vulkan::RenderPass *render_pass);
 
         void ReleasePrimitiveSnapshot(PreparedPrimitiveRenderSnapshot &snapshot);
 

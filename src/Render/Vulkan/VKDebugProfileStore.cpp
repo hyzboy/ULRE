@@ -2,7 +2,7 @@
 #include<hgl/core/ProfileFrameStore.h>
 #include<hgl/sync/Mutex.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {

@@ -27,9 +27,9 @@ namespace hgl::ecs
         uint32_t GetIndexTableCount() const { return index_table_count_; }
         uint32_t GetIndexRangeBytes() const { return index_range_bytes_; }
         uint32_t GetFrameEpoch() const { return frame_epoch_; }
-        ::hgl::render::vulkan::ResourceIdentity GetIndexIdentity() const;
-        ::hgl::render::vulkan::ResourceIdentity GetIndexPhysicalIdentity() const;
-        ::hgl::render::vulkan::ResourceIdentity GetMatrixIdentity() const { return matrix_identity_; }
+        ::hgl::vulkan::ResourceIdentity GetIndexIdentity() const;
+        ::hgl::vulkan::ResourceIdentity GetIndexPhysicalIdentity() const;
+        ::hgl::vulkan::ResourceIdentity GetMatrixIdentity() const { return matrix_identity_; }
         uint64_t GetMatrixAddress() const { return matrix_address_; }
 
         /// Row stored at an absolute index in [0, index_table_count).
@@ -41,13 +41,13 @@ namespace hgl::ecs
         /// Returns false with outputs zeroed on any stale/invalid/refused condition;
         /// callers must refuse the draw rather than reuse a previous frame slot.
         bool BindForRecord(ECSContext &world,
-                           ::hgl::render::vulkan::RenderCmdBuffer *cmd,
+                           ::hgl::vulkan::RenderCmdBuffer *cmd,
                            uint64_t &out_matrix_addr,
                            uint64_t &out_index_addr) const;
 
     private:
         friend bool ResolveTransformReadBinding(ECSContext &world,
-                                                ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                                ::hgl::vulkan::BufferRangePool &index_pool,
                                                 const TransformID *handles,
                                                 uint32_t handle_count,
                                                 uint32_t first_instance,
@@ -55,16 +55,16 @@ namespace hgl::ecs
                                                 TransformReadBinding &out,
                                                 AnsiString &out_reason);
         friend bool ResolveIdentityTransformReadBinding(ECSContext &world,
-                                                        ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                                        ::hgl::vulkan::BufferRangePool &index_pool,
                                                         uint32_t instance_count,
                                                         TransformReadBinding &out,
                                                         AnsiString &out_reason);
 
-        ::hgl::render::vulkan::BufferRangeHandle index_range_;
+        ::hgl::vulkan::BufferRangeHandle index_range_;
         ValueArray<TransformID> handles_;
         ValueArray<uint32_t> handle_generations_;
         ValueArray<uint32_t> rows_;
-        ::hgl::render::vulkan::ResourceIdentity matrix_identity_{};
+        ::hgl::vulkan::ResourceIdentity matrix_identity_{};
         uint64_t matrix_address_ = 0;
         uint64_t matrix_bytes_ = 0;
         uint32_t frame_epoch_ = 0;
@@ -86,7 +86,7 @@ namespace hgl::ecs
     /// before the supplied handles are filled with row 0 so the GPU table covers
     /// [0, first_instance + handle_count), matching gl_InstanceIndex.
     bool ResolveTransformReadBinding(ECSContext &world,
-                                     ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                     ::hgl::vulkan::BufferRangePool &index_pool,
                                      const TransformID *handles,
                                      uint32_t handle_count,
                                      uint32_t first_instance,
@@ -95,7 +95,7 @@ namespace hgl::ecs
                                      AnsiString &out_reason);
 
     bool ResolveIdentityTransformReadBinding(ECSContext &world,
-                                             ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                             ::hgl::vulkan::BufferRangePool &index_pool,
                                              uint32_t instance_count,
                                              TransformReadBinding &out,
                                              AnsiString &out_reason);

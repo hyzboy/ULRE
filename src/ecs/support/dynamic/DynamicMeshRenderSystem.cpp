@@ -35,7 +35,7 @@ namespace hgl::ecs
         return context ? context->PipelineRegistry().Get(DynamicMeshRenderPipeline::kName) : nullptr;
     }
 
-    void DynamicMeshRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::render::vulkan::RenderCmdBuffer *cmd)
+    void DynamicMeshRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::vulkan::RenderCmdBuffer *cmd)
     {
         if(pipeline && cmd)
             pipeline->Render(cmd);

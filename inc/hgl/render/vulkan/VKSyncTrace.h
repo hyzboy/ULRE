@@ -20,7 +20,7 @@
 #include<hgl/sync/Atomic.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     enum class SyncBarrierOrigin : uint8_t
     {
@@ -380,6 +380,6 @@ namespace hgl::render::vulkan
         /// 简短统计行，用于日志；不产生 JSON。
         static AnsiString GetSummary();
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

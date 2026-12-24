@@ -235,8 +235,8 @@ int main()
     scene::GraphicsContext *gc = app.GetECSContext()
         ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
     scene::TextureManager *tm = gc ? gc->GetTextureManager() : nullptr;
-    ::hgl::render::vulkan::BindlessTextureManager *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
-    ::hgl::render::vulkan::Device *device = app.GetDevice();
+    ::hgl::vulkan::BindlessTextureManager *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
+    ::hgl::vulkan::Device *device = app.GetDevice();
     const VkDevice dev = device ? device->GetDevice() : VK_NULL_HANDLE;
     const VkQueue queue = device ? device->GetGraphicsQueue() : VK_NULL_HANDLE;
     ok = Check(tm && bindless && device && dev && queue, "graphics context unavailable") && ok;
@@ -248,22 +248,22 @@ int main()
     auto make_array = [&](const AnsiString &name, VkFormat fmt, const ValueArray<float> &values,
                           uint32_t components) -> uint32_t
     {
-        ::hgl::render::vulkan::Texture2DArray *tex = tm->CreateTexture2DArray(name, kW, kH, 1u, fmt, 1u);
+        ::hgl::vulkan::Texture2DArray *tex = tm->CreateTexture2DArray(name, kW, kH, 1u, fmt, 1u);
         if (!tex)
             return 0u;
         const VkDeviceSize bytes = VkDeviceSize(values.GetCount()) * sizeof(float);
-        ::hgl::render::vulkan::Buffer *upload = device->CreateSSBO(name + ".Upload", bytes,
+        ::hgl::vulkan::Buffer *upload = device->CreateSSBO(name + ".Upload", bytes,
                                                 const_cast<float *>(values.GetData()),
-                                                ::hgl::render::vulkan::BufferAllocPolicy::Auto,
-                                                ::hgl::render::vulkan::SharingMode::Exclusive,
-                                                ::hgl::render::vulkan::BufferUpdateClass::Default);
+                                                ::hgl::vulkan::BufferAllocPolicy::Auto,
+                                                ::hgl::vulkan::SharingMode::Exclusive,
+                                                ::hgl::vulkan::BufferUpdateClass::Default);
         if (!upload)
             return 0u;
-        RectScope2ui scope;
+        hgl::math::RectScope2ui scope;
         scope.Width = kW;
         scope.Height = kH;
         const bool uploaded = tm->ChangeTexture2DArray(tex, upload, scope, 0u, 1u);
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload);
         if (!uploaded)
             return 0u;
         tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -478,15 +478,15 @@ int main()
                                               readback, readback_mem, &mapped), "readback buffer") && ok;
     }
 
-    ::hgl::render::vulkan::Texture2D *result_tex = nullptr;
+    ::hgl::vulkan::Texture2D *result_tex = nullptr;
     VkFramebuffer fb = VK_NULL_HANDLE;
     if (ok)
     {
-        ::hgl::render::vulkan::TextureCreateInfo *tci = new ::hgl::render::vulkan::TextureCreateInfo(PF_RGBA32F);
+        ::hgl::vulkan::TextureCreateInfo *tci = new ::hgl::vulkan::TextureCreateInfo(PF_RGBA32F);
         tci->extent = { kW, kRows, 1u };
         tci->usage = VkImageUsageFlags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         tci->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-        tci->tiling = ::hgl::render::vulkan::ImageTiling::Optimal;
+        tci->tiling = ::hgl::vulkan::ImageTiling::Optimal;
         tci->image_layout = VK_IMAGE_LAYOUT_UNDEFINED;
         tci->origin_mipmaps = 1u;
         tci->target_mipmaps = 1u;

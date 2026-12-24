@@ -98,7 +98,7 @@ namespace hgl::ecs
         WorldRenderData(const WorldRenderData &) = delete;
         WorldRenderData &operator=(const WorldRenderData &) = delete;
 
-        bool InitializeDeviceResources(::hgl::render::vulkan::Device *device, const AnsiString &world_name);
+        bool InitializeDeviceResources(::hgl::vulkan::Device *device, const AnsiString &world_name);
 
         bool Clear();
         void DestroyEntityData(EntityID id);
@@ -150,7 +150,7 @@ namespace hgl::ecs
         void NotifyModelTemplateChanged() const;
 
         scene::GraphicsContext *GetGraphicsContext();
-        ::hgl::render::vulkan::IRenderTarget *GetRenderTarget();
+        ::hgl::vulkan::IRenderTarget *GetRenderTarget();
         scene::TextureManager *GetTextureManager();
         uint64_t GetRenderSubmissionSerial() const;
         bool IsGPUQuiescent() const;
@@ -244,7 +244,7 @@ namespace hgl::ecs
          */
         uint32_t CollectRetiredSSBORowPools(uint32_t max_rows = UINT32_MAX);
 
-        // owner 域限制：注册表域排期的行以 `retire_gate` 为 owner（见 `::hgl::render::vulkan::ActiveRowPool` 的
+        // owner 域限制：注册表域排期的行以 `retire_gate` 为 owner（见 `::hgl::vulkan::ActiveRowPool` 的
         // PendingRelease.owner），只有同 owner 的收割能放行。以世界身份为 owner 排期的行
         // （模板域 `RetireModelTemplate`）由 `ModelTemplateMaterialTable` 自己收，本泵不收。
         // 自定义数据行走注册表域排期（`RetireCustomDataRow` ⇒ owner = `retire_gate`），因此

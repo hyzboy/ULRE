@@ -3,7 +3,7 @@
 
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 struct TextureCreateInfo
 {
     VkImageViewType     type;
@@ -426,6 +426,6 @@ public:
         image_layout=tci->image_layout;
     }
 };//struct TextureData
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

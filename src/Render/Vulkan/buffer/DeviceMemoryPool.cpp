@@ -5,7 +5,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     struct DeviceMemoryPool::Bucket
     {
@@ -458,4 +458,4 @@ namespace hgl::render::vulkan
 
         buckets.Clear();
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

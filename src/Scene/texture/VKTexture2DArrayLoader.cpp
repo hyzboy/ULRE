@@ -31,13 +31,13 @@ namespace hgl::scene{
  * @param source_name CN: 仅用于日志的来源名(文件路径或空)。 EN: Source name used only in logs (path or empty).
  */
 static bool CommitTexture2DLayer(TextureManager *tm,
-                                 ::hgl::render::vulkan::Texture2DArray *ta,
+                                 ::hgl::vulkan::Texture2DArray *ta,
                                  const uint32 layer,
-                                 VkTextureLoader<::hgl::render::vulkan::Texture2D,Texture2DLoader> &loader,
+                                 VkTextureLoader<::hgl::vulkan::Texture2D,Texture2DLoader> &loader,
                                  const OSString &source_name,
                                  const TextureArrayMipPolicy policy)
 {
-    ::hgl::render::vulkan::Buffer *buf=loader.GetBuffer();
+    ::hgl::vulkan::Buffer *buf=loader.GetBuffer();
 
     if(!buf)
         return(false);
@@ -45,7 +45,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
     const TextureFileHeader &file_header=loader.GetFileHeader();
     const VkFormat file_format=loader.GetTextureFormat();
 
-    const char *file_format_name=::hgl::render::vulkan::GetVulkanFormatName(file_format)?::hgl::render::vulkan::GetVulkanFormatName(file_format):"unknown";
+    const char *file_format_name=::hgl::vulkan::GetVulkanFormatName(file_format)?::hgl::vulkan::GetVulkanFormatName(file_format):"unknown";
     const U8String source_u8=source_name.IsEmpty()
                             ?U8String((const u8char *)u8"<memory>")
                             :to_u8(source_name.c_str(),source_name.Length());
@@ -93,13 +93,13 @@ static bool CommitTexture2DLayer(TextureManager *tm,
     return tm->GenerateTexture2DArrayMipmaps(ta,layer);
 }
 
-bool LoadTexture2DLayerFromFile(TextureManager *tm,::hgl::render::vulkan::Texture2DArray *ta,const uint32 layer,const OSString &filename,const TextureArrayMipPolicy policy)
+bool LoadTexture2DLayerFromFile(TextureManager *tm,::hgl::vulkan::Texture2DArray *ta,const uint32 layer,const OSString &filename,const TextureArrayMipPolicy policy)
 {
     if(!tm||!ta||filename.IsEmpty())
         return(false);
 
     //注：依然是Texture2D，则非Texture2DArray。因为这里LOAD的是2D纹理，并不是2DArray纹理
-    VkTextureLoader<::hgl::render::vulkan::Texture2D,Texture2DLoader> loader(tm,false);
+    VkTextureLoader<::hgl::vulkan::Texture2D,Texture2DLoader> loader(tm,false);
 
     if(!loader.Load(filename))
         return(false);
@@ -114,12 +114,12 @@ bool LoadTexture2DLayerFromFile(TextureManager *tm,::hgl::render::vulkan::Textur
  *          EN: Shares extent/format validation and the mip policy with the file variant;
  *              only the data source differs (a memory stream).
  */
-bool LoadTexture2DLayerFromMemory(TextureManager *tm,::hgl::render::vulkan::Texture2DArray *ta,const uint32 layer,const void *data,int64 size,const OSString &source_name)
+bool LoadTexture2DLayerFromMemory(TextureManager *tm,::hgl::vulkan::Texture2DArray *ta,const uint32 layer,const void *data,int64 size,const OSString &source_name)
 {
     if(!tm||!ta||!data||size<=0)
         return(false);
 
-    VkTextureLoader<::hgl::render::vulkan::Texture2D,Texture2DLoader> loader(tm,false);
+    VkTextureLoader<::hgl::vulkan::Texture2D,Texture2DLoader> loader(tm,false);
 
     io::MemoryInputStream stream(const_cast<void *>(data),(int64)size);
 
@@ -129,8 +129,8 @@ bool LoadTexture2DLayerFromMemory(TextureManager *tm,::hgl::render::vulkan::Text
     return CommitTexture2DLayer(tm,ta,layer,loader,source_name,TextureArrayMipPolicy::Source);
 }
 
-static ::hgl::render::vulkan::TextureCreateInfo *MakeArrayLayerCreateInfo(TextureManager *tm,
-                                                       ::hgl::render::vulkan::Texture2DArray *array,
+static ::hgl::vulkan::TextureCreateInfo *MakeArrayLayerCreateInfo(TextureManager *tm,
+                                                       ::hgl::vulkan::Texture2DArray *array,
                                                        const TextureFileHeader &header,
                                                        const VkFormat format,
                                                        const uint32 zero_bytes,
@@ -162,7 +162,7 @@ static ::hgl::render::vulkan::TextureCreateInfo *MakeArrayLayerCreateInfo(Textur
     const U8String texture_name=source_name.IsEmpty()
         ? U8String((const u8char *)u8"Texture2DArray")
         : to_u8(source_name.c_str(),source_name.Length());
-    ::hgl::render::vulkan::TextureCreateInfo *tci=new ::hgl::render::vulkan::TextureCreateInfo(array->GetFormat(),texture_name);
+    ::hgl::vulkan::TextureCreateInfo *tci=new ::hgl::vulkan::TextureCreateInfo(array->GetFormat(),texture_name);
     tci->extent=VkExtent3D{layout.width,layout.height,1};
     tci->mipmap_zero_total_bytes=zero_bytes;
 
@@ -170,7 +170,7 @@ static ::hgl::render::vulkan::TextureCreateInfo *MakeArrayLayerCreateInfo(Textur
     {
         tci->origin_mipmaps=1;
         tci->target_mipmaps=layout.mipmaps;
-        tci->usage |= ::hgl::render::vulkan::ImageUsageFlagBits::eTransferSrc;
+        tci->usage |= ::hgl::vulkan::ImageUsageFlagBits::eTransferSrc;
         out_upload_bytes=zero_bytes;
     }
     else
@@ -184,11 +184,11 @@ static ::hgl::render::vulkan::TextureCreateInfo *MakeArrayLayerCreateInfo(Textur
 }
 
 uint64 CreateTexture2DArrayLayerFromStagingAsync(TextureManager *tm,
-                                                 ::hgl::render::vulkan::Texture2DArray *array,
+                                                 ::hgl::vulkan::Texture2DArray *array,
                                                  uint32 layer,
                                                  const void *bytes,
                                                  int64 size,
-                                                 ::hgl::render::vulkan::Buffer *staging,
+                                                 ::hgl::vulkan::Buffer *staging,
                                                  TextureArrayMipPolicy policy,
                                                  UploadPriority priority,
                                                  void (*callback)(GpuUploadTask *,void *),
@@ -211,7 +211,7 @@ uint64 CreateTexture2DArrayLayerFromStagingAsync(TextureManager *tm,
         return 0;
 
     uint32 upload_bytes=0;
-    ::hgl::render::vulkan::TextureCreateInfo *tci=MakeArrayLayerCreateInfo(tm,array,header,format,zero_bytes,policy,
+    ::hgl::vulkan::TextureCreateInfo *tci=MakeArrayLayerCreateInfo(tm,array,header,format,zero_bytes,policy,
                                                         source_name,upload_bytes);
     if(!tci)
         return 0;
@@ -225,7 +225,7 @@ uint64 CreateTexture2DArrayLayerFromStagingAsync(TextureManager *tm,
 }
 
 uint64 CreateTexture2DArrayLayerFromMemoryAsync(TextureManager *tm,
-                                                ::hgl::render::vulkan::Texture2DArray *array,
+                                                ::hgl::vulkan::Texture2DArray *array,
                                                 uint32 layer,
                                                 const void *data,
                                                 int64 size,
@@ -245,7 +245,7 @@ uint64 CreateTexture2DArrayLayerFromMemoryAsync(TextureManager *tm,
         return 0;
 
     uint32 upload_bytes=0;
-    ::hgl::render::vulkan::TextureCreateInfo *tci=MakeArrayLayerCreateInfo(tm,array,header,format,zero_bytes,policy,
+    ::hgl::vulkan::TextureCreateInfo *tci=MakeArrayLayerCreateInfo(tm,array,header,format,zero_bytes,policy,
                                                         source_name,upload_bytes);
     if(!tci)
         return 0;
@@ -256,7 +256,7 @@ uint64 CreateTexture2DArrayLayerFromMemoryAsync(TextureManager *tm,
         return 0;
     }
 
-    ::hgl::render::vulkan::Buffer *staging=tm->CreateTransferSourceBuffer(upload_bytes);
+    ::hgl::vulkan::Buffer *staging=tm->CreateTransferSourceBuffer(upload_bytes);
     if(!staging)
     {
         delete tci;
@@ -266,7 +266,7 @@ uint64 CreateTexture2DArrayLayerFromMemoryAsync(TextureManager *tm,
     void *dst=staging->Map();
     if(!dst)
     {
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(staging);
         delete tci;
         return 0;
     }

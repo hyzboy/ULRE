@@ -7,7 +7,7 @@ namespace hgl::profile
     class ProfileFrameStore;
 }
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     void SetDebugBridgeProfileFrameStore(const ::hgl::profile::ProfileFrameStore *store);
     void RegisterDebugBridgeProfileFrameStore(const ::hgl::profile::ProfileFrameStore *store);

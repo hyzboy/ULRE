@@ -46,7 +46,7 @@
 #include <hgl/render/vulkan/Queue.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class DeviceQueueCompletionOracle final : public SubmissionCompletionOracle
     {
@@ -336,6 +336,6 @@ namespace hgl::render::vulkan
             return single.Query(token);
         }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

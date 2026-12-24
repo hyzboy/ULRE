@@ -35,7 +35,7 @@
 #include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -44,7 +44,7 @@ using hgl::test::StopThreadOrExit;
 using hgl::test::WaitThreadOrExit;
 using namespace hgl::scene;
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /// 借用 `Device` 的友元声明取得私有构造；只存在于测试编译单元。
     struct VulkanDeviceTestAccess

@@ -2,7 +2,7 @@
 
 #include <hgl/type/DataType.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     constexpr uint32_t kQueryFrameSlots = 8;
     constexpr uint32_t kQueryPassesPerFrame = 32;

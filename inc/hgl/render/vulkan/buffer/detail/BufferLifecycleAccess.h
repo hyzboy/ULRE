@@ -24,7 +24,7 @@
 #include <hgl/render/vulkan/buffer/BufferOwner.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     struct BufferLifecycleAccess
     {
@@ -81,6 +81,6 @@ namespace hgl::render::vulkan
             return result;
         }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

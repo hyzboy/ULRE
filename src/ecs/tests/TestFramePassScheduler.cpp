@@ -2,13 +2,13 @@
 #include<hgl/render/vulkan/VKSyncTrace.h>
 #include<hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
-    using hgl::render::vulkan::IsUsableResourceIdentity;
-    using hgl::render::vulkan::ResourceIdentity;
-    using hgl::render::vulkan::SameResourceIdentity;
+    using hgl::vulkan::IsUsableResourceIdentity;
+    using hgl::vulkan::ResourceIdentity;
+    using hgl::vulkan::SameResourceIdentity;
 
     bool Check(const bool condition,const char *message)
     {
@@ -71,7 +71,7 @@ namespace
                                              VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     }
 
-    bool R4ProbeRecord(hgl::render::vulkan::RenderCmdBuffer *, void *)
+    bool R4ProbeRecord(hgl::vulkan::RenderCmdBuffer *, void *)
     {
         return true;
     }
@@ -464,10 +464,10 @@ int main()
     // ── R7：trace 身份解析器所有者生命周期（世界切换/析构不得悬空或串身份）──
     // B 先创建（存活最久）、A 后创建（先析构），覆盖「A 绑定→B 覆盖→A 销毁→B 继续→B 销毁」。
     {
-        using hgl::render::vulkan::SyncTrace;
-        using hgl::render::vulkan::SyncTraceReadLease;
-        using hgl::render::vulkan::SyncTraceFrame;
-        using hgl::render::vulkan::kSyncEventIdentityUnknown;
+        using hgl::vulkan::SyncTrace;
+        using hgl::vulkan::SyncTraceReadLease;
+        using hgl::vulkan::SyncTraceFrame;
+        using hgl::vulkan::kSyncEventIdentityUnknown;
 
         const uint64_t world    = 0x5151ull;
         const uint64_t native_a = 0xA0ull;
@@ -678,13 +678,13 @@ int main()
         hgl::ResourceHandle<hgl::BufferObjectTag>::SlotRef slot_a{};
         slot_a.index = 3u;
         slot_a.generation = 1u;
-        const hgl::render::vulkan::ResourceIdentity authority_a = hgl::render::vulkan::ResourceIdentity::Of(
+        const hgl::vulkan::ResourceIdentity authority_a = hgl::vulkan::ResourceIdentity::Of(
             hgl::ResourceHandle<hgl::BufferObjectTag>::Make(authority_domain,slot_a));
 
         hgl::ResourceHandle<hgl::BufferObjectTag>::SlotRef slot_b{};
         slot_b.index = 3u;
         slot_b.generation = 2u;
-        const hgl::render::vulkan::ResourceIdentity authority_b = hgl::render::vulkan::ResourceIdentity::Of(
+        const hgl::vulkan::ResourceIdentity authority_b = hgl::vulkan::ResourceIdentity::Of(
             hgl::ResourceHandle<hgl::BufferObjectTag>::Make(authority_domain,slot_b));
 
         if(!Check(authority_domain != 0u

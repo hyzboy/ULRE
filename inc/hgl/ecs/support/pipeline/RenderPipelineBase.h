@@ -40,11 +40,11 @@ namespace hgl::ecs
 
         /// RenderDrawSubmit phase: record GPU draw commands for all batches
         /// @param cmd: render command buffer (inside open render pass)
-        virtual void Render(::hgl::render::vulkan::RenderCmdBuffer* cmd) = 0;
+        virtual void Render(::hgl::vulkan::RenderCmdBuffer* cmd) = 0;
 
         /// Fail-able draw record entry for managed passes. Pipelines that cannot
         /// close a promised GPU draw return false and abort the frame transaction.
-        virtual bool RenderChecked(::hgl::render::vulkan::RenderCmdBuffer* cmd) { Render(cmd); return true; }
+        virtual bool RenderChecked(::hgl::vulkan::RenderCmdBuffer* cmd) { Render(cmd); return true; }
 
         /// Shutdown and cleanup thread-local resources
         virtual void Shutdown() {}

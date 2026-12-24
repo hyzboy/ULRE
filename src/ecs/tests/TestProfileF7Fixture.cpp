@@ -25,7 +25,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 namespace hp = hgl::profile;
 
 namespace hgl::ecs

@@ -93,7 +93,7 @@ namespace hgl::ecs
         uint64_t topology_generation = 0u;
         uint64_t lease_id = 0u;
         uint32_t lease_generation = 0u;
-        ::hgl::render::vulkan::GpuSubmissionToken producer_completion{};
+        ::hgl::vulkan::GpuSubmissionToken producer_completion{};
         ::hgl::scene::ManagedDeviceMatrixPublication publication{};
 
         bool IsDeclared() const
@@ -152,7 +152,7 @@ namespace hgl::ecs
         /// 受管借用契约：显式声明后优先于旧裸指针来源，二者同时声明为非法。
         GPUModelBatchMatrixSource device_source;
         /// 旧兼容入口：调用方保证缓冲寿命，不提供代际/退休保护；新代码使用 device_source。
-        ::hgl::render::vulkan::Buffer *device_matrices = nullptr;
+        ::hgl::vulkan::Buffer *device_matrices = nullptr;
         uint32_t device_instance_count = 0;   ///< 旧裸指针来源的实例数
 
         // ── 预留插槽(空壳,字段即 ABI,后续阶段接消费者)───────────────────

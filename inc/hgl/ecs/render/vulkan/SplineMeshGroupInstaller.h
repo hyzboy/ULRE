@@ -2,7 +2,7 @@
 
 namespace hgl
 {
-    namespace render::vulkan
+    namespace vulkan
     {
         class IRenderTarget;
     }
@@ -11,6 +11,6 @@ namespace hgl
     {
         class ECSContext;
 
-        bool InstallSplineMeshGroup(ECSContext *ctx, render::vulkan::IRenderTarget *default_rt);
+        bool InstallSplineMeshGroup(ECSContext *ctx, vulkan::IRenderTarget *default_rt);
     }
 }

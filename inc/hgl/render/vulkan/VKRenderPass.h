@@ -16,7 +16,7 @@
 
 namespace hgl::mtl { struct ResolvedMaterialRenderState; struct MaterialPipelineConfig; }
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 using VkFormatList=ValueArray<VkFormat>;
 /**
@@ -281,6 +281,6 @@ public:
                              const ShaderStageCreateInfoList &ssci,
                              VkPipelineLayout layout);
 };//class RenderPass
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

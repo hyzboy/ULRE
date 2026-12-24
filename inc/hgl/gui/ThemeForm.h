@@ -16,16 +16,16 @@ namespace hgl
 
             Form *form;
 
-            ::hgl::render::vulkan::OffscreenRenderTarget *render_target;
-            ::hgl::render::vulkan::RenderCmdBuffer *cmd_buf;
+            ::hgl::vulkan::OffscreenRenderTarget *render_target;
+            ::hgl::vulkan::RenderCmdBuffer *cmd_buf;
 
         public:
 
-            ThemeForm(Form *,::hgl::render::vulkan::OffscreenRenderTarget *,::hgl::render::vulkan::RenderCmdBuffer *);
+            ThemeForm(Form *,::hgl::vulkan::OffscreenRenderTarget *,::hgl::vulkan::RenderCmdBuffer *);
             virtual ~ThemeForm();
 
-                    ::hgl::render::vulkan::OffscreenRenderTarget *  GetRenderTarget(){return render_target;}
-                    bool            SetRenderTarget(::hgl::render::vulkan::OffscreenRenderTarget *);
+                    ::hgl::vulkan::OffscreenRenderTarget *  GetRenderTarget(){return render_target;}
+                    bool            SetRenderTarget(::hgl::vulkan::OffscreenRenderTarget *);
 
                     void            Resize(uint w,uint h);
 

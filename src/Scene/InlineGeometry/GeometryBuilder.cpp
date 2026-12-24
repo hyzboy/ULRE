@@ -10,7 +10,7 @@ namespace hgl::scene::inline_geometry
             return;
 
         // 绑定 TypedArrayView 到 VertexAttribBuffer
-        ::hgl::render::vulkan::VertexAttribBuffer *vab;
+        ::hgl::vulkan::VertexAttribBuffer *vab;
         const int32_t vertex_offset = pc->GetVertexOffset();
         const uint32_t vertex_count = pc->GetVertexCount();
 

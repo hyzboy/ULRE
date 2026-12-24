@@ -15,27 +15,27 @@ namespace hgl::scene
 
     class ShaderProgramLinkCache
     {
-        UnorderedMap<AnsiString, ::hgl::render::vulkan::ShaderProgram *> programs;
+        UnorderedMap<AnsiString, ::hgl::vulkan::ShaderProgram *> programs;
 
     public:
-        ::hgl::render::vulkan::ShaderProgram *Find(const ::hgl::mtl::ShaderProgramKey &key) const
+        ::hgl::vulkan::ShaderProgram *Find(const ::hgl::mtl::ShaderProgramKey &key) const
         {
             return FindName(key.ToString());
         }
 
-        ::hgl::render::vulkan::ShaderProgram *FindName(const AnsiString &name) const
+        ::hgl::vulkan::ShaderProgram *FindName(const AnsiString &name) const
         {
-            ::hgl::render::vulkan::ShaderProgram *program = nullptr;
+            ::hgl::vulkan::ShaderProgram *program = nullptr;
             programs.Get(name, program);
             return program;
         }
 
-        bool Add(const ::hgl::mtl::ShaderProgramKey &key, ::hgl::render::vulkan::ShaderProgram *program)
+        bool Add(const ::hgl::mtl::ShaderProgramKey &key, ::hgl::vulkan::ShaderProgram *program)
         {
             return AddName(key.ToString(), program);
         }
 
-        bool AddName(const AnsiString &name, ::hgl::render::vulkan::ShaderProgram *program)
+        bool AddName(const AnsiString &name, ::hgl::vulkan::ShaderProgram *program)
         {
             if (!program || name.IsEmpty())
                 return false;
@@ -53,7 +53,7 @@ namespace hgl::scene
             return RemoveName(key.ToString());
         }
 
-        void GetValues(ValueArray<::hgl::render::vulkan::ShaderProgram *> &out_values) const
+        void GetValues(ValueArray<::hgl::vulkan::ShaderProgram *> &out_values) const
         {
             programs.GetValueArray(out_values);
         }

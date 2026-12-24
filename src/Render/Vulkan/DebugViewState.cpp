@@ -5,16 +5,16 @@
 #include<hgl/debug/DebugChannel.h>
 #include<cstdio>
 #include<cstring>
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {
         struct Status
         {
             hgl::Mutex lock;
-            DebugViewMode requested=DebugViewMode::Off;
-            DebugViewMode applied=DebugViewMode::Off;
-            DebugViewPolicy policy=DebugViewPolicy::Partial;
+            ::hgl::render::DebugViewMode requested=::hgl::render::DebugViewMode::Off;
+            ::hgl::render::DebugViewMode applied=::hgl::render::DebugViewMode::Off;
+            ::hgl::render::DebugViewPolicy policy=::hgl::render::DebugViewPolicy::Partial;
             bool complete=true;
             const void *owner=nullptr;
             uint64_t target_id=0;
@@ -47,16 +47,16 @@ namespace hgl::render::vulkan
                 const AnsiString name=::hgl::debug::ConfigString("debug_view","mode","ULRE_DEBUG_VIEW","");
                 if(!name.IsEmpty())
                 {
-                    if(!ParseDebugViewMode(name.c_str(),status.requested))
+                    if(!::hgl::render::ParseDebugViewMode(name.c_str(),status.requested))
                         MLogWarningF(Vulkan,"[DebugView] Invalid debug_view.mode/ULRE_DEBUG_VIEW: {}",name.c_str());
                 }
                 const AnsiString policy=::hgl::debug::ConfigString("debug_view","policy","ULRE_DEBUG_VIEW_POLICY","");
                 if(!policy.IsEmpty())
                 {
-                    if(!ParseDebugViewPolicy(policy.c_str(),status.policy))
+                    if(!::hgl::render::ParseDebugViewPolicy(policy.c_str(),status.policy))
                     {
                         MLogWarningF(Vulkan,"[DebugView] Invalid debug_view.policy/ULRE_DEBUG_VIEW_POLICY: {}",policy.c_str());
-                        status.policy=DebugViewPolicy::Partial;
+                        status.policy=::hgl::render::DebugViewPolicy::Partial;
                     }
                 }
                 return true;

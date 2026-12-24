@@ -40,7 +40,7 @@
 #include<hgl/render/vulkan/VKQueryCapabilities.h>
 #include<hgl/render/vulkan/VKQueryBudget.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 
 class Device;
@@ -350,6 +350,6 @@ private:
     void PushHistory(const FrameMetric &metric);
 };//class GpuQueryProfiler
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

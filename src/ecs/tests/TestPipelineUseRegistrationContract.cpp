@@ -140,9 +140,9 @@ namespace
               "PUC-2 无命令缓冲必须拒绝");
         Check(strstr(gate.c_str(), "if (!handle.IsValid())") != nullptr,
               "PUC-2 无效句柄必须拒绝");
-        Check(strstr(gate.c_str(), "if (!::hgl::render::vulkan::IsUsableResourceIdentity(identity))") != nullptr,
+        Check(strstr(gate.c_str(), "if (!::hgl::vulkan::IsUsableResourceIdentity(identity))") != nullptr,
               "PUC-2 身份不可用必须拒绝");
-        Check(strstr(gate.c_str(), "if (!diag.Ok() && diag.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)") != nullptr,
+        Check(strstr(gate.c_str(), "if (!diag.Ok() && diag.status != ::hgl::vulkan::FrameSubmitStatus::Already)") != nullptr,
               "PUC-2 登记被拒必须放弃（Already 幂等不算失败）");
         Check(strstr(gate.c_str(), "return false;") != nullptr,
               "PUC-2 门必须返回 false 让调用方放弃");
@@ -204,7 +204,7 @@ namespace
         // 模块由 GraphModuleManager 以空上下文构造 ⇒ 令牌只能在上下文变更时取。
         Check(strstr(spm_hdr.c_str(), "OnGraphicsContextChanged(GraphicsContext *gc) override;") != nullptr,
               "PUC-4 ShaderProgramManager 必须在上下文变更时取设备令牌");
-        Check(strstr(spm_cpp.c_str(), "dev_attr_lifetime = ::hgl::render::vulkan::DeviceRuntimeLease(dev->GetDevAttr());") != nullptr,
+        Check(strstr(spm_cpp.c_str(), "dev_attr_lifetime = ::hgl::vulkan::DeviceRuntimeLease(dev->GetDevAttr());") != nullptr,
               "PUC-4 设备令牌必须由 GetDevAttr 取得");
     }
 }//namespace

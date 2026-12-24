@@ -40,12 +40,12 @@ public:
                     OnGraphicsContextChanged(gc);
                 }   ///<设置GraphicsContext
 
-                ::hgl::render::vulkan::Device *      GetDevice           ();                                             ///<取得GPU设备
+                ::hgl::vulkan::Device *      GetDevice           ();                                             ///<取得GPU设备
                 VkDevice            GetVkDevice         ()const;                                        ///<取得VkDevice
-        const   ::hgl::render::vulkan::PhysicalDevice *   GetPhyDevice        ()const;                                        ///<取得物理设备
+        const   ::hgl::vulkan::PhysicalDevice *   GetPhyDevice        ()const;                                        ///<取得物理设备
             const   ::hgl::mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile()const;             ///<取得物理设备Profile
-                ::hgl::render::vulkan::DeviceRuntimeState *     GetDevAttr          ()const;                                        ///<取得设备属性
-                ::hgl::render::vulkan::Surface *     GetSurface          ()const;                                        ///<取得表面
+                ::hgl::vulkan::DeviceRuntimeState *     GetDevAttr          ()const;                                        ///<取得设备属性
+                ::hgl::vulkan::Surface *     GetSurface          ()const;                                        ///<取得表面
                 VkPipelineCache     GetPipelineCache    ()const;                                        ///<取得PipelineCache
 
 public:

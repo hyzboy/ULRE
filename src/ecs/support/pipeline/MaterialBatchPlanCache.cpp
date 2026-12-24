@@ -24,7 +24,7 @@ namespace hgl::ecs
         }
     }
 
-    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Find(const ::hgl::render::vulkan::RenderPass *render_pass)
+    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Find(const ::hgl::vulkan::RenderPass *render_pass)
     {
         for (Slot &slot : plans)
         {
@@ -35,7 +35,7 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Acquire(const ::hgl::render::vulkan::RenderPass *render_pass)
+    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Acquire(const ::hgl::vulkan::RenderPass *render_pass)
     {
         if (Slot *slot = Find(render_pass))
             return slot;
@@ -88,12 +88,12 @@ namespace hgl::ecs
 
     bool MaterialBatchPlanCache::TryReplay(RenderFrameCache &cache,
                                            Slot &slot,
-                                           ::hgl::render::vulkan::RenderPass &render_pass,
+                                           ::hgl::vulkan::RenderPass &render_pass,
                                            scene::RenderPassManager *render_pass_manager,
                                            const PrimitiveTopologyLedger &ledger,
                                            TransformAssignmentBuffer *shared_transform_buffer,
                                            scene::BufferManager *buffer_manager,
-                                           ::hgl::render::vulkan::Device *device)
+                                           ::hgl::vulkan::Device *device)
     {
         if (!slot.valid || slot.batches.IsEmpty())
         {

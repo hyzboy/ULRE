@@ -2,7 +2,7 @@
 #include<hgl/render/vulkan/VKShaderModule.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 bool ShaderModuleMap::Add(const ShaderModule *sm)
 {
     if(!sm)return(false);
@@ -13,4 +13,4 @@ bool ShaderModuleMap::Add(const ShaderModule *sm)
 
     return UnorderedMap<VkShaderStageFlagBits,const ShaderModule *>::Add(stage,sm);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

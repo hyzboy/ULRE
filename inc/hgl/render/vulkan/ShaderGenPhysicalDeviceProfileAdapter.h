@@ -9,8 +9,8 @@ namespace hgl::mtl {}
 
 namespace hgl::mtl::contract
 {
-    const char *ResolveCapabilityTier(const ::hgl::render::vulkan::PhysicalDevice &pd);
+    const char *ResolveCapabilityTier(const ::hgl::vulkan::PhysicalDevice &pd);
     const char *ResolveDeviceTypeName(uint32_t physical_device_type);
 
-    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::render::vulkan::PhysicalDevice &pd);
+    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::vulkan::PhysicalDevice &pd);
 }

@@ -8,11 +8,11 @@
 #include<cstring>
 #include<cstdint>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
-    using CaptureQueue=hgl::render::vulkan::DebugCaptureQueue;
+    using CaptureQueue=hgl::vulkan::DebugCaptureQueue;
     using Attachment=CaptureQueue::Attachment;
     using State=CaptureQueue::State;
     using Source=CaptureQueue::Source;

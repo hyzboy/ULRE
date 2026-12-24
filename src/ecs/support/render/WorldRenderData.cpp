@@ -43,7 +43,7 @@ namespace hgl::ecs
         }
     }
 
-    bool WorldRenderData::InitializeDeviceResources(::hgl::render::vulkan::Device *device, const AnsiString &world_name)
+    bool WorldRenderData::InitializeDeviceResources(::hgl::vulkan::Device *device, const AnsiString &world_name)
     {
         if (camera_info_storage && !camera_info_storage->IsReady())
         {
@@ -313,7 +313,7 @@ namespace hgl::ecs
         return environment ? environment->GetGraphicsContext() : nullptr;
     }
 
-    ::hgl::render::vulkan::IRenderTarget *WorldRenderData::GetRenderTarget()
+    ::hgl::vulkan::IRenderTarget *WorldRenderData::GetRenderTarget()
     {
         return environment ? environment->GetRenderTarget() : nullptr;
     }

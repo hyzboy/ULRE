@@ -10,7 +10,7 @@
 
 namespace hgl::scene{
 
-::hgl::render::vulkan::TextureCube *TextureManager::CreateTextureCube(::hgl::render::vulkan::TextureData *tex_data)
+::hgl::vulkan::TextureCube *TextureManager::CreateTextureCube(::hgl::vulkan::TextureData *tex_data)
 {
     if(!tex_data)
         return(nullptr);
@@ -19,7 +19,7 @@ namespace hgl::scene{
     if(!AdmissionsAllowed("TextureManager::CreateTextureCube(TextureData*)"))
         return(nullptr);
 
-    ::hgl::render::vulkan::TextureCube *tex=new ::hgl::render::vulkan::TextureCube(this,AcquireID(),tex_data);
+    ::hgl::vulkan::TextureCube *tex=new ::hgl::vulkan::TextureCube(this,AcquireID(),tex_data);
 
     if(Add(tex)<0)
     {
@@ -32,7 +32,7 @@ namespace hgl::scene{
     return tex;
 }
 
-::hgl::render::vulkan::TextureCube *TextureManager::CreateTextureCube(::hgl::render::vulkan::TextureCreateInfo *tci)
+::hgl::vulkan::TextureCube *TextureManager::CreateTextureCube(::hgl::vulkan::TextureCreateInfo *tci)
 {
     if(!tci)return(nullptr);
 
@@ -48,7 +48,7 @@ namespace hgl::scene{
 
     if(!tci->image)
     {
-        ::hgl::render::vulkan::ImageCubeCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
+        ::hgl::vulkan::ImageCubeCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
         tci->image=CreateImage(&ici);
 
         if(!tci->image)
@@ -57,15 +57,15 @@ namespace hgl::scene{
             return(nullptr);
         }
 
-        tci->memory=GetDevice()->CreateMemory(tci->image, ::hgl::render::vulkan::MemoryPropertyFlagBits::eDeviceLocal, ::hgl::render::vulkan::ObjectNameBuilder(tci->name.IsEmpty() ? "TextureCubeMemory" : (const char*)tci->name.c_str()));
+        tci->memory=GetDevice()->CreateMemory(tci->image, ::hgl::vulkan::MemoryPropertyFlagBits::eDeviceLocal, ::hgl::vulkan::ObjectNameBuilder(tci->name.IsEmpty() ? "TextureCubeMemory" : (const char*)tci->name.c_str()));
     }
 
     if(!tci->image_view)
-        tci->image_view=::hgl::render::vulkan::CreateImageViewCube(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
+        tci->image_view=::hgl::vulkan::CreateImageViewCube(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
 
-    ::hgl::render::vulkan::TextureData *tex_data=new ::hgl::render::vulkan::TextureData(tci);
+    ::hgl::vulkan::TextureData *tex_data=new ::hgl::vulkan::TextureData(tci);
 
-    ::hgl::render::vulkan::TextureCube *tex=CreateTextureCube(tex_data);
+    ::hgl::vulkan::TextureCube *tex=CreateTextureCube(tex_data);
 
     if(!tex)
     {
@@ -95,20 +95,20 @@ namespace hgl::scene{
             if(tci->origin_mipmaps<=1)          //本身不含mipmaps数据,又想要mipmaps
             {
                 CommitTextureCube(tex,tci->buffer->GetBuffer(),tci->mipmap_zero_total_bytes,VK_PIPELINE_STAGE_2_BLIT_BIT);
-                ::hgl::render::vulkan::GenerateMipmaps(texture_cmd_buf,tex->GetImage(),tex->GetAspect(),tci->extent,tex_data->miplevel,6);
+                ::hgl::vulkan::GenerateMipmaps(texture_cmd_buf,tex->GetImage(),tex->GetAspect(),tci->extent,tex_data->miplevel,6);
             }
         texture_cmd_buf->End();
 
         SubmitTexture(texture_cmd_buf);
 
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(tci->buffer);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(tci->buffer);
     }
 
     delete tci;     //"delete tci" is correct,please don't use "Clear(tci)"
     return tex;
 }
 
-bool TextureManager::CommitTextureCube(::hgl::render::vulkan::TextureCube *tex,VkBuffer buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::CommitTextureCube(::hgl::vulkan::TextureCube *tex,VkBuffer buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||buf==VK_NULL_HANDLE||!mipmaps_zero_bytes)return(false);
 
@@ -117,7 +117,7 @@ bool TextureManager::CommitTextureCube(::hgl::render::vulkan::TextureCube *tex,V
     return CopyBufferToImageCube(tex,buf,&buffer_image_copy,destinationStage);
 }
 
-bool TextureManager::CommitTextureCubeMipmaps(::hgl::render::vulkan::TextureCube *tex,VkBuffer buf,const VkExtent3D &extent,uint32_t total_bytes)
+bool TextureManager::CommitTextureCubeMipmaps(::hgl::vulkan::TextureCube *tex,VkBuffer buf,const VkExtent3D &extent,uint32_t total_bytes)
 {
     if(!tex||!buf
       ||extent.width*extent.height<=0)

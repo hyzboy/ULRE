@@ -56,7 +56,7 @@
 #include <numbers>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 
@@ -578,8 +578,8 @@ public:
 
             {
                 hgl::ValueArray<uint8_t> px;
-                ::hgl::render::vulkan::TextureReadbackInfo oinfo;
-                if (::hgl::render::vulkan::ReadbackColorTarget(ort, px, 0, &oinfo))
+                ::hgl::vulkan::TextureReadbackInfo oinfo;
+                if (::hgl::vulkan::ReadbackColorTarget(ort, px, 0, &oinfo))
                 {
                     uint32_t d = 0;
                     {

@@ -10,7 +10,7 @@
 
 namespace hgl::ecs
 {
-    bool InstallTextGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget * /*default_rt*/)
+    bool InstallTextGroup(ECSContext *ctx, ::hgl::vulkan::IRenderTarget * /*default_rt*/)
     {
         if (!ctx)
             return false;

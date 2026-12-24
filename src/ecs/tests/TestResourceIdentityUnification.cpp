@@ -29,7 +29,7 @@ using namespace hgl::render;
 
 using namespace hgl;
 using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {

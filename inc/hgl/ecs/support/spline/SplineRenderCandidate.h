@@ -40,9 +40,9 @@ namespace hgl::ecs
 
     /// Explicit device-resource overload for isolated fixtures. Each call owns a
     /// transient residency table; cross-batch sharing uses the overload above.
-    bool BuildSplineRenderCandidate(hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                                    hgl::render::vulkan::ArenaRangePool *curve_pool,
-                                    hgl::render::vulkan::ArenaRangePool *section_pool,
+    bool BuildSplineRenderCandidate(hgl::vulkan::SharedRangeLeaseManager *leases,
+                                    hgl::vulkan::ArenaRangePool *curve_pool,
+                                    hgl::vulkan::ArenaRangePool *section_pool,
                                     const SplineLocalCacheSnapshot &snapshot,
                                     SplineRenderCandidate &out,
                                     const char **out_reason = nullptr);
@@ -56,7 +56,7 @@ namespace hgl::ecs
     /// Release only this candidate's strong references. Shared curves stay resident
     /// while other holders remain; the last holder closes range admission and lets
     /// the device proof ledger reclaim rows after convergence.
-    bool AbortSplineRenderCandidate(hgl::render::vulkan::SharedRangeLeaseManager *leases,
+    bool AbortSplineRenderCandidate(hgl::vulkan::SharedRangeLeaseManager *leases,
                                     SplineRenderCandidate &candidate,
                                     const char **out_reason = nullptr);
 }

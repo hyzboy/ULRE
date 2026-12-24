@@ -30,7 +30,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class BufferOwner;
 
@@ -57,6 +57,6 @@ namespace hgl::render::vulkan
 
     /// 仍在世的本体身份数量（只读；用于验证登记/释放成对）。
     uint32 GetBufferObjectIdentityLiveCount();
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

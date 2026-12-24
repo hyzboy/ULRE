@@ -165,9 +165,9 @@ namespace hgl::world
 
     public: // 访问
 
-        ::hgl::render::vulkan::IRenderTarget * GetRenderTarget ()const;
-        ::hgl::render::vulkan::Texture2D *     GetColorTexture (const uint32_t index = 0)const;
-        ::hgl::render::vulkan::Texture2D *     GetDepthTexture ()const;
+        ::hgl::vulkan::IRenderTarget * GetRenderTarget ()const;
+        ::hgl::vulkan::Texture2D *     GetColorTexture (const uint32_t index = 0)const;
+        ::hgl::vulkan::Texture2D *     GetDepthTexture ()const;
 
         ecs::ECSContext *                       GetWorld        ()const;
         std::shared_ptr<ecs::CameraSystem>      GetCameraSystem ()const;

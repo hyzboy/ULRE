@@ -64,7 +64,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -108,10 +108,10 @@ namespace
             hgl::ecs::GPUCullSystem cull;
             Check(!cull.IsCullCpuStateFrozen() && !cull.IsModelBatchHistoryFrozen(),
                   "R1-G 初始 cull CPU 状态不得冻结");
-            cull.NotifyMainCullSubmitStatus(::hgl::render::vulkan::SyncSubmitStatus::Submitted);
+            cull.NotifyMainCullSubmitStatus(::hgl::vulkan::SyncSubmitStatus::Submitted);
             Check(!cull.IsCullCpuStateFrozen() && !cull.IsModelBatchHistoryFrozen(),
                   "R1-G 提交成功回调不得冻结状态");
-            cull.NotifyMainCullSubmitStatus(::hgl::render::vulkan::SyncSubmitStatus::Unknown);
+            cull.NotifyMainCullSubmitStatus(::hgl::vulkan::SyncSubmitStatus::Unknown);
             Check(cull.IsCullCpuStateFrozen() && cull.IsModelBatchHistoryFrozen(),
                   "R1-G 未知提交必须冻结 cull/历史 CPU 状态");
             cull.NotifyMainCullSubmitted(false);
@@ -120,21 +120,21 @@ namespace
         }
         {
             hgl::ecs::ClusterLodSelection selection;
-            selection.CommitSubmission(::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted);
+            selection.CommitSubmission(::hgl::vulkan::SyncSubmitStatus::NotSubmitted);
             Check(!selection.IsFrozen(), "R1-G ClusterLOD 确定未提交可重录且不冻结");
-            selection.CommitSubmission(::hgl::render::vulkan::SyncSubmitStatus::Submitted);
+            selection.CommitSubmission(::hgl::vulkan::SyncSubmitStatus::Submitted);
             Check(!selection.IsFrozen(), "R1-G ClusterLOD 提交成功不冻结");
-            selection.CommitSubmission(::hgl::render::vulkan::SyncSubmitStatus::Unknown);
+            selection.CommitSubmission(::hgl::vulkan::SyncSubmitStatus::Unknown);
             Check(selection.IsFrozen() && !selection.Prepare(nullptr, 0u, false),
                   "R1-G ClusterLOD 未知提交冻结并拒绝下次复用");
         }
         {
             hgl::ecs::PartHistoryVisibilityBuffer history;
-            (void)history.CommitFrameStatus(::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted);
+            (void)history.CommitFrameStatus(::hgl::vulkan::SyncSubmitStatus::NotSubmitted);
             Check(!history.IsFrozen(), "R1-G PartHistory 确定未提交可重录且不冻结");
-            Check(history.CommitFrameStatus(::hgl::render::vulkan::SyncSubmitStatus::Submitted) && !history.IsFrozen(),
+            Check(history.CommitFrameStatus(::hgl::vulkan::SyncSubmitStatus::Submitted) && !history.IsFrozen(),
                   "R1-G PartHistory 提交成功保持可用");
-            Check(history.CommitFrameStatus(::hgl::render::vulkan::SyncSubmitStatus::Unknown) && history.IsFrozen(),
+            Check(history.CommitFrameStatus(::hgl::vulkan::SyncSubmitStatus::Unknown) && history.IsFrozen(),
                   "R1-G PartHistory 未知提交必须冻结");
             Check(!history.RecordClearWriteBuffer(nullptr) && !history.MarkWriteContentsProduced(),
                   "R1-G 冻结后的 PartHistory 必须拒绝清除/发布");
@@ -331,7 +331,7 @@ namespace
             return;
         }
 
-        const ::hgl::render::vulkan::BufferBorrow expected = mf.manager->BorrowIndirectBuffer(ih);
+        const ::hgl::vulkan::BufferBorrow expected = mf.manager->BorrowIndirectBuffer(ih);
         Check(expected.IsValid(), "R0-B 正向借用必须接受 Indirect 缓冲");
         const ResourceIdentity indirect_key = expected.IsValid() ? expected->GetResourceIdentity() : ResourceIdentity();
         Check(IsUsableResourceIdentity(indirect_key), "R0-B 身份必须由当次有效借用解析");
@@ -406,7 +406,7 @@ namespace
         Check(indirect_diag.Ok(), "R0-B 真实受管 IndirectMeshTaskBuffer 必须登记成功");
         Check(2u == us.GetActiveUseCount(), "R0-B Indirect 必须独立占用一个用途槽");
 
-        ::hgl::render::vulkan::UseSetUseEvidence ev;
+        ::hgl::vulkan::UseSetUseEvidence ev;
         if (IsUsableResourceIdentity(indirect_key))
         {
             us.QueryUseEvidence(indirect_key, ev);
@@ -472,8 +472,8 @@ namespace
             Check(FrameSubmitStatus::Invalid == mid_fail.status && pu.IsUsePoisoned(),
                   "R1-D 中途必需失败必须毒化且保留已有持有");
             Check(1u == pu.GetActiveUseCount(), "R1-D 中途失败不得抹掉已有用途");
-            const ::hgl::render::vulkan::BufferBorrow gh_borrow = mf.manager->BorrowDeviceBuffer(gh);
-            ::hgl::render::vulkan::UseSetUseEvidence mid_ev{};
+            const ::hgl::vulkan::BufferBorrow gh_borrow = mf.manager->BorrowDeviceBuffer(gh);
+            ::hgl::vulkan::UseSetUseEvidence mid_ev{};
             pu.QueryUseEvidence(gh_borrow.Get()->GetResourceIdentity(), mid_ev);
             Check(gh_borrow.IsValid() && mid_ev.present, "R1-D 中途失败后原持有仍可查证");
             Check(!poison_cmd->End(), "R1-D 中途失败 End 同样返回失败");
@@ -509,13 +509,13 @@ namespace
         delete good_cmd;
         delete poison_cmd;
 
-        ::hgl::render::vulkan::DeviceRuntimeLease lifetime(f.device->GetDevAttr());
-        const ::hgl::render::vulkan::ResourceUseIndex *device_index = us.GetUseIndex();
+        ::hgl::vulkan::DeviceRuntimeLease lifetime(f.device->GetDevAttr());
+        const ::hgl::vulkan::ResourceUseIndex *device_index = us.GetUseIndex();
         if (device_index && IsUsableResourceIdentity(indirect_key))
         {
-            ::hgl::render::vulkan::UseIndexReport report{};
-            const ::hgl::render::vulkan::UseIndexVerdict verdict = device_index->Query(indirect_key, report);
-            Check(verdict != ::hgl::render::vulkan::UseIndexVerdict::Pending, "R0-B 设备索引不得记录失效的 Indirect 用途");
+            ::hgl::vulkan::UseIndexReport report{};
+            const ::hgl::vulkan::UseIndexVerdict verdict = device_index->Query(indirect_key, report);
+            Check(verdict != ::hgl::vulkan::UseIndexVerdict::Pending, "R0-B 设备索引不得记录失效的 Indirect 用途");
         }
 
         Check(f.device->WaitIdleResult() == VK_SUCCESS, "R0-B 清理前设备必须可等待空闲");

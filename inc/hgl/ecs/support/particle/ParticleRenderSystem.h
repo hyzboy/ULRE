@@ -2,7 +2,7 @@
 
 #include<hgl/ecs/support/pipeline/RenderPipelineSystem.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class IRenderTarget;
 }
@@ -20,7 +20,7 @@ namespace hgl::ecs
         void Update(float delta_time) override;
     };
 
-    bool InstallParticleGroup(ECSContext *ctx, render::vulkan::IRenderTarget *default_rt);
+    bool InstallParticleGroup(ECSContext *ctx, vulkan::IRenderTarget *default_rt);
 
     class ParticleBuildSystem final : public BuildSystem
     {
@@ -37,6 +37,6 @@ namespace hgl::ecs
         explicit ParticleRenderSystem(const AnsiString &name = "ParticleRenderSystem");
         RenderPipelineBase *GetPipeline(ECSContext *context) override;
     private:
-        void OnRender(RenderPipelineBase *pipeline, hgl::render::vulkan::RenderCmdBuffer *cmd) override;
+        void OnRender(RenderPipelineBase *pipeline, hgl::vulkan::RenderCmdBuffer *cmd) override;
     };
 }

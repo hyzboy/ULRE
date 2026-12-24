@@ -84,29 +84,29 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("HexSphere", vertex_count, index_count))
             return nullptr;
 
-        auto pos = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(::hgl::render::VAN::Position);
-        auto nrm = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(::hgl::render::VAN::Normal);
-        auto tan = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(::hgl::render::VAN::Tangent);
+        auto pos = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView3f>(::hgl::render::VAN::Position);
+        auto nrm = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView3f>(::hgl::render::VAN::Normal);
+        auto tan = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView3f>(::hgl::render::VAN::Tangent);
 
         if(!pos.IsValid())
             return nullptr;
 
         // RG16F/RG8 压缩法线（octahedral）：Normal VertexAttribBuffer 为压缩格式时用 2 分量编码
-        ::hgl::render::vulkan::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Normal);
+        ::hgl::vulkan::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Normal);
         const bool nrm_rg8  = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        ::hgl::render::vulkan::TypedArrayView2u8 nrm2u8 = nrm_rg8  ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2u8>(::hgl::render::VAN::Normal) : ::hgl::render::vulkan::TypedArrayView2u8();
-        ::hgl::render::vulkan::TypedArrayView2hf nrm2   = nrm_rg16f ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2hf>(::hgl::render::VAN::Normal) : ::hgl::render::vulkan::TypedArrayView2hf();
+        ::hgl::vulkan::TypedArrayView2u8 nrm2u8 = nrm_rg8  ? pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2u8>(::hgl::render::VAN::Normal) : ::hgl::vulkan::TypedArrayView2u8();
+        ::hgl::vulkan::TypedArrayView2hf nrm2   = nrm_rg16f ? pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2hf>(::hgl::render::VAN::Normal) : ::hgl::vulkan::TypedArrayView2hf();
 
         // UV 压缩格式分派（与 GeometryBuilder 的写法一致）：
         // TexCoord 槽位的实际格式由外部传入的 GeometryVertexFormat 决定，可能是
         // RG16F(VF_V2HF) 也可能是 RG32F(VF_V2F)。GetTypedArrayView **不做格式校验**，
         // 用 TypedArrayView2f 往 RG16F 槽位写 float2 会按 4B/顶点的 stride 写入
         // 8B/顶点 —— 既越界覆盖后续属性，又把 half 数据按 float 解释，uv 全成乱值。
-        ::hgl::render::vulkan::VertexAttribBuffer *uv_vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::TexCoord);
+        ::hgl::vulkan::VertexAttribBuffer *uv_vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::TexCoord);
         const bool uv_rg16f = (uv_vab && uv_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        ::hgl::render::vulkan::TypedArrayView2hf uv2 = uv_rg16f      ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2hf>(::hgl::render::VAN::TexCoord) : ::hgl::render::vulkan::TypedArrayView2hf();
-        ::hgl::render::vulkan::TypedArrayView2f  uv1 = (uv_vab && !uv_rg16f) ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2f>(::hgl::render::VAN::TexCoord) : ::hgl::render::vulkan::TypedArrayView2f();
+        ::hgl::vulkan::TypedArrayView2hf uv2 = uv_rg16f      ? pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2hf>(::hgl::render::VAN::TexCoord) : ::hgl::vulkan::TypedArrayView2hf();
+        ::hgl::vulkan::TypedArrayView2f  uv1 = (uv_vab && !uv_rg16f) ? pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2f>(::hgl::render::VAN::TexCoord) : ::hgl::vulkan::TypedArrayView2f();
 
         // 写顶点属性：法线=单位方向，切线取经向方向（在极点退化时给固定值）
         for(const auto &v:verts)
@@ -163,8 +163,8 @@ namespace hgl::scene::inline_geometry
 
         // ç´¢å¼ï¼é¡ºæ¶éä¸ºæ­£é¢ï¼ç´æ¥æ?tris ä¸­ç (a,b,c) é¡ºåºå?
         {
-            const ::hgl::render::vulkan::IndexType it = pc->GetIndexType();
-            if (pc->GetIndexType() == ::hgl::render::vulkan::IndexType::U32) {
+            const ::hgl::vulkan::IndexType it = pc->GetIndexType();
+            if (pc->GetIndexType() == ::hgl::vulkan::IndexType::U32) {
                 auto im = pc->GetIndexAccessor<uint32>();
                 uint32 *ip = im;
                 for(const auto &t : tris){ *ip++=t.a; *ip++=t.b; *ip++=t.c; }

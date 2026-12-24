@@ -26,13 +26,13 @@ struct TextureCandidateUpload
     uint64_t id = 0;
     TextureCandidateTransactionCore core;
 
-    ::hgl::render::vulkan::Texture2DArray *target = nullptr;
-    ::hgl::render::vulkan::Texture2DArray *candidate = nullptr;
-    ::hgl::render::vulkan::Buffer *staging = nullptr;
-    ::hgl::render::vulkan::TextureCmdBuffer *cmd_buf = nullptr;
+    ::hgl::vulkan::Texture2DArray *target = nullptr;
+    ::hgl::vulkan::Texture2DArray *candidate = nullptr;
+    ::hgl::vulkan::Buffer *staging = nullptr;
+    ::hgl::vulkan::TextureCmdBuffer *cmd_buf = nullptr;
 
     ValueArray<uint8_t> cpu_snapshot;
-    ::hgl::render::vulkan::SubmissionEvidence evidence;
+    ::hgl::vulkan::SubmissionEvidence evidence;
     bool has_evidence = false;
     bool completion_report_logged = false;
 
@@ -58,7 +58,7 @@ TextureCandidateUpload *TextureManager::FindCandidateUpload(const uint64_t id) c
     return nullptr;
 }
 
-TextureCandidateUpload *TextureManager::FindActiveCandidateUpload(const ::hgl::render::vulkan::Texture2DArray *target) const
+TextureCandidateUpload *TextureManager::FindActiveCandidateUpload(const ::hgl::vulkan::Texture2DArray *target) const
 {
     if(!target)
         return nullptr;
@@ -79,7 +79,7 @@ TextureCandidateUpload *TextureManager::FindActiveCandidateUpload(const ::hgl::r
     return nullptr;
 }
 
-void TextureManager::DestroyCandidateTexture(::hgl::render::vulkan::Texture2DArray *candidate)
+void TextureManager::DestroyCandidateTexture(::hgl::vulkan::Texture2DArray *candidate)
 {
     if(!candidate)
         return;
@@ -103,7 +103,7 @@ void TextureManager::ReleaseCandidateUploadData(TextureCandidateUpload &upload,c
             candidate_upload_used_bytes_ = 0;
         upload.staging_bytes = 0;
 
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload.staging);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload.staging);
         upload.staging = nullptr;
     }
 
@@ -157,7 +157,7 @@ void TextureManager::ReleaseAllCandidateUploads(const char *reason)
 
 bool TextureManager::CreateCandidateTexture2DArrayForUpdate(const TextureCandidateImageSpec &spec,
                                                              const VkImageAspectFlags aspect,
-                                                             ::hgl::render::vulkan::Texture2DArray *&out_texture,
+                                                             ::hgl::vulkan::Texture2DArray *&out_texture,
                                                              const char *&out_reason)
 {
     out_texture = nullptr;
@@ -169,21 +169,21 @@ bool TextureManager::CreateCandidateTexture2DArrayForUpdate(const TextureCandida
         return false;
     }
 
-    ::hgl::render::vulkan::Device *device = GetDevice();
+    ::hgl::vulkan::Device *device = GetDevice();
     if(!device || GetVkDevice() == VK_NULL_HANDLE)
     {
         out_reason = "no-device";
         return false;
     }
 
-    if(aspect == 0 || !::hgl::render::vulkan::CheckVulkanFormat(spec.format))
+    if(aspect == 0 || !::hgl::vulkan::CheckVulkanFormat(spec.format))
     {
         out_reason = "invalid-image-spec";
         return false;
     }
 
-    ::hgl::render::vulkan::TextureCreateInfo *tci =
-        new ::hgl::render::vulkan::TextureCreateInfo(spec.format,hgl::U8String((const u8char *)u8"TextureCandidateUpdate"));
+    ::hgl::vulkan::TextureCreateInfo *tci =
+        new ::hgl::vulkan::TextureCreateInfo(spec.format,hgl::U8String((const u8char *)u8"TextureCandidateUpdate"));
 
     if(!tci)
     {
@@ -198,12 +198,12 @@ bool TextureManager::CreateCandidateTexture2DArrayForUpdate(const TextureCandida
     tci->origin_mipmaps = spec.mip_levels;
     tci->target_mipmaps = spec.mip_levels;
     tci->aspect = aspect;
-    tci->tiling = ::hgl::render::vulkan::ImageTiling::Optimal;
+    tci->tiling = ::hgl::vulkan::ImageTiling::Optimal;
     tci->image_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    tci->usage = ::hgl::render::vulkan::ImageUsageFlagBits::eTransferDst
-               | ::hgl::render::vulkan::ImageUsageFlagBits::eSampled;
+    tci->usage = ::hgl::vulkan::ImageUsageFlagBits::eTransferDst
+               | ::hgl::vulkan::ImageUsageFlagBits::eSampled;
 
-    ::hgl::render::vulkan::Image2DArrayCreateInfo ici(
+    ::hgl::vulkan::Image2DArrayCreateInfo ici(
         tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
     tci->image = CreateImage(&ici);
 
@@ -215,8 +215,8 @@ bool TextureManager::CreateCandidateTexture2DArrayForUpdate(const TextureCandida
     }
 
     tci->memory = device->CreateMemory(tci->image,
-        ::hgl::render::vulkan::MemoryPropertyFlagBits::eDeviceLocal,
-        ::hgl::render::vulkan::ObjectNameBuilder("TextureCandidateMemory"));
+        ::hgl::vulkan::MemoryPropertyFlagBits::eDeviceLocal,
+        ::hgl::vulkan::ObjectNameBuilder("TextureCandidateMemory"));
 
     if(!tci->memory)
     {
@@ -225,7 +225,7 @@ bool TextureManager::CreateCandidateTexture2DArrayForUpdate(const TextureCandida
         return false;
     }
 
-    tci->image_view = ::hgl::render::vulkan::CreateImageView2DArray(
+    tci->image_view = ::hgl::vulkan::CreateImageView2DArray(
         GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
 
     if(!tci->image_view)
@@ -235,9 +235,9 @@ bool TextureManager::CreateCandidateTexture2DArrayForUpdate(const TextureCandida
         return false;
     }
 
-    ::hgl::render::vulkan::TextureData *tex_data = new ::hgl::render::vulkan::TextureData(tci);
-    ::hgl::render::vulkan::Texture2DArray *candidate =
-        new ::hgl::render::vulkan::Texture2DArray(this,AcquireID(),tex_data);
+    ::hgl::vulkan::TextureData *tex_data = new ::hgl::vulkan::TextureData(tci);
+    ::hgl::vulkan::Texture2DArray *candidate =
+        new ::hgl::vulkan::Texture2DArray(this,AcquireID(),tex_data);
 
     // TextureData 已接管 image/memory/image_view；这里只释放 tci 外壳。
     delete tci;
@@ -265,7 +265,7 @@ bool TextureManager::CreateCandidateTexture2DArrayForUpdate(const TextureCandida
     return true;
 }
 
-uint64_t TextureManager::BeginTextureCandidateUpload(::hgl::render::vulkan::Texture2DArray *target,
+uint64_t TextureManager::BeginTextureCandidateUpload(::hgl::vulkan::Texture2DArray *target,
                                                      const void *pixels,
                                                      const uint64_t bytes,
                                                      const uint64_t expected_base_revision,
@@ -411,7 +411,7 @@ uint64_t TextureManager::BeginTextureCandidateUpload(::hgl::render::vulkan::Text
 
     // 4) 专用命令缓冲：只在候选图上录制，一次性用途集合。
     upload->cmd_buf = GetDevice()->CreateTextureCommandBuffer(
-        ::hgl::render::vulkan::ObjectNameBuilder("TextureCandidateUpdate"));
+        ::hgl::vulkan::ObjectNameBuilder("TextureCandidateUpdate"));
     if(!upload->cmd_buf)
     {
         MLogErrorF(SceneModule,"[TextureCandidate] 命令缓冲创建失败 id={}",
@@ -459,11 +459,11 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
 
         if(upload->cmd_buf)
         {
-            const ::hgl::render::vulkan::ResourceUseSetState use_state = upload->cmd_buf->GetUseSet().GetState();
-            if(use_state == ::hgl::render::vulkan::ResourceUseSetState::Recording
-               || use_state == ::hgl::render::vulkan::ResourceUseSetState::Recorded)
+            const ::hgl::vulkan::ResourceUseSetState use_state = upload->cmd_buf->GetUseSet().GetState();
+            if(use_state == ::hgl::vulkan::ResourceUseSetState::Recording
+               || use_state == ::hgl::vulkan::ResourceUseSetState::Recorded)
             {
-                const ::hgl::render::vulkan::FrameDiag req = upload->cmd_buf->RequestUseDiscard(why);
+                const ::hgl::vulkan::FrameDiag req = upload->cmd_buf->RequestUseDiscard(why);
                 if(req.Ok())
                     (void)upload->cmd_buf->ConfirmUseDiscard(why);
             }
@@ -506,20 +506,20 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
         return discard_before_submit("candidate-begin-failed");
     }
 
-    const ::hgl::render::vulkan::ResourceIdentity staging_key = upload->staging->GetResourceIdentity();
-    const ::hgl::render::vulkan::ResourceIdentity candidate_key =
-        ::hgl::render::vulkan::MakeResourceIdentity(upload->candidate->GetHandle());
+    const ::hgl::vulkan::ResourceIdentity staging_key = upload->staging->GetResourceIdentity();
+    const ::hgl::vulkan::ResourceIdentity candidate_key =
+        ::hgl::vulkan::MakeResourceIdentity(upload->candidate->GetHandle());
 
-    if(!::hgl::render::vulkan::IsUsableResourceIdentity(staging_key)
-       || !::hgl::render::vulkan::IsUsableResourceIdentity(candidate_key))
+    if(!::hgl::vulkan::IsUsableResourceIdentity(staging_key)
+       || !::hgl::vulkan::IsUsableResourceIdentity(candidate_key))
     {
         MLogErrorF(SceneModule,"[TextureCandidate] 资源身份无效 id={}",static_cast<unsigned long long>(upload_id));
         return discard_before_submit("invalid-resource-identity");
     }
 
-    ::hgl::render::vulkan::ResourceLease staging_lease;
-    const ::hgl::render::vulkan::FrameDiag staging_diag =
-        upload->cmd_buf->RecordResourceUse(staging_key,::hgl::render::vulkan::ResourceUsage::Read,staging_lease);
+    ::hgl::vulkan::ResourceLease staging_lease;
+    const ::hgl::vulkan::FrameDiag staging_diag =
+        upload->cmd_buf->RecordResourceUse(staging_key,::hgl::vulkan::ResourceUsage::Read,staging_lease);
     if(!staging_diag.Ok())
     {
         MLogErrorF(SceneModule,"[TextureCandidate] staging 用途登记被拒 id={} reason={}",
@@ -527,10 +527,10 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
         return discard_before_submit("staging-use-rejected");
     }
 
-    ::hgl::render::vulkan::ResourceLease candidate_lease;
-    const ::hgl::render::vulkan::ResourceIdentity copy_deps[1] = { staging_key };
-    const ::hgl::render::vulkan::FrameDiag candidate_diag =
-        upload->cmd_buf->RecordResourceUseWithDeps(candidate_key,::hgl::render::vulkan::ResourceUsage::Write,
+    ::hgl::vulkan::ResourceLease candidate_lease;
+    const ::hgl::vulkan::ResourceIdentity copy_deps[1] = { staging_key };
+    const ::hgl::vulkan::FrameDiag candidate_diag =
+        upload->cmd_buf->RecordResourceUseWithDeps(candidate_key,::hgl::vulkan::ResourceUsage::Write,
                                                    copy_deps,1u,candidate_lease);
     if(!candidate_diag.Ok())
     {
@@ -595,21 +595,21 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
     }
 
     // 跨队列依赖：若上传队列已经发布过 timeline lane 值，则先等待该值再执行候选拷贝。
-    ::hgl::render::vulkan::Semaphore *lane_sem = upload_queue ? upload_queue->GetUploadLane() : nullptr;
+    ::hgl::vulkan::Semaphore *lane_sem = upload_queue ? upload_queue->GetUploadLane() : nullptr;
     const uint64_t lane_value = upload_queue ? upload_queue->GetUploadLaneValue() : 0;
-    ::hgl::render::vulkan::SemaphoreSubmit lane_wait = ::hgl::render::vulkan::SemaphoreSubmit::Wait(
+    ::hgl::vulkan::SemaphoreSubmit lane_wait = ::hgl::vulkan::SemaphoreSubmit::Wait(
         lane_sem,lane_value,VK_PIPELINE_STAGE_2_COPY_BIT);
     const bool wait_lane = (lane_sem != nullptr && lane_value != 0);
 
-    const ::hgl::render::vulkan::SubmitResult submit_result = texture_queue->SubmitDetailed(
+    const ::hgl::vulkan::SubmitResult submit_result = texture_queue->SubmitDetailed(
         upload->cmd_buf,wait_lane ? &lane_wait : nullptr,wait_lane ? 1u : 0u,nullptr,0u);
 
     if(submit_result.IsSubmitted())
     {
         upload->core.BindSubmitResult(submit_result);
 
-        ::hgl::render::vulkan::Device *device = GetDevice();
-        ::hgl::render::vulkan::SubmissionTracker *tracker = device ? device->GetSubmissionTracker() : nullptr;
+        ::hgl::vulkan::Device *device = GetDevice();
+        ::hgl::vulkan::SubmissionTracker *tracker = device ? device->GetSubmissionTracker() : nullptr;
         if(!tracker || !tracker->AcquireEvidence(submit_result.token,&upload->evidence))
         {
             // 驱动已受理但无法取得可租证据：绝不猜测完成，立即隔离。
@@ -617,7 +617,7 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
                        static_cast<unsigned long long>(upload_id),
                        static_cast<unsigned long long>(submit_result.token.submit_serial));
             upload->has_evidence = false;
-            upload->core.ApplyCompletionQuery(::hgl::render::vulkan::SubmissionQueryResult::Error);
+            upload->core.ApplyCompletionQuery(::hgl::vulkan::SubmissionQueryResult::Error);
             if(out_reason) *out_reason = upload->core.GetReason();
             return TextureCandidateSubmitOutcome::Quarantined;
         }
@@ -646,7 +646,7 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
     {
         if(upload->cmd_buf)
         {
-            const ::hgl::render::vulkan::FrameDiag req = upload->cmd_buf->RequestUseDiscard(submit_result.reason);
+            const ::hgl::vulkan::FrameDiag req = upload->cmd_buf->RequestUseDiscard(submit_result.reason);
             if(!req.Ok())
             {
                 MLogErrorF(SceneModule,"[TextureCandidate] 未提交丢弃请求失败 id={} reason={}",
@@ -654,7 +654,7 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
             }
             else
             {
-                const ::hgl::render::vulkan::FrameDiag conf = upload->cmd_buf->ConfirmUseDiscard(submit_result.reason);
+                const ::hgl::vulkan::FrameDiag conf = upload->cmd_buf->ConfirmUseDiscard(submit_result.reason);
                 if(!conf.Ok())
                 {
                     MLogErrorF(SceneModule,"[TextureCandidate] 未提交丢弃确认失败 id={} reason={}",
@@ -676,7 +676,7 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
     // Failed / Unknown：可能已发出 ⇒ 保留并隔离候选、staging 与命令缓冲；旧图仍可读。
     MLogErrorF(SceneModule,"[TextureCandidate] 提交结果不可判定，候选隔离 id={} status={} reason={}",
                static_cast<unsigned long long>(upload_id),
-               ::hgl::render::vulkan::SubmitStatusName(submit_result.status),
+               ::hgl::vulkan::SubmitStatusName(submit_result.status),
                submit_result.reason?submit_result.reason:"");
     if(out_reason) *out_reason = upload->core.GetReason();
     return TextureCandidateSubmitOutcome::Quarantined;
@@ -692,11 +692,11 @@ TextureCandidateState TextureManager::PollTextureCandidateUpload(const uint64_t 
     if(state != TextureCandidateState::Submitted)
         return state;
 
-    const ::hgl::render::vulkan::SubmissionQueryResult query =
+    const ::hgl::vulkan::SubmissionQueryResult query =
         upload->has_evidence ? upload->evidence.Query()
-                             : ::hgl::render::vulkan::SubmissionQueryResult::Error;
+                             : ::hgl::vulkan::SubmissionQueryResult::Error;
 
-    if(query == ::hgl::render::vulkan::SubmissionQueryResult::Complete)
+    if(query == ::hgl::vulkan::SubmissionQueryResult::Complete)
     {
         if(!upload->core.IsCompletionReported())
         {
@@ -704,26 +704,26 @@ TextureCandidateState TextureManager::PollTextureCandidateUpload(const uint64_t 
             {
                 MLogErrorF(SceneModule,"[TextureCandidate] 完成但缺少命令单元/凭据，隔离 id={}",
                            static_cast<unsigned long long>(upload_id));
-                upload->core.ApplyCompletionQuery(::hgl::render::vulkan::SubmissionQueryResult::Error);
+                upload->core.ApplyCompletionQuery(::hgl::vulkan::SubmissionQueryResult::Error);
                 upload->has_evidence = false;
                 upload->evidence.Release();
                 ClearProgramTexturePendingUpload(upload_id);
                 return upload->core.GetState();
             }
 
-            const ::hgl::render::vulkan::GpuSubmissionToken &token = upload->core.GetSubmissionToken();
-            const ::hgl::render::vulkan::FrameDiag report = upload->cmd_buf->GetUseSet().ReportCompletion(
+            const ::hgl::vulkan::GpuSubmissionToken &token = upload->core.GetSubmissionToken();
+            const ::hgl::vulkan::FrameDiag report = upload->cmd_buf->GetUseSet().ReportCompletion(
                 token.queue_instance,token.submit_serial,
-                ::hgl::render::vulkan::DependencyCompletion::Complete);
+                ::hgl::vulkan::DependencyCompletion::Complete);
 
-            if(!report.Ok() && report.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)
+            if(!report.Ok() && report.status != ::hgl::vulkan::FrameSubmitStatus::Already)
             {
                 if(!upload->completion_report_logged)
                 {
                     upload->completion_report_logged = true;
                     MLogErrorF(SceneModule,"[TextureCandidate] 完成回报被拒，保留在飞 id={} status={} reason={}",
                                static_cast<unsigned long long>(upload_id),
-                               ::hgl::render::vulkan::FrameSubmitStatusName(report.status),
+                               ::hgl::vulkan::FrameSubmitStatusName(report.status),
                                report.reason?report.reason:"");
                 }
                 return state;
@@ -732,7 +732,7 @@ TextureCandidateState TextureManager::PollTextureCandidateUpload(const uint64_t 
             upload->core.MarkCompletionReported();
         }
 
-        upload->core.ApplyCompletionQuery(::hgl::render::vulkan::SubmissionQueryResult::Complete);
+        upload->core.ApplyCompletionQuery(::hgl::vulkan::SubmissionQueryResult::Complete);
         upload->has_evidence = false;
         upload->evidence.Release();
 
@@ -756,7 +756,7 @@ TextureCandidateState TextureManager::PollTextureCandidateUpload(const uint64_t 
         return upload->core.GetState();
     }
 
-    if(query == ::hgl::render::vulkan::SubmissionQueryResult::Pending)
+    if(query == ::hgl::vulkan::SubmissionQueryResult::Pending)
     {
         upload->core.ApplyCompletionQuery(query);
         return upload->core.GetState();
@@ -764,7 +764,7 @@ TextureCandidateState TextureManager::PollTextureCandidateUpload(const uint64_t 
 
     MLogErrorF(SceneModule,"[TextureCandidate] 完成查询不可证明，候选隔离 id={} query={}",
                static_cast<unsigned long long>(upload_id),
-               ::hgl::render::vulkan::SubmissionQueryResultName(query));
+               ::hgl::vulkan::SubmissionQueryResultName(query));
     upload->core.ApplyCompletionQuery(query);
     upload->has_evidence = false;
     upload->evidence.Release();
@@ -956,8 +956,8 @@ bool TextureManager::FinalizeQuarantinedTextureCandidateUpload(const uint64_t up
 }
 
 bool TextureManager::OnProgramTextureArrayPublish(void *user,
-                                                  ::hgl::render::vulkan::Texture2DArray *target,
-                                                  ::hgl::render::vulkan::Texture2DArray *candidate,
+                                                  ::hgl::vulkan::Texture2DArray *target,
+                                                  ::hgl::vulkan::Texture2DArray *candidate,
                                                   const uint64_t next_content_revision,
                                                   const char *reason)
 {
@@ -1042,7 +1042,7 @@ bool TextureManager::GetTextureCandidateUploadInfo(const uint64_t upload_id,Text
     return true;
 }
 
-::hgl::render::vulkan::Texture2DArray *TextureManager::GetTextureCandidateImage(const uint64_t upload_id) const
+::hgl::vulkan::Texture2DArray *TextureManager::GetTextureCandidateImage(const uint64_t upload_id) const
 {
     TextureCandidateUpload *upload = FindCandidateUpload(upload_id);
     return upload ? upload->candidate : nullptr;

@@ -17,7 +17,7 @@ namespace hgl
 
     namespace ecs
     {
-        using UBOColorPalette = ::hgl::render::vulkan::StructView<scene::ColorPalette>;
+        using UBOColorPalette = ::hgl::vulkan::StructView<scene::ColorPalette>;
 
         /**
          * ColorPaletteSystem

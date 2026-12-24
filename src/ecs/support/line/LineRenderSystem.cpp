@@ -21,7 +21,7 @@ namespace hgl::ecs
         return context->PipelineRegistry().Get(LineRenderPipeline::kName);
     }
 
-    void LineRenderSystem::OnRender(RenderPipelineBase* pipeline, hgl::render::vulkan::RenderCmdBuffer* cmd)
+    void LineRenderSystem::OnRender(RenderPipelineBase* pipeline, hgl::vulkan::RenderCmdBuffer* cmd)
     {
         if (!pipeline)
         {

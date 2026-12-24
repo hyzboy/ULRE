@@ -41,7 +41,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -180,7 +180,7 @@ namespace
         header.pixel_format.bits[1] = 8u;
         header.pixel_format.bits[2] = 8u;
         header.pixel_format.bits[3] = 8u;
-        header.pixel_format.datatype = static_cast<uint8_t>(hgl::render::vulkan::VulkanBaseType::UNORM);
+        header.pixel_format.datatype = static_cast<uint8_t>(hgl::vulkan::VulkanBaseType::UNORM);
         uint8_t pixels[kTexSize * kTexSize * 4u];
         for (uint32_t i = 0u; i < kTexSize * kTexSize; ++i)
         {
@@ -222,7 +222,7 @@ namespace
         header.pixel_format.bits[1] = 8u;
         header.pixel_format.bits[2] = 8u;
         header.pixel_format.bits[3] = 8u;
-        header.pixel_format.datatype = static_cast<uint8_t>(hgl::render::vulkan::VulkanBaseType::UNORM);
+        header.pixel_format.datatype = static_cast<uint8_t>(hgl::vulkan::VulkanBaseType::UNORM);
         ValueArray<uint8_t> pixels;
         pixels.Resize(static_cast<int>(header.width * header.height * 4u));
         uint8_t *dst = pixels.GetData();

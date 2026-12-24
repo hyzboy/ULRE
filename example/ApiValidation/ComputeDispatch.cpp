@@ -23,7 +23,7 @@
 #include<cstdint>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 
@@ -61,7 +61,7 @@ class ComputeDispatchApp: public WorkObject
     ComputePipeline *compute_pipeline = nullptr;
 
     ComputeCmdBuffer *compute_cmd    = nullptr;
-    hgl::render::vulkan::Queue      *compute_queue  = nullptr;
+    hgl::vulkan::Queue      *compute_queue  = nullptr;
 
 private:
 

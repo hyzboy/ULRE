@@ -8,7 +8,7 @@
 
 namespace hgl::mtl::contract
 {
-    const char *ResolveCapabilityTier(const ::hgl::render::vulkan::PhysicalDevice &pd)
+    const char *ResolveCapabilityTier(const ::hgl::vulkan::PhysicalDevice &pd)
     {
         const auto &limits = pd.GetLimits();
 
@@ -44,7 +44,7 @@ namespace hgl::mtl::contract
         }
     }
 
-    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::render::vulkan::PhysicalDevice &pd)
+    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::vulkan::PhysicalDevice &pd)
     {
         PhysicalDeviceProfileLite profile;
 

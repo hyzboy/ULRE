@@ -20,7 +20,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 #ifdef _WIN32
 namespace
@@ -60,7 +60,7 @@ namespace
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestDebugBridgeLifecycle"));
-    using hgl::render::vulkan::debug_bridge::Request;
+    using hgl::vulkan::debug_bridge::Request;
     const char valid[]="{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"set_debug_view\","
                        "\"params\":{\"irrelevant\":\"world_normal\",\"mode\":\"\\u006fff\"}}";
     Request parsed;
@@ -324,12 +324,12 @@ int main()
 
     // ── get_sync_trace：关闭态 / 参数校验 / 分页 / 过期 ────────────────
     {
-        using hgl::render::vulkan::SyncTrace;
-        using hgl::render::vulkan::SyncUseAccess;
-        using hgl::render::vulkan::SyncUseRecord;
-        using hgl::render::vulkan::SyncResourceKind;
-        using hgl::render::vulkan::SyncDeclarationSource;
-        using hgl::render::vulkan::SyncSubmitStatus;
+        using hgl::vulkan::SyncTrace;
+        using hgl::vulkan::SyncUseAccess;
+        using hgl::vulkan::SyncUseRecord;
+        using hgl::vulkan::SyncResourceKind;
+        using hgl::vulkan::SyncDeclarationSource;
+        using hgl::vulkan::SyncSubmitStatus;
 
         auto ask = [&](const char *text, char *out, size_t out_size) -> bool
         {
@@ -514,7 +514,7 @@ int main()
             return 66;
 
         // 7) 过期：翻过 8 帧历史后按旧 capture 分页必须报 capture_expired。
-        for(uint32_t i=0;i<=hgl::render::vulkan::kMaxSyncFrames;++i)
+        for(uint32_t i=0;i<=hgl::vulkan::kMaxSyncFrames;++i)
         {
             SyncTrace::BeginFrame(trace_world,100u+i);
             SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
@@ -595,7 +595,7 @@ int main()
     CloseHandle(pipe);
     // ── 批次 E：多附件捕获组的桥接协议（组路由、选择器互斥、submitted/completed 区分）──
     {
-        using Queue=hgl::render::vulkan::DebugCaptureQueue;
+        using Queue=hgl::vulkan::DebugCaptureQueue;
         using Attachment=Queue::Attachment;
         char group_response[4096]={};
         auto ask_group=[&](const char *text)->bool
@@ -804,8 +804,8 @@ int main()
     }
     // ── 批次 G：Pass 边界缓冲快照的桥接协议（十进制字符串 ID、选择器解析、稳定错误）──
     {
-        using SnapQueue=hgl::render::vulkan::DebugSnapshotQueue;
-        using Queue=hgl::render::vulkan::DebugCaptureQueue;
+        using SnapQueue=hgl::vulkan::DebugSnapshotQueue;
+        using Queue=hgl::vulkan::DebugCaptureQueue;
         char snap_response[4096]={};
         auto ask_snap=[&](const char *text)->bool
         {
@@ -913,7 +913,7 @@ int main()
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,4242);
         if(!buf)
             return 124;
-        hgl::render::vulkan::CaptureBufferInfo buf_info;
+        hgl::vulkan::CaptureBufferInfo buf_info;
         if(!Queue::GetBufferInfo(buf,buf_info))
             return 124;
         char request[512];
@@ -1252,7 +1252,7 @@ int main()
     //    transfer_src_missing（与快照拒绝原因一致）；所有者显式原因优先；
     //    含 SRC 的缓冲不带该原因。逐对象判据，避免跨对象误匹配。──
     {
-        using Queue=hgl::render::vulkan::DebugCaptureQueue;
+        using Queue=hgl::vulkan::DebugCaptureQueue;
         const uint64_t no_src=Queue::RegisterBufferMeta(
             "cap_no_src",4096,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT

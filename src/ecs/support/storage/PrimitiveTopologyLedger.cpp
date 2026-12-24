@@ -143,7 +143,7 @@ namespace hgl::ecs
             if (!MapPoolType(type, topology, fact))
                 continue;
 
-            const ::hgl::render::vulkan::ActiveRowPool *pool = registry->GetPool(type);
+            const ::hgl::vulkan::ActiveRowPool *pool = registry->GetPool(type);
             if (!pool)
                 continue;
 

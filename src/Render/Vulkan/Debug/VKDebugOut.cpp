@@ -5,7 +5,7 @@
 #include<iostream>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 namespace
 {
     const char VkDebugReportObjectTypename[][32]=
@@ -244,4 +244,4 @@ VkBool32 VKDebugOut::OnDebugReport(VkDebugReportFlagsEXT msgFlags,VkDebugReportO
 {
     return DefaultVulkanDebugReport(msgFlags,objType,srcObject,location,msgCode,pLayerPrefix,pMsg);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

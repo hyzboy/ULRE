@@ -131,7 +131,7 @@ namespace hgl::scene
 
     struct TextureManager::ProgramTextureArrayState
     {
-        ::hgl::render::vulkan::Texture2DArray *target = nullptr;
+        ::hgl::vulkan::Texture2DArray *target = nullptr;
         uint64_t target_unique_id = 0u;
         TextureCandidateImageSpec spec;
         ValueArray<TextureCandidateSubresource> subresources;
@@ -143,7 +143,7 @@ namespace hgl::scene
     };
 
     TextureManager::ProgramTextureArrayState *TextureManager::FindProgramTextureArray(
-        const ::hgl::render::vulkan::Texture2DArray *target) const
+        const ::hgl::vulkan::Texture2DArray *target) const
     {
         if(!target)
             return nullptr;
@@ -191,14 +191,14 @@ namespace hgl::scene
         }
     }
 
-    void TextureManager::ReleaseProgramTextureArray(::hgl::render::vulkan::Texture2DArray *target)
+    void TextureManager::ReleaseProgramTextureArray(::hgl::vulkan::Texture2DArray *target)
     {
         ProgramTextureArrayState *state = FindProgramTextureArray(target);
         if(state)
             ReleaseProgramTextureArrayState(state);
     }
 
-    bool TextureManager::RegisterProgramTextureArray(::hgl::render::vulkan::Texture2DArray *target,
+    bool TextureManager::RegisterProgramTextureArray(::hgl::vulkan::Texture2DArray *target,
                                                       const void *pixels,
                                                       const uint64_t bytes,
                                                       const char **out_reason)
@@ -244,7 +244,7 @@ namespace hgl::scene
         return true;
     }
 
-    bool TextureManager::GetProgramTextureArrayInfo(const ::hgl::render::vulkan::Texture2DArray *target,
+    bool TextureManager::GetProgramTextureArrayInfo(const ::hgl::vulkan::Texture2DArray *target,
                                                      ProgramTextureArrayInfo &out) const
     {
         out = ProgramTextureArrayInfo{};
@@ -259,7 +259,7 @@ namespace hgl::scene
         return true;
     }
 
-    bool TextureManager::CopyProgramTextureArraySnapshot(const ::hgl::render::vulkan::Texture2DArray *target,
+    bool TextureManager::CopyProgramTextureArraySnapshot(const ::hgl::vulkan::Texture2DArray *target,
                                                           ValueArray<uint8_t> &out_pixels) const
     {
         out_pixels.Clear();
@@ -273,7 +273,7 @@ namespace hgl::scene
         return true;
     }
 
-    uint64_t TextureManager::BeginProgramTextureArrayInitialUpload(::hgl::render::vulkan::Texture2DArray *target,
+    uint64_t TextureManager::BeginProgramTextureArrayInitialUpload(::hgl::vulkan::Texture2DArray *target,
                                                                     const uint64_t expected_base_revision,
                                                                     const char **out_reason)
     {
@@ -329,7 +329,7 @@ namespace hgl::scene
         return upload_id;
     }
 
-    uint64_t TextureManager::BeginProgramTextureArrayUpdate(::hgl::render::vulkan::Texture2DArray *target,
+    uint64_t TextureManager::BeginProgramTextureArrayUpdate(::hgl::vulkan::Texture2DArray *target,
                                                              const uint64_t expected_base_revision,
                                                              const ProgramTextureArrayWrite *writes,
                                                              const uint32_t write_count,
@@ -412,8 +412,8 @@ namespace hgl::scene
         return upload_id;
     }
 
-    bool TextureManager::CommitProgramTextureArrayPublish(::hgl::render::vulkan::Texture2DArray *target,
-                                                           ::hgl::render::vulkan::Texture2DArray *candidate,
+    bool TextureManager::CommitProgramTextureArrayPublish(::hgl::vulkan::Texture2DArray *target,
+                                                           ::hgl::vulkan::Texture2DArray *candidate,
                                                            const uint64_t upload_id,
                                                            const uint64_t next_content_revision)
     {
@@ -430,7 +430,7 @@ namespace hgl::scene
            || state->pixels.GetCount() == 0)
             return false;
 
-        ::hgl::render::vulkan::BindlessTextureManager *bindless = nullptr;
+        ::hgl::vulkan::BindlessTextureManager *bindless = nullptr;
         bool had_bindless_handle = false;
         if(GraphicsContext *gc = GetGraphicsContext())
         {
@@ -452,7 +452,7 @@ namespace hgl::scene
 
         // 旧图现由 candidate 对象持有，随待删队列在完成证据成立后销毁。
         const uint64_t ready_epoch =
-            ::hgl::render::vulkan::TextureRetireEpochFromSubmit(retire_serial);
+            ::hgl::vulkan::TextureRetireEpochFromSubmit(retire_serial);
         PendingTextureDelete pending{};
         pending.texture = candidate;
         pending.ready_epoch = ready_epoch;

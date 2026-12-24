@@ -23,7 +23,7 @@
 
 namespace vk_validation_test
 {
-    class ValidationCountOut : public hgl::render::vulkan::VKDebugOut
+    class ValidationCountOut : public hgl::vulkan::VKDebugOut
     {
     public:
         uint32_t utils_errors  = 0;

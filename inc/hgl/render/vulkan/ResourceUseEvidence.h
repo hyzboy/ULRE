@@ -33,7 +33,7 @@
 #include <hgl/type/ValueArray.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /// 证据汇合结论。
     enum class UseEvidenceState : uint8
@@ -280,6 +280,6 @@ namespace hgl::render::vulkan
             return true;
         }
     };//class ResourceUseEvidence
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

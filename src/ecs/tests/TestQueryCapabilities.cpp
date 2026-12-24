@@ -2,7 +2,7 @@
 #include <hgl/log/Log.h>
 
 using namespace hgl;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {

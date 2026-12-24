@@ -5,7 +5,7 @@
 #include<hgl/render/vulkan/Device.h>              // Device::FromDevice / UntrackObject
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 BufferOwner::~BufferOwner()
 {
@@ -41,4 +41,4 @@ BufferOwner::~BufferOwner()
     }
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

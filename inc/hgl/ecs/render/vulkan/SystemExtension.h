@@ -1,6 +1,6 @@
 #pragma once
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class RenderCmdBuffer;
 }
@@ -15,11 +15,11 @@ namespace hgl::ecs
     {
     public:
         virtual ~IVulkanRenderCommandSystem() = default;
-        virtual void RenderCommand(::hgl::render::vulkan::RenderCmdBuffer *cmd, float deltaTime) = 0;
+        virtual void RenderCommand(::hgl::vulkan::RenderCmdBuffer *cmd, float deltaTime) = 0;
     };
 
     bool InvokeVulkanRenderCommand(System *system,
-                                   ::hgl::render::vulkan::RenderCmdBuffer *cmd,
+                                   ::hgl::vulkan::RenderCmdBuffer *cmd,
                                    float deltaTime);
 
     /// Backend capability: a system that caches state dereferencing render pipelines.

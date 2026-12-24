@@ -5,7 +5,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * 提交链路故障注入开关（方案 A §R3-E / 关闭 B-7）。
@@ -115,6 +115,6 @@ private:
     static int BitIndex(uint32_t bit);
 };
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

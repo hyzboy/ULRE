@@ -6,7 +6,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 Device *CreateRenderDevice(VkInstance,const PhysicalDevice *,Window *);
 
 void CheckInstanceLayer(CharPointerList &layer_list,CreateInstanceLayerInfo *layer_info);
@@ -126,4 +126,4 @@ const PhysicalDevice *Instance::GetDevice(VkPhysicalDeviceType type)const
 
     return(nullptr);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

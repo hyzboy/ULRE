@@ -115,7 +115,7 @@ namespace hgl::ecs
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
         hgl::scene::GeometryFactoryInternal::DestroyRef(geometry);
-        hgl::render::vulkan::BufferLifecycleAccess::Destroy(mesh_draw_params); mesh_draw_params=nullptr;
+        hgl::vulkan::BufferLifecycleAccess::Destroy(mesh_draw_params); mesh_draw_params=nullptr;
         line_count   = 0;
         gpu_capacity = 0;
         backoff.Reset();
@@ -129,7 +129,7 @@ namespace hgl::ecs
 
     bool LineRenderPipeline::LineBuffer::EnsureCapacity(
         uint32_t needed,
-        ::hgl::render::vulkan::Device*     dev,
+        ::hgl::vulkan::Device*     dev,
         scene::BufferManager*    bm,
         uint32_t                 frame_serial,
         uint32_t                 frame_slot,
@@ -230,8 +230,8 @@ namespace hgl::ecs
 
         bool replacement_installed = false;
         {
-            ::hgl::render::vulkan::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
-            ::hgl::render::vulkan::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
+            ::hgl::vulkan::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
+            ::hgl::vulkan::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
             TransformIDAccessor candidate_va_transform(candidate_geometry->GetVertexAttribBuffer(transform_idx));
             SizeAccessor candidate_va_width(candidate_geometry->GetVertexAttribBuffer(size_idx));
             const bool pos_valid = candidate_va_pos.IsValid();
@@ -248,8 +248,8 @@ namespace hgl::ecs
             }
             else
             {
-                va_pos = static_cast<::hgl::render::vulkan::TypedArrayView3f &&>(candidate_va_pos);
-                va_color = static_cast<::hgl::render::vulkan::TypedArrayView1u8 &&>(candidate_va_color);
+                va_pos = static_cast<::hgl::vulkan::TypedArrayView3f &&>(candidate_va_pos);
+                va_color = static_cast<::hgl::vulkan::TypedArrayView1u8 &&>(candidate_va_color);
                 va_transform = static_cast<TransformIDAccessor &&>(candidate_va_transform);
                 va_width = static_cast<SizeAccessor &&>(candidate_va_width);
 
@@ -371,7 +371,7 @@ namespace hgl::ecs
         return true;
     }
 
-    void LineRenderPipeline::LineBuffer::Draw(::hgl::render::vulkan::RenderCmdBuffer* cmd)
+    void LineRenderPipeline::LineBuffer::Draw(::hgl::vulkan::RenderCmdBuffer* cmd)
     {
         if (!cmd)
         {
@@ -476,7 +476,7 @@ namespace hgl::ecs
         if (!rt)
             return false;
 
-        ::hgl::render::vulkan::RenderPass* rp = rt->GetRenderPass();
+        ::hgl::vulkan::RenderPass* rp = rt->GetRenderPass();
         if (!rp)
             return false;
 
@@ -512,7 +512,7 @@ namespace hgl::ecs
             return false;
 
         // ------- Create pipeline -------
-        // 管线按 ::hgl::render::vulkan::RenderPass 创建；初始化时不绑定当前 RT，Render() 按实际 pass 重建。
+        // 管线按 ::hgl::vulkan::RenderPass 创建；初始化时不绑定当前 RT，Render() 按实际 pass 重建。
         pipeline_config_ = ::hgl::mtl::MakeLineMeshConfig();
 
         SyncTransformBinding();
@@ -548,7 +548,7 @@ namespace hgl::ecs
         // L3-line-watermark：本帧先尝试释放已到期的旧三元组（保序，只放行水位线已越过
         // 的条目）。无凭据（未知水位线）时一条都不放，与接线前同行为。
         {
-            ::hgl::render::vulkan::Device *const flush_dev = device_;
+            ::hgl::vulkan::Device *const flush_dev = device_;
             const bool proof_all = flush_dev
                 && (flush_dev->IsQuiesceProven() || flush_dev->IsDeviceLost());
             const uint64_t proven = proof_all
@@ -867,7 +867,7 @@ namespace hgl::ecs
         }
     }
 
-    void LineRenderPipeline::Render(hgl::render::vulkan::RenderCmdBuffer* cmd)
+    void LineRenderPipeline::Render(hgl::vulkan::RenderCmdBuffer* cmd)
     {
         if (!cmd)
         {
@@ -898,11 +898,11 @@ namespace hgl::ecs
             return;
         }
 
-        ::hgl::render::vulkan::IRenderTarget* active_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
-        ::hgl::render::vulkan::RenderPass* active_pass = active_target ? active_target->GetRenderPass() : nullptr;
+        ::hgl::vulkan::IRenderTarget* active_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
+        ::hgl::vulkan::RenderPass* active_pass = active_target ? active_target->GetRenderPass() : nullptr;
         if (!active_pass)
         {
-            MLogWarningF(ECSLine,"[LineRenderPipeline] Render skipped: no active ::hgl::render::vulkan::RenderPass");
+            MLogWarningF(ECSLine,"[LineRenderPipeline] Render skipped: no active ::hgl::vulkan::RenderPass");
             return;
         }
         if (context_->Runner().PassScope().IsCardShadowLayerPass())
@@ -952,7 +952,7 @@ namespace hgl::ecs
         // l2w 表地址（A3-2：LineQuad 每段 l2w.mats[transform_id] 直查——palette 材质
         // 走 transform_id 流，不经 l2w_index）。l2w 表 = SyncTransformBinding 缓存的
         // transform_data_buffer（地址稳定，与 BindTransform(material_) 同一 buffer）。
-        ::hgl::render::vulkan::GPUBuffer *l2w_gpu = nullptr;
+        ::hgl::vulkan::GPUBuffer *l2w_gpu = nullptr;
         if (bound_transform_data_buffer_)
             l2w_gpu = bound_transform_data_buffer_->GetGPUBuffer();
 
@@ -1041,7 +1041,7 @@ namespace hgl::ecs
             }
         }
 
-        pipeline_    = nullptr; // owned by ::hgl::render::vulkan::RenderPass
+        pipeline_    = nullptr; // owned by ::hgl::vulkan::RenderPass
         device_      = nullptr;
         initialized_ = false;
         shutdown_deferred_ = false;

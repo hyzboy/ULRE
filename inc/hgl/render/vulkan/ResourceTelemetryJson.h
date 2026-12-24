@@ -13,7 +13,7 @@
 #include <hgl/core/ResourceHandleCodec.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * 协议 schema 标识（rh9-schema）。
@@ -149,6 +149,6 @@ namespace hgl::render::vulkan
      * 也拿到可比对文本。失败时 `valid` 为假、`error` 给出原因，不抛异常。
      */
     AnsiString SaveResourceTelemetryBaselineJSON();
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

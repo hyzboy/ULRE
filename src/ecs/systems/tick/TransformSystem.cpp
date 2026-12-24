@@ -468,7 +468,7 @@ namespace hgl::ecs
             return;
 
         // 世界自身维护 current/previous 两个逻辑版本；不再由 RT 的全局槽数决定。
-        const uint32_t ring_frames = ::hgl::render::vulkan::RingLayout::kDefaultRingFrames;
+        const uint32_t ring_frames = ::hgl::vulkan::RingLayout::kDefaultRingFrames;
 
         // 行预算的唯一真源是世界的变换存储（T10/B1a：声明式预算 + 预分配）。
         const TransformDataStorage *storage = world->Spatial().Transforms();

@@ -26,7 +26,7 @@
 #include <hgl/type/ValueArray.h>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {

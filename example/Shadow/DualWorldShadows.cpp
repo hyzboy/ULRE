@@ -64,7 +64,7 @@
 #include<cstdlib>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 
@@ -532,7 +532,7 @@ public:
 
     void InstallIsolationHook()
     {
-        auto *rt = dynamic_cast<::hgl::render::vulkan::SwapchainRenderTarget *>(
+        auto *rt = dynamic_cast<::hgl::vulkan::SwapchainRenderTarget *>(
             ecs_context ? ecs_context->Environment().GetRenderTarget() : nullptr);
         if (!rt)
         {

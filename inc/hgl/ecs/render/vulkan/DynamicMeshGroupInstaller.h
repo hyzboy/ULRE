@@ -5,7 +5,7 @@ namespace hgl::ecs
     class ECSContext;
 }
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class IRenderTarget;
 }
@@ -13,5 +13,5 @@ namespace hgl::render::vulkan
 namespace hgl::ecs
 {
     /// Installs the dynamic mesh pipeline and its thin build/draw proxies without enabling other render groups.
-    bool InstallDynamicMeshGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt);
+    bool InstallDynamicMeshGroup(ECSContext *ctx, ::hgl::vulkan::IRenderTarget *default_rt);
 }

@@ -36,19 +36,19 @@
 
 namespace hgl::scene
 {
-    inline void PushRootAddresses(::hgl::render::vulkan::RenderCmdBuffer *cmd,
-                                  ::hgl::render::vulkan::Device *dev,
+    inline void PushRootAddresses(::hgl::vulkan::RenderCmdBuffer *cmd,
+                                  ::hgl::vulkan::Device *dev,
                                   const VkPipelineLayout layout,
                                   const uint64_t addr_global_addresses,
                                   const uint64_t addr_world_addresses,
-                                  ::hgl::render::vulkan::GPUBuffer *mesh_draw_params,
-                                  ::hgl::render::vulkan::GPUBuffer *l2w                     = nullptr,
-                                  ::hgl::render::vulkan::GPUBuffer *l2w_index               = nullptr,
-                                  ::hgl::render::vulkan::GPUBuffer *mtl_data_addrs          = nullptr,
+                                  ::hgl::vulkan::GPUBuffer *mesh_draw_params,
+                                  ::hgl::vulkan::GPUBuffer *l2w                     = nullptr,
+                                  ::hgl::vulkan::GPUBuffer *l2w_index               = nullptr,
+                                  ::hgl::vulkan::GPUBuffer *mtl_data_addrs          = nullptr,
                                   uint64_t    addr_texture_references = 0,
-                                  ::hgl::render::vulkan::GPUBuffer *text_char_info          = nullptr,
-                                  ::hgl::render::vulkan::GPUBuffer *text_char_style         = nullptr,
-                                  ::hgl::render::vulkan::GPUBuffer *text_char_inst          = nullptr,
+                                  ::hgl::vulkan::GPUBuffer *text_char_info          = nullptr,
+                                  ::hgl::vulkan::GPUBuffer *text_char_style         = nullptr,
+                                  ::hgl::vulkan::GPUBuffer *text_char_inst          = nullptr,
                                   uint32_t    camera_row              = 0,
                                   // T3i（③ 多批）：共享竞技场切片偏移（字节）。追加在末尾
                                   // ⇒ 既有位置参数调用不受影响。调用方负责保证偏移后
@@ -88,7 +88,7 @@ namespace hgl::scene
 
         ::hgl::mtl::RootAddresses ra{};
 
-        const auto fill = [&](uint64_t &slot, ::hgl::render::vulkan::GPUBuffer *gpu, VkDeviceSize offset = 0)
+        const auto fill = [&](uint64_t &slot, ::hgl::vulkan::GPUBuffer *gpu, VkDeviceSize offset = 0)
         {
             if (gpu)
                 slot = dev->GetBufferDeviceAddressAligned16(gpu->GetVkDeviceBuffer()) + offset;
@@ -125,12 +125,12 @@ namespace hgl::scene
     /// Per-record callers that already registered raw BDA reads through a BufferRangePool
     /// (for example TransformReadBinding) push those verified addresses directly instead of
     /// deriving an address from an unrelated whole-buffer pointer.
-    inline void PushRootAddressesWithRawTransform(::hgl::render::vulkan::RenderCmdBuffer *cmd,
-                                                  ::hgl::render::vulkan::Device *dev,
+    inline void PushRootAddressesWithRawTransform(::hgl::vulkan::RenderCmdBuffer *cmd,
+                                                  ::hgl::vulkan::Device *dev,
                                                   const VkPipelineLayout layout,
                                                   const uint64_t addr_global_addresses,
                                                   const uint64_t addr_world_addresses,
-                                                  ::hgl::render::vulkan::GPUBuffer *mesh_draw_params,
+                                                  ::hgl::vulkan::GPUBuffer *mesh_draw_params,
                                                   const uint64_t raw_l2w_address,
                                                   const uint64_t raw_l2w_index_address,
                                                   const uint32_t camera_row)

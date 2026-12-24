@@ -18,7 +18,7 @@ namespace
 
 namespace hgl::ecs
 {
-    bool InstallDynamicMeshGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *)
+    bool InstallDynamicMeshGroup(ECSContext *ctx, ::hgl::vulkan::IRenderTarget *)
     {
         if (!ctx)
             return false;

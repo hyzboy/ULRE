@@ -8,7 +8,7 @@
 #include<cassert>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 // 对象名字缓冲区大小常量
 constexpr size_t OBJECT_NAME_BUFFER_SIZE = 128;
@@ -151,6 +151,6 @@ struct ObjectNameBuilder
 #define VK_NAME_WITH_TYPE(obj_name, caller_type) \
     ObjectNameBuilder(obj_name).AppendCallerType(typeid(caller_type))
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

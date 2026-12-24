@@ -150,7 +150,7 @@ namespace hgl
             /// 成功时把「身份 + 槽 + mip + 格式」写进 `binding_out`（失败置默认值并返回 false）；
             /// **不再回填裸指针**：调用方需要纹理对象时当次解析、当次使用。
             bool LoadSkyTexture(const OSString &uri, SkyTextureBinding *binding_out, bool allow_irradiance_stream=false);
-            bool BindSkyTexture(SkyTextureBinding &binding, ::hgl::render::vulkan::Texture *texture, const OSString &uri);
+            bool BindSkyTexture(SkyTextureBinding &binding, ::hgl::vulkan::Texture *texture, const OSString &uri);
             bool TryCompleteSkyIBL();
             bool sky_ibl_pending = false;
 

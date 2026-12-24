@@ -5,7 +5,7 @@
 #include<hgl/render/vulkan/Instance.h>
 #include<hgl/type/Smart.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 

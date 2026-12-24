@@ -65,11 +65,11 @@ namespace hgl::ecs
         template<typename RowType>
         bool BuildWorldRowTable(const char *tag, const char *name_suffix, VkDeviceSize bytes,
                                 hgl::scene::GraphicsContext *gc,
-                                hgl::render::vulkan::Device *gpu_device,
+                                hgl::vulkan::Device *gpu_device,
                                 const char *world_name,
-                                ::hgl::render::vulkan::BufferUpdateClass update_class,
-                                ::hgl::render::vulkan::Buffer *&out_buffer,
-                                ::hgl::render::vulkan::StructView<RowType> *&out_view,
+                                ::hgl::vulkan::BufferUpdateClass update_class,
+                                ::hgl::vulkan::Buffer *&out_buffer,
+                                ::hgl::vulkan::StructView<RowType> *&out_view,
                                 uint64_t &out_addr)
         {
             if (!gc)
@@ -97,10 +97,10 @@ namespace hgl::ecs
 
             out_buffer->SetUpdateClass(update_class);
 
-            out_view = ::hgl::render::vulkan::StructView<RowType>::Create(out_buffer, false);
+            out_view = ::hgl::vulkan::StructView<RowType>::Create(out_buffer, false);
             if (!out_view)
             {
-                MLogErrorF(ECSRender,"[{}] ::hgl::render::vulkan::StructView create failed", tag);
+                MLogErrorF(ECSRender,"[{}] ::hgl::vulkan::StructView create failed", tag);
                 return false;
             }
 
@@ -148,7 +148,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 if (world_addresses_capture_id)
                 {
-                    ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(world_addresses_capture_id);
+                    ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(world_addresses_capture_id);
                     world_addresses_capture_id = 0;
                 }
 #endif
@@ -161,7 +161,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 if (entity_gpu_capture_id)
                 {
-                    ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(entity_gpu_capture_id);
+                    ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(entity_gpu_capture_id);
                     entity_gpu_capture_id = 0;
                 }
 #endif
@@ -219,7 +219,7 @@ namespace hgl::ecs
                 "WorldGPUResources::InitializeWorldAddressesTable", "AddressesTable",
                 VkDeviceSize(scene::kWorldAddressesSlotStride) * scene::kWorldAddressesSlotCount,
                 gc, gpu_device, world_name_cstr,
-                ::hgl::render::vulkan::BufferUpdateClass::Default,
+                ::hgl::vulkan::BufferUpdateClass::Default,
                 world_addresses_buffer, world_addresses_table, world_addresses_addr))
             return false;
 
@@ -234,7 +234,7 @@ namespace hgl::ecs
 
         // P4：世界地址表（CreateSSBO，含 TRANSFER_SRC）接入诊断快照能力表。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        world_addresses_capture_id = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+        world_addresses_capture_id = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
             world_addresses_buffer,
             (AnsiString("World:") + world_name + ":AddressesTable").c_str());
 #endif
@@ -306,7 +306,7 @@ namespace hgl::ecs
                     * VkDeviceSize(EntityRenderIDTable::kRowStride)
                     * VkDeviceSize(sizeof(scene::RenderItemDescriptor)),
                 gc, gpu_device, world_name_cstr,
-                ::hgl::render::vulkan::BufferUpdateClass::Default,
+                ::hgl::vulkan::BufferUpdateClass::Default,
                 entity_render_id_buffer, entity_render_id_view, entity_render_id_table_addr))
             return false;
 
@@ -348,7 +348,7 @@ namespace hgl::ecs
                 VkDeviceSize(scene::kWorldAddressesSlotCount)
                     * VkDeviceSize(EntityGPUTable::kCapacity) * VkDeviceSize(sizeof(EntityGPU)),
                 gc, gpu_device, world_name_cstr,
-                ::hgl::render::vulkan::BufferUpdateClass::Default,
+                ::hgl::vulkan::BufferUpdateClass::Default,
                 entity_gpu_buffer, entity_gpu_view, entity_gpu_table_addr))
             return false;
 
@@ -367,7 +367,7 @@ namespace hgl::ecs
 
         // P4：实体行表（CreateSSBO，含 TRANSFER_SRC）接入诊断快照能力表。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        entity_gpu_capture_id = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+        entity_gpu_capture_id = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
             entity_gpu_buffer,
             (AnsiString("World:") + world_name + ":EntityGPUTable").c_str());
 #endif
@@ -405,7 +405,7 @@ namespace hgl::ecs
                 "WorldGPUResources::InitializeLightRowTable", "LightRows",
                 one_copy * VkDeviceSize(scene::kWorldAddressesSlotCount),
                 gc, gpu_device, world_name_cstr,
-                ::hgl::render::vulkan::BufferUpdateClass::Default,
+                ::hgl::vulkan::BufferUpdateClass::Default,
                 light_row_buffer, light_row_view, light_row_table_addr))
             return false;
 
@@ -452,7 +452,7 @@ namespace hgl::ecs
                 "WorldGPUResources::InitializeShadowInfoTable", "ShadowInfo",
                 one_copy * VkDeviceSize(scene::kWorldAddressesSlotCount),
                 gc, gpu_device, world_name_cstr,
-                ::hgl::render::vulkan::BufferUpdateClass::Deferred,
+                ::hgl::vulkan::BufferUpdateClass::Deferred,
                 shadow_info_buffer, shadow_info_view, shadow_info_addr))
             return false;
 

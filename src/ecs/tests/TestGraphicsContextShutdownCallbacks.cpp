@@ -3,7 +3,7 @@
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
@@ -13,7 +13,7 @@ namespace
     void FirstCallback() { ++first_count; }
     void SecondCallback() { ++second_count; }
 
-    class Dependent final : public hgl::render::vulkan::IDeviceCloseContributor
+    class Dependent final : public hgl::vulkan::IDeviceCloseContributor
     {
     public:
         const char *CloseContributorName() const override { return "TestDependent"; }
@@ -35,7 +35,7 @@ int main()
         Dependent dependent;
         if (!graphics.RegisterCloseDependent(&dependent)
          || !graphics.RegisterCloseDependent(&dependent)
-         || graphics.Close().status != hgl::render::vulkan::DeviceCloseStatus::Blocked
+         || graphics.Close().status != hgl::vulkan::DeviceCloseStatus::Blocked
          || first_count != 0 || second_count != 0)
         {
             GLogError(u8"GraphicsContext did not preserve live dependents");

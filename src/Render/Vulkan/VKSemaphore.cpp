@@ -1,7 +1,7 @@
 ﻿#include<hgl/render/vulkan/VKSemaphore.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 Semaphore::~Semaphore()
 {
     Device *owner = Device::FromDevice(device);
@@ -10,4 +10,4 @@ Semaphore::~Semaphore()
 
     vkDestroySemaphore(device,sem,nullptr);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

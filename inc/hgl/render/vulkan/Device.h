@@ -30,7 +30,7 @@
 #include<vector>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 class IndirectDispatchBuffer;
 class IndirectMeshTaskBuffer;
 class StagedBuffer;
@@ -147,7 +147,7 @@ public:
      * （ODR 不一致），并让 Release 测试目标直接编译失败。生产代码看不到任何
      * 可调用的构造入口。
      */
-    friend struct ::hgl::render::vulkan::VulkanDeviceTestAccess;
+    friend struct ::hgl::vulkan::VulkanDeviceTestAccess;
 
     virtual ~Device();
 
@@ -710,6 +710,6 @@ public: // Compute Pipeline相关
     ComputePipeline *CreateComputePipeline(const AnsiString &name, VkShaderModule shader_module, VkPipelineLayout pipeline_layout, const bool owns_pipeline_layout=false);
 
 };//class Device
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

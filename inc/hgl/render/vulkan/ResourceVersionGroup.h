@@ -25,7 +25,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     enum class VersionGroupKind : uint8
     {
@@ -244,4 +244,4 @@ namespace hgl::render::vulkan
             return sealed_ && ContainsMember(member) && !set.IsGroupHeldMember(member);
         }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -30,7 +30,7 @@
 #include <hgl/render/vulkan/DeferredRetirementQueue.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     template<typename Tag, typename Payload>
     class ResourceRetirementRing
@@ -746,6 +746,6 @@ namespace hgl::render::vulkan
             }
         }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

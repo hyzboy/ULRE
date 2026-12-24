@@ -106,7 +106,7 @@ namespace hgl::ecs::detail
         ///
         /// @param bm 非空时经 `BufferManager` 托管创建（VertexAttribBuffer/IBO 有本体身份，可登记用途
         ///        与持有份额）；为空则退回 device 直连路径（无托管身份、不可声明覆盖）。
-        bool Create(::hgl::render::vulkan::Device *dev,
+        bool Create(::hgl::vulkan::Device *dev,
                     scene::BufferManager *bm,
                     const scene::GeometryVertexFormat &format,
                     const AnsiString &name,
@@ -154,7 +154,7 @@ namespace hgl::ecs::detail
      * @brief 被替换下来的旧线段缓冲三元组 + 它的有界退休阈值。
      *
      * 为什么需要它（L3-line-watermark）：扩容替换旧缓冲原本要求
-     * `::hgl::render::vulkan::Device::WaitIdleResult()` 成功才允许销毁 —— 那是**设备级**停顿，
+     * `::hgl::vulkan::Device::WaitIdleResult()` 成功才允许销毁 —— 那是**设备级**停顿，
      * 每涨一次容量就卡一次全设备。但扩容路径已经强制要求 `BufferManager`
      * （device 直连几何在 `EnsureCapacity` 里被拒绝），因此有资格做**有界退休**：
      * 旧三元组保持存活，等「已证明完成」水位越过阈值再释放。
@@ -188,19 +188,19 @@ namespace hgl::ecs::detail
                                 uint64_t proven_completed,
                                 bool proof_all);
 
-    bool RecordGeometryReadUses(::hgl::render::vulkan::RenderCmdBuffer *cmd, const scene::Geometry *geometry);
+    bool RecordGeometryReadUses(::hgl::vulkan::RenderCmdBuffer *cmd, const scene::Geometry *geometry);
 
     /**
-     * @brief 在发绘制命令前登记一个自有 ::hgl::render::vulkan::Buffer 的 Read 用途。
+     * @brief 在发绘制命令前登记一个自有 ::hgl::vulkan::Buffer 的 Read 用途。
      *
      * 线条把 per-draw 参数表的设备地址写进 push constant（BDA），shader 会直接读取
      * 该缓冲；它不在几何 VertexAttribBuffer 里，`RecordGeometryReadUses` 覆盖不到（L3-2a）。
      *
-     * @param identity 缓冲的本体身份（`::hgl::render::vulkan::Buffer::GetResourceIdentity()`）
+     * @param identity 缓冲的本体身份（`::hgl::vulkan::Buffer::GetResourceIdentity()`）
      * @param what     诊断标签（`"Line:mesh_draw_params"` 等）
      * @return false 表示身份不可用或登记被拒 —— 调用方必须放弃本次绘制。
      */
-    bool RecordBufferReadUse(::hgl::render::vulkan::RenderCmdBuffer *cmd,
-                             const ::hgl::render::vulkan::ResourceIdentity &identity,
+    bool RecordBufferReadUse(::hgl::vulkan::RenderCmdBuffer *cmd,
+                             const ::hgl::vulkan::ResourceIdentity &identity,
                              const char *what);
 }//namespace hgl::ecs::detail

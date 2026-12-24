@@ -1,7 +1,7 @@
 ﻿#include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/render/vulkan/Texture/GenMipmaps.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 void GenerateMipmaps(TextureCmdBuffer *texture_cmd_buf,
                      VkImage image,
                      VkImageAspectFlags aspect_mask,
@@ -85,4 +85,4 @@ void GenerateMipmaps(TextureCmdBuffer *texture_cmd_buf,
 {
     GenerateMipmaps(texture_cmd_buf, image, aspect_mask, extent, mipLevels, 0, layer_count);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

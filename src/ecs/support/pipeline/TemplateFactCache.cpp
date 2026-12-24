@@ -88,7 +88,7 @@ namespace hgl::ecs
         if (out_vram_reads)
             *out_vram_reads += reads;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        ::hgl::render::vulkan::RenderHealthLedger::ReportVRAMReadback("BatchPhase", reads, "TemplateFactCache ModelPartRow PCIe read");
+        ::hgl::vulkan::RenderHealthLedger::ReportVRAMReadback("BatchPhase", reads, "TemplateFactCache ModelPartRow PCIe read");
 #endif
 
         Facts &slot = facts[template_id];

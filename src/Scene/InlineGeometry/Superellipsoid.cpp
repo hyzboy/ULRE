@@ -151,9 +151,9 @@ namespace hgl::scene::inline_geometry
 
         // 生成索引 (使用Sphere索引模式)
         {
-            const ::hgl::render::vulkan::IndexType index_type = pc->GetIndexType();
+            const ::hgl::vulkan::IndexType index_type = pc->GetIndexType();
 
-            if (index_type == ::hgl::render::vulkan::IndexType::U32) IndexGenerator::CreateSphereIndices<uint32>(pc, nV, nU);else
+            if (index_type == ::hgl::vulkan::IndexType::U32) IndexGenerator::CreateSphereIndices<uint32>(pc, nV, nU);else
                 return nullptr;
         }
 

@@ -525,22 +525,22 @@ namespace
         Check(ContainsToken(buffer_hdr, "BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,"),
               "PT-6a1 RetireIBO 入口存在");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,",
-                              "uint32 PumpIBORetirement(", "const ::hgl::render::vulkan::GpuSubmissionToken &token,"),
+                              "uint32 PumpIBORetirement(", "const ::hgl::vulkan::GpuSubmissionToken &token,"),
               "PT-6a2 RetireIBO 要求凭据");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireVertexAttribBuffer(BufferHandle handle,",
-                              "BufferRetireRing::RetireResult RetireDeviceBuffer(", "const ::hgl::render::vulkan::GpuSubmissionToken &token,"),
+                              "BufferRetireRing::RetireResult RetireDeviceBuffer(", "const ::hgl::vulkan::GpuSubmissionToken &token,"),
               "PT-6a3 RetireVertexAttribBuffer 要求凭据");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,",
-                              "BufferAddress::Resolve()", "const ::hgl::render::vulkan::GpuSubmissionToken &token,"),
+                              "BufferAddress::Resolve()", "const ::hgl::vulkan::GpuSubmissionToken &token,"),
               "PT-6a4 RetireDeviceBuffer 要求凭据");
-        Check(ContainsToken(buffer_hdr, "uint32 PumpBufferRetirement(const ::hgl::render::vulkan::GpuSubmissionToken *token,")
-                  && ContainsToken(buffer_hdr, "const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);"),
+        Check(ContainsToken(buffer_hdr, "uint32 PumpBufferRetirement(const ::hgl::vulkan::GpuSubmissionToken *token,")
+                  && ContainsToken(buffer_hdr, "const ::hgl::vulkan::SubmissionCompletionOracle *oracle);"),
               "PT-6a5 Buffer 收割必须同时接受真实凭据与完成预言机");
 
-        Check(SegmentContains(program_hdr, "bool RetireShaderProgram(::hgl::render::vulkan::ShaderProgram *mtl,",
-                              "int PumpShaderProgramRetirement(", "const ::hgl::render::vulkan::GpuSubmissionToken &token,"),
+        Check(SegmentContains(program_hdr, "bool RetireShaderProgram(::hgl::vulkan::ShaderProgram *mtl,",
+                              "int PumpShaderProgramRetirement(", "const ::hgl::vulkan::GpuSubmissionToken &token,"),
               "PT-6a6 RetireShaderProgram 要求凭据");
-        Check(SegmentContains(program_hdr, "bool RetireComputePipeline(const ComputePipelineHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token,",
+        Check(SegmentContains(program_hdr, "bool RetireComputePipeline(const ComputePipelineHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token,",
                               "int PumpComputePipelineRetirement(", "const char *reason = nullptr);"),
               "PT-6a7 RetireComputePipeline 要求凭据");
         Check(ContainsToken(program_hdr, "DeferredRetirementQueue::Stats GetComputePipelineRetirementStats() const"),
@@ -553,11 +553,11 @@ namespace
               "PT-6a10 管线收割只经完成预言机");
 
         Check(ContainsToken(texture_hdr,
-                            "bool RetireTextureAsset(TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token, const char *reason = nullptr);"),
+                            "bool RetireTextureAsset(TextureHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token, const char *reason = nullptr);"),
               "PT-6a11 TextureManager::RetireTextureAsset 要求凭据");
         Check(ContainsToken(texture_hdr, "DeferredRetirementQueue::Stats GetTextureRetirementStats() const;"),
               "PT-6a12 纹理退休统计可观测");
-        Check(SegmentContains(texture_table_hdr, "bool RetireTextureAsset(TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token,",
+        Check(SegmentContains(texture_table_hdr, "bool RetireTextureAsset(TextureHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token,",
                               "int PumpTextureRetirement(", "const char *reason = nullptr);"),
               "PT-6a13 TextureAssetTable::RetireTextureAsset 要求凭据");
         Check(ContainsToken(texture_table_hdr, "texture_retire_ring_.PendingRetirementCount()"),
@@ -634,10 +634,10 @@ namespace
               "PT-6c2 行触摸序号可查询");
         Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "row_pool.IsPendingRelease(allocation.row_index)"),
               "PT-6c3 已在释放中的行拒绝重复退休");
-        Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "if (touch_serial == ::hgl::render::vulkan::ActiveRowPool::UnknownTouchSerial)"),
+        Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "if (touch_serial == ::hgl::vulkan::ActiveRowPool::UnknownTouchSerial)"),
               "PT-6c4 无记账即拒绝受理");
         Check(OrderedAfter(mtrp_src, B_MTRP,
-                           "if (touch_serial == ::hgl::render::vulkan::ActiveRowPool::UnknownTouchSerial)",
+                           "if (touch_serial == ::hgl::vulkan::ActiveRowPool::UnknownTouchSerial)",
                            "return row_pool.ReleaseDeferred(allocation.row_index, touch_serial);"),
               "PT-6c5 拒绝门先于任何释放调用");
         Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP,
@@ -713,8 +713,8 @@ namespace
         const char *target_token = strstr(target_hdr.c_str(), "GpuSubmissionToken");
         Check(target_token != nullptr
                   && strstr(target_token + strlen("GpuSubmissionToken"), "GpuSubmissionToken") == nullptr
-                  && ContainsToken(target_hdr, "bool Destroy(::hgl::render::vulkan::IRenderTarget *rt, const ::hgl::render::vulkan::GpuSubmissionToken *usage_token = nullptr);")
-                  && ContainsToken(target_hdr, "int PumpRenderTargetRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);"),
+                  && ContainsToken(target_hdr, "bool Destroy(::hgl::vulkan::IRenderTarget *rt, const ::hgl::vulkan::GpuSubmissionToken *usage_token = nullptr);")
+                  && ContainsToken(target_hdr, "int PumpRenderTargetRetirement(const ::hgl::vulkan::SubmissionCompletionOracle *oracle);"),
               "PT-6d7 渲染目标管理器保留可选外部真实凭据，退休只走完成证明或设备静默");
 
         Check(ContainsToken(font_hdr, "void DrainFontSourceDestroy();"),

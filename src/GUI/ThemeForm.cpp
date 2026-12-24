@@ -7,7 +7,7 @@ namespace hgl
 {
     namespace gui
     {
-        ThemeForm::ThemeForm(Form *f,::hgl::render::vulkan::OffscreenRenderTarget *rt,::hgl::render::vulkan::RenderCmdBuffer *rc)
+        ThemeForm::ThemeForm(Form *f,::hgl::vulkan::OffscreenRenderTarget *rt,::hgl::vulkan::RenderCmdBuffer *rc)
         {
             form=f;
             render_target=rt;
@@ -20,7 +20,7 @@ namespace hgl
             delete render_target;
         }
 
-        bool ThemeForm::SetRenderTarget(::hgl::render::vulkan::OffscreenRenderTarget *rt)
+        bool ThemeForm::SetRenderTarget(::hgl::vulkan::OffscreenRenderTarget *rt)
         {
             SAFE_CLEAR(render_target);
 

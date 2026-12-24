@@ -8,7 +8,7 @@
 #include <hgl/render/vulkan/VkContractAliases.h>
 #include <hgl/render/vulkan/VK.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class Device;
     class RenderCmdBuffer;
@@ -178,4 +178,4 @@ namespace hgl::render::vulkan
 
         BufferRangePoolStats GetStats() const;
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

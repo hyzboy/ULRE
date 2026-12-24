@@ -145,7 +145,7 @@ namespace hgl::ecs
                     ApplyComplementDitherRecipe(effective_recipe);
             }
 
-            ::hgl::render::vulkan::ShaderProgram *program = EnsureTemplateGroupProgram(
+            ::hgl::vulkan::ShaderProgram *program = EnsureTemplateGroupProgram(
                 world, variant_table, runtime_table, row_id, shadow_pass,
                 grp_desc.primitive_type, vertex_format,
                 use_meshlet_task_pipeline,
@@ -178,7 +178,7 @@ namespace hgl::ecs
             }
 
             ::hgl::mtl::MaterialPipelineConfig pipeline_config{};
-            ::hgl::render::vulkan::Pipeline *pipeline = render_pass->CreatePipeline(program, render_state, &pipeline_config);
+            ::hgl::vulkan::Pipeline *pipeline = render_pass->CreatePipeline(program, render_state, &pipeline_config);
             if (!pipeline)
             {
                 drop_group(g, "TemplatePipelineUnavailable", "Template group pipeline could not be resolved");
@@ -188,7 +188,7 @@ namespace hgl::ecs
             DepthPrepassPipeline depth_prepass;
             MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
             ::hgl::mtl::MaterialPipelineConfig depth_source_config{};
-            ::hgl::render::vulkan::ShaderProgram *depth_shadow_program = nullptr;
+            ::hgl::vulkan::ShaderProgram *depth_shadow_program = nullptr;
             auto *graphics_context = world->Environment().GetGraphicsContext();
             auto *material_manager =
                 graphics_context ? graphics_context->GetMaterialManager() : nullptr;

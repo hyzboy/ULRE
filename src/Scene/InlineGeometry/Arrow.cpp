@@ -208,7 +208,7 @@ namespace hgl::scene::inline_geometry
         }
 
         // Generate indices
-        const ::hgl::render::vulkan::IndexType index_type = pc->GetIndexType();
+        const ::hgl::vulkan::IndexType index_type = pc->GetIndexType();
 
         auto generate_indices = [&](auto *ip) -> void
         {
@@ -278,7 +278,7 @@ namespace hgl::scene::inline_geometry
             }
         };
 
-        if (index_type == ::hgl::render::vulkan::IndexType::U32) {
+        if (index_type == ::hgl::vulkan::IndexType::U32) {
             auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
             generate_indices(ip);
@@ -515,7 +515,7 @@ namespace hgl::scene::inline_geometry
         vertex_base += 4 * 3;
 
         // Generate indices
-        const ::hgl::render::vulkan::IndexType index_type = pc->GetIndexType();
+        const ::hgl::vulkan::IndexType index_type = pc->GetIndexType();
 
         auto generate_indices = [&](auto *ip) -> void
         {
@@ -571,7 +571,7 @@ namespace hgl::scene::inline_geometry
             }
         };
 
-        if (index_type == ::hgl::render::vulkan::IndexType::U32) {
+        if (index_type == ::hgl::vulkan::IndexType::U32) {
             auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
             generate_indices(ip);

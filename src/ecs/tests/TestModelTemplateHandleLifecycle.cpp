@@ -24,7 +24,7 @@
 
 #include <type_traits>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 using namespace hgl;
 using namespace hgl::ecs;

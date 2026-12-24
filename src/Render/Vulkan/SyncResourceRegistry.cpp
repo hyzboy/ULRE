@@ -1,7 +1,7 @@
 #include<hgl/render/vulkan/SyncResourceRegistry.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     uint32_t SyncResourceRegistry::AllocateSlot()
     {
@@ -167,4 +167,4 @@ namespace hgl::render::vulkan
 
         return count;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

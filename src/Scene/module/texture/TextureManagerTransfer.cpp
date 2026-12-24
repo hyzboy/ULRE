@@ -9,21 +9,21 @@
 
 
 namespace hgl::scene{
-::hgl::render::vulkan::Buffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,const void *data,const std::source_location &loc)
+::hgl::vulkan::Buffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,const void *data,const std::source_location &loc)
 {
     if(size<=0||!GetDevice())
         return(nullptr);
 
     // loc 必须一路透传到跟踪表：staging 泄漏报告要能指回真正的调用点，
     // 否则只能看到通用的 `TransferSrcBuffer` 名字，无法判断谁漏了释放。
-    return GetDevice()->CreateBuffer(::hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc,size,data,::hgl::render::vulkan::SharingMode::Exclusive,loc);
+    return GetDevice()->CreateBuffer(::hgl::vulkan::BufferUsageFlagBits::eTransferSrc,size,data,::hgl::vulkan::SharingMode::Exclusive,loc);
 }
 
-bool TextureManager::CheckFormatSupport(const VkFormat format,const uint32_t bits,::hgl::render::vulkan::ImageTiling tiling) const
+bool TextureManager::CheckFormatSupport(const VkFormat format,const uint32_t bits,::hgl::vulkan::ImageTiling tiling) const
 {
     const VkFormatProperties fp=GetFormatProperties(format);
 
-    if(tiling==::hgl::render::vulkan::ImageTiling::Optimal)
+    if(tiling==::hgl::vulkan::ImageTiling::Optimal)
         return(fp.optimalTilingFeatures&bits);
     else
         return(fp.linearTilingFeatures&bits);
@@ -72,7 +72,7 @@ bool TextureManager::CopyBufferToImage(const CopyBufferToImageInfo *info,VkPipel
     return(true);
 }
 
-bool TextureManager::CopyBufferToImage(::hgl::render::vulkan::Texture *tex,VkBuffer buf,const VkBufferImageCopy *buffer_image_copy,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::CopyBufferToImage(::hgl::vulkan::Texture *tex,VkBuffer buf,const VkBufferImageCopy *buffer_image_copy,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||buf==VK_NULL_HANDLE)
         return(false);
@@ -99,12 +99,12 @@ bool TextureManager::WaitTextureQueue()
     return !texture_queue || texture_queue->WaitLastSubmitFence();
 }
 
-bool TextureManager::SubmitTexture(::hgl::render::vulkan::TextureCmdBuffer *cmd_buf)
+bool TextureManager::SubmitTexture(::hgl::vulkan::TextureCmdBuffer *cmd_buf)
 {
     if(!cmd_buf||!texture_queue)
         return(false);
 
-    const ::hgl::render::vulkan::SubmitResult submit_result=texture_queue->SubmitDetailed(cmd_buf,nullptr,0,nullptr,0);
+    const ::hgl::vulkan::SubmitResult submit_result=texture_queue->SubmitDetailed(cmd_buf,nullptr,0,nullptr,0);
 
     if(!submit_result.IsSubmitted())
     {
@@ -113,8 +113,8 @@ bool TextureManager::SubmitTexture(::hgl::render::vulkan::TextureCmdBuffer *cmd_
 
         if(submit_result.IsDeterministicNotSubmitted())
         {
-            const ::hgl::render::vulkan::FrameDiag discard_request=cmd_buf->RequestUseDiscard(submit_result.reason);
-            const ::hgl::render::vulkan::FrameDiag discard_result=discard_request.Ok()
+            const ::hgl::vulkan::FrameDiag discard_request=cmd_buf->RequestUseDiscard(submit_result.reason);
+            const ::hgl::vulkan::FrameDiag discard_result=discard_request.Ok()
                 ?cmd_buf->ConfirmUseDiscard(submit_result.reason)
                 :discard_request;
 

@@ -22,8 +22,7 @@
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -138,7 +137,7 @@ namespace
               "TC-2 环境必须暴露借用入口");
         Check(strstr(env_hdr.c_str(), "IRenderTarget *ResolveRenderTargetForDiagnostics();") != nullptr,
               "TC-2 环境必须暴露诊断解析入口");
-        Check(!SegmentContains(env_hdr, "void SetRenderTarget(hgl::render::vulkan::IRenderTarget *target)",
+        Check(!SegmentContains(env_hdr, "void SetRenderTarget(hgl::vulkan::IRenderTarget *target)",
                                "\n", "{ render_target = target; }"),
               "TC-2 SetRenderTarget 必须出线（内联无法刷新身份）");
         Check(SegmentContains(env_cpp, "void WorldRenderEnvironment::SetRenderTarget(", "\n    }",

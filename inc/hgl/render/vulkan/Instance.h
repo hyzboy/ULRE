@@ -8,7 +8,7 @@
 #include<hgl/render/vulkan/VKDebugOut.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
     #define VK_BOOL1BIT(name)   bool name:1;
     struct CreateInstanceLayerInfo
     {
@@ -106,5 +106,5 @@ namespace hgl::render::vulkan{
     const   bool                            CheckInstanceExtensionSupport(const AnsiString &);
 
     Instance *CreateInstance(const U8String &,VKDebugOut *,CreateInstanceLayerInfo *);                            ///<创建一个Vulkan实例
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_INSTANCE_INCLUDE

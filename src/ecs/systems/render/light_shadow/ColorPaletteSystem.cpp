@@ -35,7 +35,7 @@ namespace hgl::ecs
     {
         if (palette_ubo)
         {
-            ::hgl::render::vulkan::BufferOwner *buf = palette_ubo->GetBuffer();
+            ::hgl::vulkan::BufferOwner *buf = palette_ubo->GetBuffer();
             delete palette_ubo;
             palette_ubo = nullptr;
 
@@ -110,7 +110,7 @@ namespace hgl::ecs
         if (!buf)
             return;
 
-        buf->SetUpdateClass(::hgl::render::vulkan::BufferUpdateClass::Default);
+        buf->SetUpdateClass(::hgl::vulkan::BufferUpdateClass::Default);
 
         palette_ubo = UBOColorPalette::Create(buf, false);
         if (!palette_ubo)
@@ -120,7 +120,7 @@ namespace hgl::ecs
 
         // 地址注册进全局地址表：调色板属于「长期有效」的数据，**不进 pc_root**
         //（后者只承载每 pass / 每帧变化的地址）。buffer 全程不 realloc ⇒ 地址稳定。
-        ::hgl::render::vulkan::Device *device = bm->GetDevice();
+        ::hgl::vulkan::Device *device = bm->GetDevice();
         if (!device)
             return;
 

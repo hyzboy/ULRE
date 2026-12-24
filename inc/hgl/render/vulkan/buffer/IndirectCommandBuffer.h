@@ -3,7 +3,7 @@
 #include<hgl/render/vulkan/buffer/BufferOwner.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 template<typename T>
 class IndirectCommandBuffer:public BufferOwner
@@ -98,6 +98,6 @@ public:
         vkCmdDispatchIndirect(cmd_buf,GetVkBuffer(),offset);
     }
 };//class IndirectDispatchBuffer:public IndirectCommandBuffer<VkDispatchIndirectCommand>
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

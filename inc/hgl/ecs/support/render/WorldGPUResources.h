@@ -32,7 +32,7 @@ namespace hgl::ecs
     /**
      * @brief 世界 GPU 资源底座
      *
-     * 封装世界私有的设备镜像缓冲（SSBO）、持久 ::hgl::render::vulkan::StructView、BDA 设备地址，
+     * 封装世界私有的设备镜像缓冲（SSBO）、持久 ::hgl::vulkan::StructView、BDA 设备地址，
      * 以及每帧地址表（WorldAddresses）同步与脏行上传。
      */
     class WorldGPUResources
@@ -44,34 +44,34 @@ namespace hgl::ecs
         AnsiString world_name;
 
         // 1. 世界地址表
-        ::hgl::render::vulkan::StructView<scene::WorldAddresses> *world_addresses_table = nullptr;
-        ::hgl::render::vulkan::Buffer *world_addresses_buffer = nullptr;
+        ::hgl::vulkan::StructView<scene::WorldAddresses> *world_addresses_table = nullptr;
+        ::hgl::vulkan::Buffer *world_addresses_buffer = nullptr;
         uint64_t world_addresses_addr = 0;
 
         // 2. 实体行表
-        ::hgl::render::vulkan::StructView<EntityGPU> *entity_gpu_view = nullptr;
-        ::hgl::render::vulkan::Buffer *entity_gpu_buffer = nullptr;
+        ::hgl::vulkan::StructView<EntityGPU> *entity_gpu_view = nullptr;
+        ::hgl::vulkan::Buffer *entity_gpu_buffer = nullptr;
         uint64_t entity_gpu_table_addr = 0;
 
         // 3. 实体 4-ID 表
-        ::hgl::render::vulkan::StructView<scene::RenderItemDescriptor> *entity_render_id_view = nullptr;
-        ::hgl::render::vulkan::Buffer *entity_render_id_buffer = nullptr;
+        ::hgl::vulkan::StructView<scene::RenderItemDescriptor> *entity_render_id_view = nullptr;
+        ::hgl::vulkan::Buffer *entity_render_id_buffer = nullptr;
         uint64_t entity_render_id_table_addr = 0;
 
         // 4. 光源行表
-        ::hgl::render::vulkan::StructView<scene::LightRow> *light_row_view = nullptr;
-        ::hgl::render::vulkan::Buffer *light_row_buffer = nullptr;
+        ::hgl::vulkan::StructView<scene::LightRow> *light_row_view = nullptr;
+        ::hgl::vulkan::Buffer *light_row_buffer = nullptr;
         uint64_t light_row_table_addr = 0;
 
         // 5. 影子数据表
-        ::hgl::render::vulkan::StructView<scene::ShadowInfo> *shadow_info_view = nullptr;
-        ::hgl::render::vulkan::Buffer *shadow_info_buffer = nullptr;
+        ::hgl::vulkan::StructView<scene::ShadowInfo> *shadow_info_view = nullptr;
+        ::hgl::vulkan::Buffer *shadow_info_buffer = nullptr;
         uint64_t shadow_info_addr = 0;
 
         /// P4 诊断快照注册 id（DebugBridge 关闭时恒为 0）。仅接入 P0 §2.3 点名的
         /// 世界地址表与实体行表；逐 world 资源以 name 中的 world_name 区分，owner_world=0
         /// 与既有逐 world cull 缓冲注册口径一致。Release 时先注销再释放缓冲（渲染线程，
-        /// 见 ::hgl::render::vulkan::DebugCaptureQueue 生命周期契约）。
+        /// 见 ::hgl::vulkan::DebugCaptureQueue 生命周期契约）。
         uint64_t world_addresses_capture_id = 0;
         uint64_t entity_gpu_capture_id = 0;
 
@@ -110,24 +110,24 @@ namespace hgl::ecs
         void Release(scene::BufferManager *bm);
 
         // ── 访问器 ──
-        ::hgl::render::vulkan::StructView<scene::WorldAddresses> *GetWorldAddressesTable() const { return world_addresses_table; }
-        ::hgl::render::vulkan::Buffer *GetWorldAddressesBuffer() const { return world_addresses_buffer; }
+        ::hgl::vulkan::StructView<scene::WorldAddresses> *GetWorldAddressesTable() const { return world_addresses_table; }
+        ::hgl::vulkan::Buffer *GetWorldAddressesBuffer() const { return world_addresses_buffer; }
         uint64_t GetWorldAddressesAddr() const { return world_addresses_addr; }
 
-        ::hgl::render::vulkan::StructView<EntityGPU> *GetEntityGPUView() const { return entity_gpu_view; }
-        ::hgl::render::vulkan::Buffer *GetEntityGPUBuffer() const { return entity_gpu_buffer; }
+        ::hgl::vulkan::StructView<EntityGPU> *GetEntityGPUView() const { return entity_gpu_view; }
+        ::hgl::vulkan::Buffer *GetEntityGPUBuffer() const { return entity_gpu_buffer; }
         uint64_t GetEntityGPUTableAddr() const { return entity_gpu_table_addr; }
 
-        ::hgl::render::vulkan::StructView<scene::RenderItemDescriptor> *GetEntityRenderIDView() const { return entity_render_id_view; }
-        ::hgl::render::vulkan::Buffer *GetEntityRenderIDBuffer() const { return entity_render_id_buffer; }
+        ::hgl::vulkan::StructView<scene::RenderItemDescriptor> *GetEntityRenderIDView() const { return entity_render_id_view; }
+        ::hgl::vulkan::Buffer *GetEntityRenderIDBuffer() const { return entity_render_id_buffer; }
         uint64_t GetEntityRenderIDTableAddr() const { return entity_render_id_table_addr; }
 
-        ::hgl::render::vulkan::StructView<scene::LightRow> *GetLightRowView() const { return light_row_view; }
-        ::hgl::render::vulkan::Buffer *GetLightRowBuffer() const { return light_row_buffer; }
+        ::hgl::vulkan::StructView<scene::LightRow> *GetLightRowView() const { return light_row_view; }
+        ::hgl::vulkan::Buffer *GetLightRowBuffer() const { return light_row_buffer; }
         uint64_t GetLightRowTableAddr() const { return light_row_table_addr; }
 
-        ::hgl::render::vulkan::StructView<scene::ShadowInfo> *GetShadowInfoView() const { return shadow_info_view; }
-        ::hgl::render::vulkan::Buffer *GetShadowInfoBuffer() const { return shadow_info_buffer; }
+        ::hgl::vulkan::StructView<scene::ShadowInfo> *GetShadowInfoView() const { return shadow_info_view; }
+        ::hgl::vulkan::Buffer *GetShadowInfoBuffer() const { return shadow_info_buffer; }
         uint64_t GetShadowInfoAddr() const { return shadow_info_addr; }
     };
 } // namespace hgl::ecs

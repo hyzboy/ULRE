@@ -25,7 +25,7 @@
 
 #include "TestVKValidationCount.h"
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -90,7 +90,7 @@ namespace
 
             if (device)
             {
-                const ::hgl::render::vulkan::DeviceCloseReport report = device->Close(::hgl::render::vulkan::DeviceClosePolicy::Default());
+                const ::hgl::vulkan::DeviceCloseReport report = device->Close(::hgl::vulkan::DeviceClosePolicy::Default());
                 Check(report.IsTerminalSuccess(), "设备关闭必须终态成功");
                 Check(device->GetTrackedObjectCount() == 0, "设备关闭后不得残留被跟踪对象");
 
@@ -122,11 +122,11 @@ namespace
         auto close_terminal = [&p, &graphics]() -> bool {
             if (p.device)
             {
-                ::hgl::render::vulkan::DeviceCloseReport step;
-                Check(p.device->PrepareCloseGate(::hgl::render::vulkan::DeviceClosePolicy::Default()).status != ::hgl::render::vulkan::DeviceCloseStatus::Error, "设备预检门不得以 Error 结束");
+                ::hgl::vulkan::DeviceCloseReport step;
+                Check(p.device->PrepareCloseGate(::hgl::vulkan::DeviceClosePolicy::Default()).status != ::hgl::vulkan::DeviceCloseStatus::Error, "设备预检门不得以 Error 结束");
                 Check(p.device->CloseStopAdmissions(step), "关闭必须关闭提交准入");
                 Check(p.device->CloseResolveRecorded(step), "关闭必须解析已录制命令单元");
-                Check(p.device->CloseDrainSubmitted(::hgl::render::vulkan::DeviceClosePolicy::Default(), step), "关闭必须排空已提交工作");
+                Check(p.device->CloseDrainSubmitted(::hgl::vulkan::DeviceClosePolicy::Default(), step), "关闭必须排空已提交工作");
                 Check(p.device->CloseQuiesce(step), "关闭必须证明静默");
             }
 
@@ -136,7 +136,7 @@ namespace
             if (graphics->IsClosed())
                 return true;
 
-            const ::hgl::render::vulkan::DeviceCloseReport &report = graphics->GetCloseReport();
+            const ::hgl::vulkan::DeviceCloseReport &report = graphics->GetCloseReport();
             GLogError(u8"上下文关闭未到终态：status=%d stage=%d，丢弃所有权以免中止套件",
                       static_cast<int>(report.status), static_cast<int>(report.stage));
             graphics.Discard();
@@ -157,8 +157,8 @@ namespace
         }
 
         // 两条 depth-only 通道：走真实的 CreateRenderPass / 槽表登记 / 遥测 Publish
-        ::hgl::render::vulkan::RenderPass *pass_a = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
-        ::hgl::render::vulkan::RenderPass *pass_b = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+        ::hgl::vulkan::RenderPass *pass_a = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+        ::hgl::vulkan::RenderPass *pass_b = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
 
         Check(pass_a != nullptr, "第一条 depth-only 通道必须创建成功");
         Check(pass_b != nullptr, "第二条 depth-only 通道必须创建成功");

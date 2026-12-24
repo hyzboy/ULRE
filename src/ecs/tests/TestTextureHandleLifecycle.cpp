@@ -36,7 +36,7 @@
 #include <type_traits>
 #include <utility>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -1278,9 +1278,9 @@ namespace
               "T5 表必须持有纹理退役队列");
         Check(table_h.FindString(AnsiString("ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_;")) >= 0,
               "T5 表必须持有纹理退役环");
-        Check(table_h.FindString(AnsiString("bool RetireTextureAsset(TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token,")) >= 0,
+        Check(table_h.FindString(AnsiString("bool RetireTextureAsset(TextureHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token,")) >= 0,
               "T5 必须暴露逐资产 GPU 在飞退役入口");
-        Check(table_h.FindString(AnsiString("int PumpTextureRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);")) >= 0,
+        Check(table_h.FindString(AnsiString("int PumpTextureRetirement(const ::hgl::vulkan::SubmissionCompletionOracle *oracle);")) >= 0,
               "T5 必须暴露退役泵入口");
         Check(table_h.FindString(AnsiString("texture_retire_ring_(slot_map, texture_retirement_, false)")) >= 0,
               "T5 环必须绑定本表槽表与队列，且按保守口径装配");
@@ -1304,9 +1304,9 @@ namespace
                          "EraseRequestOf(handle)", "asset->Release()"),
               "T5 回调索引摘除必须先于归还引用");
 
-        Check(manager_h.FindString(AnsiString("bool RetireTextureAsset(TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token, const char *reason = nullptr);")) >= 0,
+        Check(manager_h.FindString(AnsiString("bool RetireTextureAsset(TextureHandle handle, const ::hgl::vulkan::GpuSubmissionToken &token, const char *reason = nullptr);")) >= 0,
               "T5 管理器必须转发逐资产退役入口");
-        Check(manager_h.FindString(AnsiString("int PumpTextureRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);")) >= 0,
+        Check(manager_h.FindString(AnsiString("int PumpTextureRetirement(const ::hgl::vulkan::SubmissionCompletionOracle *oracle);")) >= 0,
               "T5 管理器必须转发退役泵入口");
     }
 

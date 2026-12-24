@@ -256,9 +256,9 @@ namespace hgl::ecs
         return true;
     }
 
-    bool BuildSplineRenderCandidate(hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                                    hgl::render::vulkan::ArenaRangePool *curve_pool,
-                                    hgl::render::vulkan::ArenaRangePool *section_pool,
+    bool BuildSplineRenderCandidate(hgl::vulkan::SharedRangeLeaseManager *leases,
+                                    hgl::vulkan::ArenaRangePool *curve_pool,
+                                    hgl::vulkan::ArenaRangePool *section_pool,
                                     const SplineLocalCacheSnapshot &snapshot,
                                     SplineRenderCandidate &out,
                                     const char **out_reason)
@@ -291,7 +291,7 @@ namespace hgl::ecs
             snapshot, out, out_reason);
     }
 
-    bool AbortSplineRenderCandidate(hgl::render::vulkan::SharedRangeLeaseManager *leases,
+    bool AbortSplineRenderCandidate(hgl::vulkan::SharedRangeLeaseManager *leases,
                                     SplineRenderCandidate &candidate,
                                     const char **out_reason)
     {

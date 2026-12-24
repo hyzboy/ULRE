@@ -64,7 +64,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -122,7 +122,7 @@ namespace
         RenderPass *    GetRenderPass() override { return nullptr; }
         Texture2D *     GetColorTexture(int index) override { return 0 == index ? color0 : color1; }
         Texture2D *     GetDepthTexture() override { return depth; }
-        hgl::render::vulkan::Queue *   GetQueue() override { return nullptr; }
+        hgl::vulkan::Queue *   GetQueue() override { return nullptr; }
         RenderCmdBuffer *GetRenderCmdBuffer() override { return nullptr; }
         bool            Submit(const SemaphoreSubmit *, uint32_t) override { return false; }
         bool            WaitQueue() override { return false; }
@@ -191,7 +191,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -338,7 +338,7 @@ namespace
         if (!Check(cmd != nullptr, "SH-3 离屏目标 BeginRender 必须给出命令缓冲"))
             return false;
 
-        hgl::render::vulkan::Queue *queue = rt->GetQueue();
+        hgl::vulkan::Queue *queue = rt->GetQueue();
         if (!Check(queue != nullptr, "SH-3 离屏目标必须自带提交队列"))
             return false;
 
@@ -654,14 +654,14 @@ int main()
                 {
                     Check(record_empty_pass(sc_cmd, sc_rt), "R1-H 注入帧最小渲染通道必须可录制");
                     sc_rt->EndRender();
-                    ::hgl::render::vulkan::SubmissionFaults::Arm(::hgl::render::vulkan::kSubmissionFaultPresentFail, 1u);
-                    const ::hgl::render::vulkan::SubmitResult present_failed = sc_rt->SubmitDetailed(nullptr, 0);
+                    ::hgl::vulkan::SubmissionFaults::Arm(::hgl::vulkan::kSubmissionFaultPresentFail, 1u);
+                    const ::hgl::vulkan::SubmitResult present_failed = sc_rt->SubmitDetailed(nullptr, 0);
                     const bool present_failed_submitted = present_failed.IsSubmitted();
                     const bool present_failed_ok = sc_rt->LastPresentOk();
                     const bool present_failed_token_valid = sc_rt->GetLastQueueSubmission().IsValid();
                     const uint32_t present_failed_hits =
-                        ::hgl::render::vulkan::SubmissionFaults::Hits(::hgl::render::vulkan::kSubmissionFaultPresentFail);
-                    ::hgl::render::vulkan::SubmissionFaults::Clear();
+                        ::hgl::vulkan::SubmissionFaults::Hits(::hgl::vulkan::kSubmissionFaultPresentFail);
+                    ::hgl::vulkan::SubmissionFaults::Clear();
                     Check(present_failed_submitted && !present_failed_ok
                               && present_failed_token_valid && present_failed_hits >= 1u,
                           "R1-H 队列提交成功但 Present 失败必须保留提交事实与真实凭据");

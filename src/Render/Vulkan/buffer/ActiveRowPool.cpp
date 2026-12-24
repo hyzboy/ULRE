@@ -12,7 +12,7 @@
 #include <cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 
 bool ActiveRowPool::Create(Device *device,
@@ -866,4 +866,4 @@ GPUBuffer *ActiveRowPool::GetGPUBuffer() const
     return buffer ? buffer->GetGPUBuffer() : nullptr;
 }
 
-} // namespace hgl::render::vulkan
+} // namespace hgl::vulkan

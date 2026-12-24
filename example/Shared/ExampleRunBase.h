@@ -9,10 +9,10 @@
 #include <cstring>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class IRenderTarget;
 }
@@ -164,13 +164,13 @@ namespace ulre_example
                 example_target_dump_frame = static_cast<uint32_t>(atoi(df));
         }
 
-        virtual hgl::render::vulkan::IRenderTarget * GetActiveRenderTarget()
+        virtual hgl::vulkan::IRenderTarget * GetActiveRenderTarget()
         {
             auto * ctx = GetECSContext();
             return ctx ? ctx->Environment().GetRenderTarget() : nullptr;
         }
 
-        virtual void InstallExampleSelfCheckHook(hgl::render::vulkan::IRenderTarget * rt,
+        virtual void InstallExampleSelfCheckHook(hgl::vulkan::IRenderTarget * rt,
                                                  bool should_install,
                                                  const FrameDigest & expected,
                                                  const char * tag)
@@ -181,7 +181,7 @@ namespace ulre_example
             (void)tag;
         }
 
-        virtual void InstallExampleDumpHook(hgl::render::vulkan::IRenderTarget * rt,
+        virtual void InstallExampleDumpHook(hgl::vulkan::IRenderTarget * rt,
                                             const hgl::AnsiString & dump_tag,
                                             uint32_t current_frame,
                                             const char * prefix,

@@ -5,7 +5,7 @@
 #include<hgl/render/vulkan/VkContractAliases.h>
 #include<hgl/type/String.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 MultiFrameRenderTarget::MultiFrameRenderTarget(Device *dev,const VkExtent2D &ext,const uint32_t frames)
     : IRenderTarget(dev,ext)
@@ -469,4 +469,4 @@ void MultiFrameRenderTarget::TxDestroy()
     tx_slot_cap = 0;
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

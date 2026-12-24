@@ -20,10 +20,10 @@ namespace hgl
             std::shared_ptr<InputSystem> input_system;
         };
 
-        void EnsureCoreEcsSystems(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt = nullptr);
+        void EnsureCoreEcsSystems(ECSContext *ctx, ::hgl::vulkan::IRenderTarget *default_rt = nullptr);
         /// 安装某系统组的全部系统（A2：按枚举，组名只在内部桥接一次性路径）
-        bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, ::hgl::render::vulkan::IRenderTarget *default_rt = nullptr);
+        bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, ::hgl::vulkan::IRenderTarget *default_rt = nullptr);
 
-        DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt);
+        DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, ::hgl::vulkan::IRenderTarget *default_rt);
     }
 }

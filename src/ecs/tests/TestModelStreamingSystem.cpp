@@ -23,7 +23,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 /**
  * 判据：`ModelStreamingSystem` 的守卫与外部设定。

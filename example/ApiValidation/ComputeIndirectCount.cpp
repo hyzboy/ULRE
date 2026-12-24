@@ -45,7 +45,7 @@
 #include<cmath>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 
@@ -135,7 +135,7 @@ private:
     BufferHandle      count_buffer_handle;
     ComputePipeline  *compute_pipeline = nullptr;
     hgl::AutoDelete<ComputeCmdBuffer> compute_cmd;
-    hgl::render::vulkan::Queue      *compute_queue    = nullptr;
+    hgl::vulkan::Queue      *compute_queue    = nullptr;
 
     ulre_example::BoundedRun bounded_run_{"CIC"};
 

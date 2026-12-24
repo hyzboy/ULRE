@@ -20,7 +20,7 @@ namespace
 
 namespace hgl::ecs
 {
-    bool InstallParticleGroup(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *)
+    bool InstallParticleGroup(ECSContext *ctx, ::hgl::vulkan::IRenderTarget *)
     {
         if (!ctx)
             return false;

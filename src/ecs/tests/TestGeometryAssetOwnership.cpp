@@ -35,7 +35,7 @@
 #include <type_traits>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace
 {
@@ -754,7 +754,7 @@ namespace
         Check(CountOccurrences(hdr,"GeometryAssetRegistry(){InitHandleDomain();}")==1,
               "GO-1 默认构造入口必须绑定注册域");
         Check(SegmentContains(cpp,"void GeometryAssetRegistry::InitHandleDomain()",
-                              "GeometryAssetRegistry::GeometryAssetRegistry(::hgl::render::vulkan::Device",
+                              "GeometryAssetRegistry::GeometryAssetRegistry(::hgl::vulkan::Device",
                               "ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)"),
               "GO-1 域绑定必须按 Geometry 类型分配独立域");
         Check(SegmentContains(cpp,"GeometryAssetRegistry::~GeometryAssetRegistry()",

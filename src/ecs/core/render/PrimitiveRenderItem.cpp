@@ -55,7 +55,7 @@ namespace hgl::ecs
         return runtime_table ? runtime_table->Get(material_runtime_row) : nullptr;
     }
 
-    hgl::render::vulkan::ShaderProgram* PrimitiveRenderItem::GetShaderProgram() const
+    hgl::vulkan::ShaderProgram* PrimitiveRenderItem::GetShaderProgram() const
     {
         // A3：program 在世界的材质变体表里（按变体 ID 取）；变体 ID 自 A4 起挂在
         // **材质运行期共享行**上。语义与改前一致——取**前向**变体（ForwardColor purpose）
@@ -76,7 +76,7 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    hgl::render::vulkan::Pipeline* PrimitiveRenderItem::GetPipeline(hgl::render::vulkan::RenderPass* render_pass) const
+    hgl::vulkan::Pipeline* PrimitiveRenderItem::GetPipeline(hgl::vulkan::RenderPass* render_pass) const
     {
         // A5b：运行期管线归每实例（collect 阶段按当前 pass 解析）；
         // B5-b 起落世界级旁表（键 = 本实体），读时比对 pass —— 语义与旧 slot 字段逐字一致。
@@ -87,7 +87,7 @@ namespace hgl::ecs
     }
 
     hgl::mtl::MaterialPipelineConfig
-    PrimitiveRenderItem::GetPipelineConfig(hgl::render::vulkan::RenderPass* render_pass) const
+    PrimitiveRenderItem::GetPipelineConfig(hgl::vulkan::RenderPass* render_pass) const
     {
         // EDS 1/2/3：管线对象不带渲染状态 ⇒ 与管线同源解析出的配置必须一并取出，
         // 由批次带到绘制期（`RenderCmdBuffer::ApplyPipelineState`）。
@@ -98,7 +98,7 @@ namespace hgl::ecs
     }
 
     MaterialDepthPrepassRole PrimitiveRenderItem::GetDepthPrepassRole(
-        hgl::render::vulkan::RenderPass *render_pass) const
+        hgl::vulkan::RenderPass *render_pass) const
     {
         return context
             ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassRole(
@@ -106,8 +106,8 @@ namespace hgl::ecs
             : MaterialDepthPrepassRole::None;
     }
 
-    hgl::render::vulkan::Pipeline *PrimitiveRenderItem::GetDepthPrepassPipeline(
-        hgl::render::vulkan::RenderPass *render_pass) const
+    hgl::vulkan::Pipeline *PrimitiveRenderItem::GetDepthPrepassPipeline(
+        hgl::vulkan::RenderPass *render_pass) const
     {
         depth_pipeline_borrow = context
             ? context->RenderData().GetMaterialRuntimePipelineTable().BorrowDepthPrepassPipeline(
@@ -117,7 +117,7 @@ namespace hgl::ecs
     }
 
     RenderPassHandle PrimitiveRenderItem::GetDepthPrepassPassHandle(
-        ::hgl::render::vulkan::RenderPass *render_pass) const
+        ::hgl::vulkan::RenderPass *render_pass) const
     {
         return context
             ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassPassHandle(
@@ -125,8 +125,8 @@ namespace hgl::ecs
             : RenderPassHandle();
     }
 
-    hgl::render::vulkan::ShaderProgram *PrimitiveRenderItem::GetDepthPrepassProgram(
-        hgl::render::vulkan::RenderPass *render_pass) const
+    hgl::vulkan::ShaderProgram *PrimitiveRenderItem::GetDepthPrepassProgram(
+        hgl::vulkan::RenderPass *render_pass) const
     {
         return context
             ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassProgram(
@@ -135,7 +135,7 @@ namespace hgl::ecs
     }
 
     hgl::mtl::MaterialPipelineConfig PrimitiveRenderItem::GetDepthPrepassConfig(
-        hgl::render::vulkan::RenderPass *render_pass) const
+        hgl::vulkan::RenderPass *render_pass) const
     {
         return context
             ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassConfig(

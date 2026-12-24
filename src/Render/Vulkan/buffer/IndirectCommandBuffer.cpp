@@ -4,7 +4,7 @@
 #include<hgl/render/vulkan/buffer/ReBarBuffer.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,const ObjectNameBuilder &name,SharingMode sharing_mode)
 {
@@ -118,4 +118,4 @@ IndirectDispatchBuffer *Device::CreateIndirectDispatchBuffer(const uint32_t cmd_
     return(new IndirectDispatchBuffer(attr->device,buf,cmd_count));
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -12,7 +12,7 @@
 #include<cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace
     {
@@ -1374,4 +1374,4 @@ namespace hgl::render::vulkan
             entry=PointEntry{};
         state.next_request=1;
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

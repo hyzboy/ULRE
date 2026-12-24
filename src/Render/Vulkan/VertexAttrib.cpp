@@ -4,8 +4,6 @@
 
 namespace hgl
 {
-    namespace render
-    {
     namespace vulkan
     {
         bool ParseVertexAttribType(VAType *vat,const char *str)
@@ -101,5 +99,4 @@ namespace hgl
             return vk_format_by_basetype[size_t(type->basetype)][type->vec_size-1];
         }
     }//namespace vulkan
-    }//namespace render
 }//namespace hgl

@@ -26,8 +26,8 @@ namespace hgl::scene
             return ++serial;
         }
 
-        bool SameSubmissionToken(const hgl::render::vulkan::GpuSubmissionToken &a,
-                                 const hgl::render::vulkan::GpuSubmissionToken &b) noexcept
+        bool SameSubmissionToken(const hgl::vulkan::GpuSubmissionToken &a,
+                                 const hgl::vulkan::GpuSubmissionToken &b) noexcept
         {
             return a.queue_instance == b.queue_instance
                 && a.device_generation == b.device_generation
@@ -38,7 +38,7 @@ namespace hgl::scene
 
         bool ResolveLiveBuffer(GraphicsContext *graphics,
                                const BufferHandle handle,
-                               hgl::render::vulkan::Buffer *&out_buffer,
+                               hgl::vulkan::Buffer *&out_buffer,
                                const char **out_reason)
         {
             out_buffer = nullptr;
@@ -53,8 +53,8 @@ namespace hgl::scene
                 return false;
             }
             auto borrow = graphics->GetBufferManager()->BorrowDeviceBuffer(handle);
-            hgl::render::vulkan::Buffer *buffer =
-                static_cast<hgl::render::vulkan::Buffer *>(borrow.Get());
+            hgl::vulkan::Buffer *buffer =
+                static_cast<hgl::vulkan::Buffer *>(borrow.Get());
             if (!buffer)
             {
                 if (out_reason) *out_reason = "stale-buffer-handle";
@@ -131,7 +131,7 @@ namespace hgl::scene
             return false;
         }
 
-        hgl::render::vulkan::Buffer *buffer = nullptr;
+        hgl::vulkan::Buffer *buffer = nullptr;
         if (!ResolveLiveBuffer(graphics_, request.buffer, buffer, out_reason))
             return false;
         const uint64_t buffer_bytes = buffer->GetBufferSize();
@@ -141,9 +141,9 @@ namespace hgl::scene
             if (out_reason) *out_reason = "range-out-of-bounds";
             return false;
         }
-        const hgl::render::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
+        const hgl::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
         const VkBuffer vk_buffer = buffer->GetBuffer();
-        if (!hgl::render::vulkan::IsUsableResourceIdentity(identity)
+        if (!hgl::vulkan::IsUsableResourceIdentity(identity)
             || vk_buffer == VK_NULL_HANDLE)
         {
             if (out_reason) *out_reason = "invalid-buffer-identity";
@@ -156,7 +156,7 @@ namespace hgl::scene
             return false;
         }
 
-        hgl::render::vulkan::SubmissionTracker *tracker =
+        hgl::vulkan::SubmissionTracker *tracker =
             graphics_->GetDevice()->GetSubmissionTracker();
         if (!request.producer_completion.IsValid()
             || !tracker
@@ -185,18 +185,18 @@ namespace hgl::scene
             if (out_reason) *out_reason = "missing-producer-command";
             return false;
         }
-        const hgl::render::vulkan::ResourceUseSet &producer_uses =
+        const hgl::vulkan::ResourceUseSet &producer_uses =
             request.producer_command->GetUseSet();
-        hgl::render::vulkan::ResourceUsage use = hgl::render::vulkan::ResourceUsage::Read;
+        hgl::vulkan::ResourceUsage use = hgl::vulkan::ResourceUsage::Read;
         uint32_t closure = 0u;
         if (!producer_uses.QueryUse(identity, use, closure)
-            || use != hgl::render::vulkan::ResourceUsage::Write)
+            || use != hgl::vulkan::ResourceUsage::Write)
         {
             if (out_reason) *out_reason = "producer-write-missing";
             return false;
         }
         bool token_bound = false;
-        for (uint32_t i = 0u; i < hgl::render::vulkan::kResourceUseSetMaxSubmits; ++i)
+        for (uint32_t i = 0u; i < hgl::vulkan::kResourceUseSetMaxSubmits; ++i)
         {
             const auto *record = producer_uses.PeekSubmit(static_cast<int>(i));
             if (record && SameSubmissionToken(record->token, request.producer_completion))
@@ -290,11 +290,11 @@ namespace hgl::scene
             return false;
         }
 
-        hgl::render::vulkan::Buffer *buffer = nullptr;
+        hgl::vulkan::Buffer *buffer = nullptr;
         if (!ResolveLiveBuffer(graphics_, record.buffer, buffer, out_reason))
             return false;
-        const hgl::render::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
-        if (!hgl::render::vulkan::SameResourceIdentity(identity, record.identity))
+        const hgl::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
+        if (!hgl::vulkan::SameResourceIdentity(identity, record.identity))
         {
             if (out_reason) *out_reason = "buffer-identity-mismatch";
             return false;
@@ -315,7 +315,7 @@ namespace hgl::scene
             if (out_reason) *out_reason = "missing-device-address";
             return false;
         }
-        hgl::render::vulkan::SubmissionTracker *tracker =
+        hgl::vulkan::SubmissionTracker *tracker =
             graphics_->GetDevice()->GetSubmissionTracker();
         if (!record.producer_completion.IsValid()
             || !tracker
@@ -345,7 +345,7 @@ namespace hgl::scene
     bool ManagedDeviceMatrixSourceRegistry::AcquireRead(
         const ManagedDeviceMatrixPublication &publication,
         const uint32_t pass_index,
-        hgl::render::vulkan::Queue *consumer_queue,
+        hgl::vulkan::Queue *consumer_queue,
         ResolvedManagedDeviceMatrixSource &out,
         ManagedDeviceMatrixReadClaim &out_claim,
         const char **out_reason)
@@ -393,7 +393,7 @@ namespace hgl::scene
         read.active = true;
         read.completion_attached = false;
         read.consumer_queue_instance = consumer_queue->GetInstanceId();
-        read.consumer_completion = hgl::render::vulkan::GpuSubmissionToken{};
+        read.consumer_completion = hgl::vulkan::GpuSubmissionToken{};
         out_claim.registry_instance = instance_id_;
         out_claim.slot = slot;
         out_claim.generation = record.generation;
@@ -404,7 +404,7 @@ namespace hgl::scene
 
     bool ManagedDeviceMatrixSourceRegistry::CompleteRead(
         const ManagedDeviceMatrixReadClaim &claim,
-        const hgl::render::vulkan::GpuSubmissionToken &consumer_completion,
+        const hgl::vulkan::GpuSubmissionToken &consumer_completion,
         const char **out_reason)
     {
         if (out_reason) *out_reason = "ok";
@@ -498,7 +498,7 @@ namespace hgl::scene
                 return false;
             if (!tracker
                 || tracker->QueryToken(read.consumer_completion)
-                    != hgl::render::vulkan::SubmissionQueryResult::Complete)
+                    != hgl::vulkan::SubmissionQueryResult::Complete)
                 return false;
         }
         for (uint32_t p = 0u; p < kManagedModelMatrixPassCount; ++p)
@@ -532,8 +532,8 @@ namespace hgl::scene
             if (out_reason) *out_reason = "invalid-upload-arguments";
             return false;
         }
-        hgl::render::vulkan::Device *device = graphics_->GetDevice();
-        hgl::render::vulkan::Buffer *target = nullptr;
+        hgl::vulkan::Device *device = graphics_->GetDevice();
+        hgl::vulkan::Buffer *target = nullptr;
         if (!ResolveLiveBuffer(graphics_, buffer_handle, target, out_reason))
             return false;
         const uint64_t upload_bytes = uint64_t(instance_count) * 64ull;
@@ -543,7 +543,7 @@ namespace hgl::scene
             if (out_reason) *out_reason = "range-out-of-bounds";
             return false;
         }
-        if (!target->GetUsage().Has(hgl::render::vulkan::BufferUsageFlagBits::eTransferDst))
+        if (!target->GetUsage().Has(hgl::vulkan::BufferUsageFlagBits::eTransferDst))
         {
             if (out_reason) *out_reason = "target-missing-transfer-dst";
             return false;
@@ -565,31 +565,31 @@ namespace hgl::scene
             return false;
         }
 
-        hgl::render::vulkan::Buffer *staging = device->CreateBuffer(
-            hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc,
-            upload_bytes, data, hgl::render::vulkan::BufferAllocPolicy::CPUVisible,
-            hgl::render::vulkan::SharingMode::Exclusive);
+        hgl::vulkan::Buffer *staging = device->CreateBuffer(
+            hgl::vulkan::BufferUsageFlagBits::eTransferSrc,
+            upload_bytes, data, hgl::vulkan::BufferAllocPolicy::CPUVisible,
+            hgl::vulkan::SharingMode::Exclusive);
         if (!staging)
         {
             if (out_reason) *out_reason = "staging-buffer-failed";
             return false;
         }
-        hgl::AutoDelete<hgl::render::vulkan::TextureCmdBuffer> owned_cmd(
-            device->CreateTextureCommandBuffer(hgl::render::vulkan::ObjectNameBuilder(
+        hgl::AutoDelete<hgl::vulkan::TextureCmdBuffer> owned_cmd(
+            device->CreateTextureCommandBuffer(hgl::vulkan::ObjectNameBuilder(
                 "ManagedMatrixUploadCmd")));
         if (!owned_cmd)
         {
-            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
+            hgl::vulkan::BufferLifecycleAccess::Destroy(staging);
             if (out_reason) *out_reason = "upload-command-buffer-failed";
             return false;
         }
-        hgl::render::vulkan::TextureCmdBuffer *cmd = owned_cmd;
+        hgl::vulkan::TextureCmdBuffer *cmd = owned_cmd;
 
         auto destroy_staging = [&]()
         {
             if (staging)
             {
-                hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
+                hgl::vulkan::BufferLifecycleAccess::Destroy(staging);
                 staging = nullptr;
             }
         };
@@ -609,9 +609,9 @@ namespace hgl::scene
 
         if (!cmd->Begin())
             return fail_command("upload-begin-failed");
-        hgl::render::vulkan::ResourceLease write_lease;
-        const hgl::render::vulkan::FrameDiag use_result = cmd->RecordResourceUse(
-            target->GetResourceIdentity(), hgl::render::vulkan::ResourceUsage::Write,
+        hgl::vulkan::ResourceLease write_lease;
+        const hgl::vulkan::FrameDiag use_result = cmd->RecordResourceUse(
+            target->GetResourceIdentity(), hgl::vulkan::ResourceUsage::Write,
             write_lease);
         if (!use_result.Ok())
             return fail_command("upload-write-use-rejected");
@@ -638,9 +638,9 @@ namespace hgl::scene
             return fail_command("upload-end-failed");
 
         const uint64_t signal_value = upload_signal_->PeekNextValue();
-        const hgl::render::vulkan::SemaphoreSubmit signal =
-            hgl::render::vulkan::SemaphoreSubmit::Signal(upload_signal_, signal_value);
-        const hgl::render::vulkan::SubmitResult submit =
+        const hgl::vulkan::SemaphoreSubmit signal =
+            hgl::vulkan::SemaphoreSubmit::Signal(upload_signal_, signal_value);
+        const hgl::vulkan::SubmitResult submit =
             upload_queue_->SubmitDetailed(cmd, nullptr, 0u, &signal, 1u);
         if (!submit.IsSubmitted())
         {
@@ -653,7 +653,7 @@ namespace hgl::scene
         auto *tracker = device->GetSubmissionTracker();
         if (!tracker
             || tracker->WaitToken(submit.token, 5000000000ull)
-                != hgl::render::vulkan::SubmissionQueryResult::Complete)
+                != hgl::vulkan::SubmissionQueryResult::Complete)
         {
             if (out_reason) *out_reason = "upload-completion-timeout";
             return false;

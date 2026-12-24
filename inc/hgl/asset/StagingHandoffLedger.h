@@ -137,7 +137,7 @@ namespace hgl::asset
             uint64        id    = 0;
             uint64        bytes = 0;
             StagingPhase  phase = StagingPhase::Invalid;
-            ::hgl::render::vulkan::GpuSubmissionToken submission;
+            ::hgl::vulkan::GpuSubmissionToken submission;
         };
 
     private:
@@ -308,7 +308,7 @@ namespace hgl::asset
         }
 
         /// 唯一 GPU 使用已提交；凭据必须来自实际成功的提交。
-        StagingHandoffResult Submit(const uint64 id, const ::hgl::render::vulkan::GpuSubmissionToken &submission)
+        StagingHandoffResult Submit(const uint64 id, const ::hgl::vulkan::GpuSubmissionToken &submission)
         {
             if (!submission.IsValid())
                 return StagingHandoffResult::InvalidSubmission;
@@ -340,7 +340,7 @@ namespace hgl::asset
         }
 
         /// 根据绑定的提交凭据确认 GPU 完成；Pending/Unknown 不改变状态。
-        StagingHandoffResult CompleteGpu(const uint64 id, const ::hgl::render::vulkan::SubmissionCompletionOracle &oracle)
+        StagingHandoffResult CompleteGpu(const uint64 id, const ::hgl::vulkan::SubmissionCompletionOracle &oracle)
         {
             const int index = Find(id);
 
@@ -363,9 +363,9 @@ namespace hgl::asset
 
             switch (oracle.Query(entry.submission))
             {
-                case ::hgl::render::vulkan::SubmissionCompletion::Pending: return StagingHandoffResult::GpuPending;
-                case ::hgl::render::vulkan::SubmissionCompletion::Unknown: return StagingHandoffResult::GpuUnknown;
-                case ::hgl::render::vulkan::SubmissionCompletion::Complete:
+                case ::hgl::vulkan::SubmissionCompletion::Pending: return StagingHandoffResult::GpuPending;
+                case ::hgl::vulkan::SubmissionCompletion::Unknown: return StagingHandoffResult::GpuUnknown;
+                case ::hgl::vulkan::SubmissionCompletion::Complete:
                     entry.phase = StagingPhase::Released;
                     ++stats.completed;
                     return StagingHandoffResult::Ok;

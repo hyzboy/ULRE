@@ -4,7 +4,7 @@
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * 按 Pass 边界的 GPU Buffer 快照队列（doc/phase-buffer-snapshot-design-and-plan.md）。
@@ -237,6 +237,6 @@ namespace hgl::render::vulkan
     private:
         DebugSnapshotQueue()=delete;
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -20,7 +20,7 @@ namespace hgl{
 template<typename Tag, typename Payload> class ResourceControlStore;
 }//namespace hgl
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class BufferOwner;
 
@@ -423,6 +423,6 @@ public:
 
 };//class BufferOwner
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

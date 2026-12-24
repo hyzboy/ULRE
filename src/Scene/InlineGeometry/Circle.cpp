@@ -23,8 +23,8 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Circle",vertex_count,0))   // 非索引几何：无 IBO（gl_VertexIndex 直通）
             return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2f>(::hgl::render::VAN::Position);
-        auto color  = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView4f>(::hgl::render::VAN::Color);
+        auto vertex = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2f>(::hgl::render::VAN::Position);
+        auto color  = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView4f>(::hgl::render::VAN::Color);
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -78,16 +78,16 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Circle",vertex_count,has_index ? vertex_count : 0))return(nullptr);
         pc->SetMeshletBuildEnabled(false);
 
-        auto vertex = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(::hgl::render::VAN::Position);
-        auto color  = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView4f>(::hgl::render::VAN::Color);
-        auto normal = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(::hgl::render::VAN::Normal);
+        auto vertex = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView3f>(::hgl::render::VAN::Position);
+        auto color  = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView4f>(::hgl::render::VAN::Color);
+        auto normal = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView3f>(::hgl::render::VAN::Normal);
 
         // RG16F/RG8 压缩法线（octahedral）
-        ::hgl::render::vulkan::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Normal);
+        ::hgl::vulkan::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        ::hgl::render::vulkan::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2u8>(::hgl::render::VAN::Normal) : ::hgl::render::vulkan::TypedArrayView2u8();
-        ::hgl::render::vulkan::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2hf>(::hgl::render::VAN::Normal) : ::hgl::render::vulkan::TypedArrayView2hf();
+        ::hgl::vulkan::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2u8>(::hgl::render::VAN::Normal) : ::hgl::vulkan::TypedArrayView2u8();
+        ::hgl::vulkan::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2hf>(::hgl::render::VAN::Normal) : ::hgl::vulkan::TypedArrayView2hf();
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -131,7 +131,7 @@ namespace hgl::scene::inline_geometry
 
         if(has_index)
         {
-            if (pc->GetIndexType() == ::hgl::render::vulkan::IndexType::U32) {
+            if (pc->GetIndexType() == ::hgl::vulkan::IndexType::U32) {
                 auto ib_accessor = pc->GetIndexAccessor<uint32>();
                 IndexGenerator::WriteSequentialIndices<uint32>((uint32*)ib_accessor,0,vertex_count);
             }}
@@ -164,16 +164,16 @@ namespace hgl::scene::inline_geometry
 
         if(!pc->Init("Circle",vertex_count,index_count))return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(::hgl::render::VAN::Position);
-        auto color  = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView4f>(::hgl::render::VAN::Color);
-        auto normal = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(::hgl::render::VAN::Normal);
+        auto vertex = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView3f>(::hgl::render::VAN::Position);
+        auto color  = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView4f>(::hgl::render::VAN::Color);
+        auto normal = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView3f>(::hgl::render::VAN::Normal);
 
         // RG16F/RG8 压缩法线（octahedral）
-        ::hgl::render::vulkan::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Normal);
+        ::hgl::vulkan::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        ::hgl::render::vulkan::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2u8>(::hgl::render::VAN::Normal) : ::hgl::render::vulkan::TypedArrayView2u8();
-        ::hgl::render::vulkan::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2hf>(::hgl::render::VAN::Normal) : ::hgl::render::vulkan::TypedArrayView2hf();
+        ::hgl::vulkan::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2u8>(::hgl::render::VAN::Normal) : ::hgl::vulkan::TypedArrayView2u8();
+        ::hgl::vulkan::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2hf>(::hgl::render::VAN::Normal) : ::hgl::vulkan::TypedArrayView2hf();
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -201,7 +201,7 @@ namespace hgl::scene::inline_geometry
         }
 
         {
-            if (pc->GetIndexType() == ::hgl::render::vulkan::IndexType::U32) {
+            if (pc->GetIndexType() == ::hgl::vulkan::IndexType::U32) {
                 auto ib = pc->GetIndexAccessor<uint32>();
                 IndexGenerator::WriteCircleIndices<uint32>(ib, cci->field_count);
             }}

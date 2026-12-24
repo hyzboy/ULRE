@@ -88,7 +88,7 @@ namespace hgl::ecs
         valid = false;
     }
 
-    bool PartHistoryVisibilityBuffer::Initialize(::hgl::render::vulkan::Device *device,
+    bool PartHistoryVisibilityBuffer::Initialize(::hgl::vulkan::Device *device,
                                                  scene::BufferManager *buffer_manager,
                                                  const uint32_t entity_capacity,
                                                  const uint32_t part_row_capacity)
@@ -144,10 +144,10 @@ namespace hgl::ecs
         device_ = device;
         buffer_manager_ = buffer_manager;
 
-        constexpr ::hgl::render::vulkan::BufferUsageFlags usage =
-            ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
-            | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress
-            | ::hgl::render::vulkan::BufferUsageFlagBits::eTransferDst;
+        constexpr ::hgl::vulkan::BufferUsageFlags usage =
+            ::hgl::vulkan::BufferUsageFlagBits::eStorageBuffer
+            | ::hgl::vulkan::BufferUsageFlagBits::eShaderDeviceAddress
+            | ::hgl::vulkan::BufferUsageFlagBits::eTransferDst;
 
         for(uint32_t i=0;i<2u;++i)
         {
@@ -157,7 +157,7 @@ namespace hgl::ecs
             buffers_[i] = device->CreateBuffer(
                 name,usage,layout_.total_bytes,layout_.total_bytes,
                 initial_data.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto,::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::Auto,::hgl::vulkan::SharingMode::Exclusive);
             if(!buffers_[i])
             {
                 MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Failed to create ping-pong buffer {}",i);
@@ -168,7 +168,7 @@ namespace hgl::ecs
             handles_[i] = buffer_manager->RegisterDeviceBuffer(buffers_[i]);
             if(!handles_[i].IsValid())
             {
-                hgl::render::vulkan::BufferLifecycleAccess::Destroy(buffers_[i]);
+                hgl::vulkan::BufferLifecycleAccess::Destroy(buffers_[i]);
                 buffers_[i] = nullptr;
                 MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Failed to register buffer {}",i);
                 Shutdown();
@@ -248,7 +248,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(::hgl::render::vulkan::RenderCmdBuffer *cmd)
+    bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(::hgl::vulkan::RenderCmdBuffer *cmd)
     {
         if(frozen_)
         {
@@ -311,11 +311,11 @@ namespace hgl::ecs
         return committed;
     }
 
-    bool PartHistoryVisibilityBuffer::CommitFrameStatus(const ::hgl::render::vulkan::SyncSubmitStatus status)
+    bool PartHistoryVisibilityBuffer::CommitFrameStatus(const ::hgl::vulkan::SyncSubmitStatus status)
     {
-        if(status==::hgl::render::vulkan::SyncSubmitStatus::Submitted)
+        if(status==::hgl::vulkan::SyncSubmitStatus::Submitted)
             return CommitFrame(true);
-        if(status==::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted)
+        if(status==::hgl::vulkan::SyncSubmitStatus::NotSubmitted)
             return CommitFrame(false);
         // Failed/Unknown：驱动可能已执行；既不提交相位也不撤销录制状态，冻结复用。
         frozen_ = true;

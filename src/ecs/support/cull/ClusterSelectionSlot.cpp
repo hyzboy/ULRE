@@ -188,7 +188,7 @@ bool ClusterSelectionSlot::MarkRecorded(AnsiString &error)
     return true;
 }
 
-bool ClusterSelectionSlot::BindSubmission(const ::hgl::render::vulkan::GpuSubmissionToken &token, AnsiString &error)
+bool ClusterSelectionSlot::BindSubmission(const ::hgl::vulkan::GpuSubmissionToken &token, AnsiString &error)
 {
     error.Clear();
     if (state_ != ClusterSelectionSlotState::Recorded)
@@ -206,7 +206,7 @@ bool ClusterSelectionSlot::BindSubmission(const ::hgl::render::vulkan::GpuSubmis
     return true;
 }
 
-bool ClusterSelectionSlot::TryRetire(::hgl::render::vulkan::Queue &queue, AnsiString &error)
+bool ClusterSelectionSlot::TryRetire(::hgl::vulkan::Queue &queue, AnsiString &error)
 {
     error.Clear();
     if ((state_ != ClusterSelectionSlotState::Submitted

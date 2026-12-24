@@ -71,7 +71,7 @@ inline bool operator==(const VkPipelineShaderStageCreateInfo& lhs, const VkPipel
            strcmp(lhs.pName, rhs.pName) == 0;
 }
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 #ifndef VK_DESCRIPTOR_TYPE_BEGIN_RANGE
 constexpr size_t VK_DESCRIPTOR_TYPE_BEGIN_RANGE=VK_DESCRIPTOR_TYPE_SAMPLER;
@@ -300,6 +300,6 @@ inline void copy(VkExtent3D &e3d,const VkExtent2D &e2d,const uint32 depth=1)
     e3d.depth   =depth;
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

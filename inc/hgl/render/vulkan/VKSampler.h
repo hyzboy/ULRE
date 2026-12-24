@@ -3,7 +3,7 @@
 
 #include<hgl/render/vulkan/VK.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 class Device;
 
 class Sampler
@@ -36,5 +36,5 @@ public:
     operator VkSampler(){return sampler;}
     operator const VkSampler()const{return sampler;}
 };//class Sampler
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_SAMPLER_INCLUDE

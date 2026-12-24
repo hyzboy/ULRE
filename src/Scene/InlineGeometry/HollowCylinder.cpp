@@ -110,7 +110,7 @@ namespace hgl::scene::inline_geometry
         write_cap(-he, false);
 
         // Indices
-        const ::hgl::render::vulkan::IndexType it = pc->GetIndexType();
+        const ::hgl::vulkan::IndexType it = pc->GetIndexType();
 
         auto emit_wall_indices = [&](auto *ip, uint base, bool invert)
             {
@@ -156,7 +156,7 @@ namespace hgl::scene::inline_geometry
                 return ip;
             };
 
-        if(it==::hgl::render::vulkan::IndexType::U16)
+        if(it==::hgl::vulkan::IndexType::U16)
         {
             auto im = pc->GetIndexAccessor<uint16>();
             uint16 *ip = im;
@@ -165,7 +165,7 @@ namespace hgl::scene::inline_geometry
             ip = emit_cap_indices(ip, cap_top_start, true);
             ip = emit_cap_indices(ip, cap_bottom_start, false);
         }
-        else if(it==::hgl::render::vulkan::IndexType::U32)
+        else if(it==::hgl::vulkan::IndexType::U32)
         {
             auto im = pc->GetIndexAccessor<uint32>();
             uint32 *ip = im;
@@ -174,7 +174,7 @@ namespace hgl::scene::inline_geometry
             ip = emit_cap_indices(ip, cap_top_start, true);
             ip = emit_cap_indices(ip, cap_bottom_start, false);
         }
-        else if(it==::hgl::render::vulkan::IndexType::U8)
+        else if(it==::hgl::vulkan::IndexType::U8)
         {
             auto im = pc->GetIndexAccessor<uint8>();
             uint8 *ip = im;

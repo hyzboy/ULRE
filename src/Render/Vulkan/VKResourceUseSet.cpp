@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #endif
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 namespace{
 
@@ -3718,4 +3718,4 @@ uint32_t UseSetSubmitGroup::GetCount() const { return set_count; }
 uint32_t UseSetSubmitGroup::GetTransactionCount() const { return tx_count; }
 bool UseSetSubmitGroup::IsPrepared() const { return prepared && !settled; }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

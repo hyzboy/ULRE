@@ -23,10 +23,10 @@ namespace hgl::scene::detail
      * On rejection, the queue remains untouched.
      */
     inline ComputeRetirementCloseDrainResult DrainComputeRetirementQueueAtClose(
-        ::hgl::render::vulkan::DeferredRetirementQueue &queue,
+        ::hgl::vulkan::DeferredRetirementQueue &queue,
         const bool device_quiesced,
         const uint64 device_generation,
-        ValueArray<::hgl::render::vulkan::DeferredRetirementQueue::Record> &out)
+        ValueArray<::hgl::vulkan::DeferredRetirementQueue::Record> &out)
     {
         if (!device_quiesced)
             return ComputeRetirementCloseDrainResult::DeviceNotQuiesced;

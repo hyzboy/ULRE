@@ -9,12 +9,12 @@
 
 namespace hgl::ecs
 {
-    void ECSContext::OnSwapchainTargetChanged(::hgl::render::vulkan::IRenderTarget *target)
+    void ECSContext::OnSwapchainTargetChanged(::hgl::vulkan::IRenderTarget *target)
     {
         render_runner.OnSwapchainTargetChanged(target);
     }
 
-    void ECSContext::OnRenderTargetResized(::hgl::render::vulkan::IRenderTarget *target, uint32 width, uint32 height)
+    void ECSContext::OnRenderTargetResized(::hgl::vulkan::IRenderTarget *target, uint32 width, uint32 height)
     {
         render_runner.OnRenderTargetResized(target, width, height);
     }
@@ -24,7 +24,7 @@ namespace hgl::ecs
         return render_runner.RenderTo(req);
     }
 
-    bool ECSContext::RenderTo(::hgl::render::vulkan::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode)
+    bool ECSContext::RenderTo(::hgl::vulkan::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode)
     {
         return render_runner.RenderTo(rt, clear, deltaTime, cull_mode);
     }

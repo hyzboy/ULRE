@@ -3,7 +3,7 @@
 #include<hgl/math/FloatPrecision.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     const bool Compare(const VkPipelineShaderStageCreateInfo &a,const VkPipelineShaderStageCreateInfo &b)
     {
@@ -195,4 +195,4 @@ namespace hgl::render::vulkan
 
         return(true);
     }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

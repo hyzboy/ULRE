@@ -149,12 +149,12 @@ namespace hgl::ecs
 
         /// 仅重放绘制录制（不重新执行 Collect/Build/Sync）。供 DebugView 在
         /// 覆盖交换链颜色后保留辅助显示层。
-        void RenderOverlayReplay(hgl::render::vulkan::RenderCmdBuffer *cmd, float dt = 0.0f);
+        void RenderOverlayReplay(hgl::vulkan::RenderCmdBuffer *cmd, float dt = 0.0f);
 
-        void RenderCommand(hgl::render::vulkan::RenderCmdBuffer* cmd, float dt) override final;
+        void RenderCommand(hgl::vulkan::RenderCmdBuffer* cmd, float dt) override final;
 
     private:
-        virtual void OnRender(RenderPipelineBase* pipeline, hgl::render::vulkan::RenderCmdBuffer* cmd) = 0;
+        virtual void OnRender(RenderPipelineBase* pipeline, hgl::vulkan::RenderCmdBuffer* cmd) = 0;
     };
 
 }  // namespace hgl::ecs

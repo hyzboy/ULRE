@@ -31,7 +31,7 @@ inline bool operator==(const VkQueueFamilyProperties& lhs, const VkQueueFamilyPr
            lhs.minImageTransferGranularity.depth == rhs.minImageTransferGranularity.depth;
 }
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 using VkQueueFamilyPropertiesList=ValueArray<VkQueueFamilyProperties>;
 
@@ -275,6 +275,6 @@ public: // Vulkan API
         return vkCreateDevice(physical_device,create_info,nullptr,device);
     }
 };//class PhysicalDevice
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

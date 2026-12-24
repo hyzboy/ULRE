@@ -24,7 +24,7 @@ namespace hgl::ecs
         return context->PipelineRegistry().Get("Text");
     }
 
-    void TextRenderSystem::OnRender(RenderPipelineBase* pipeline, hgl::render::vulkan::RenderCmdBuffer* cmd)
+    void TextRenderSystem::OnRender(RenderPipelineBase* pipeline, hgl::vulkan::RenderCmdBuffer* cmd)
     {
         static_cast<TextRenderPipeline*>(pipeline)->RenderLayer(
             cmd, hgl::mtl::RenderLayer::UI2D);

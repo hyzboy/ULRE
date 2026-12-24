@@ -8,7 +8,7 @@
 #include"BufferPolicyResolve.h"
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 bool Device::CreateBuffer(DeviceBufferData *buf,BufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,const ObjectNameBuilder &name, const std::source_location &loc)
 {
@@ -327,4 +327,4 @@ Buffer *Device::CreateBuffer(BufferUsageFlags buf_usage,VkDeviceSize range,VkDev
     return CreateBuffer(buf_usage,range,size,data,BufferAllocPolicy::Auto,sharing_mode,update_class,loc);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

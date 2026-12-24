@@ -9,7 +9,7 @@
 #include<functional>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 
 /**
@@ -118,11 +118,11 @@ class SwapchainRenderTarget : public MultiFrameRenderTarget
     /// 上传车道来源（由 `SwapchainModule` 注入）：本 RT 不再持有 ECS 世界句柄，
     /// 提交期需要等待的「纹理上传车道」经**下层契约**取一个纯值（无则跳过等待）。
     /// 注入方是纹理管理器（它实现该契约）⇒ 本层不认识任何上层具体类型。
-    ::hgl::render::vulkan::UploadLaneProvider *upload_lane_provider = nullptr;
+    ::hgl::vulkan::UploadLaneProvider *upload_lane_provider = nullptr;
 
 public:
 
-    void SetUploadLaneProvider(::hgl::render::vulkan::UploadLaneProvider *provider) { upload_lane_provider = provider; }
+    void SetUploadLaneProvider(::hgl::vulkan::UploadLaneProvider *provider) { upload_lane_provider = provider; }
 
     /**
      * 关闭期由**所有者**收敛全部槽与全部 image 命令单元（c06-bare-render-path）。
@@ -289,6 +289,6 @@ public:
 
 };//class SwapchainRenderTarget
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -33,7 +33,7 @@ namespace hgl::profile
         return ids;
     }
 
-    // Owner-thread adapter over ::hgl::render::vulkan::ResourceUseSetReport. New Open generations and regressed
+    // Owner-thread adapter over ::hgl::vulkan::ResourceUseSetReport. New Open generations and regressed
     // counters explicitly invalidate deltas; reads never query or mutate the use set.
     class ResourceUseProfileAdapter
     {
@@ -46,7 +46,7 @@ namespace hgl::profile
             bool valid = false;
         } base;
 
-        static bool Regressed(const Base &b, const ::hgl::render::vulkan::ResourceUseSetReport &r)
+        static bool Regressed(const Base &b, const ::hgl::vulkan::ResourceUseSetReport &r)
         {
             return r.uses_acquired < b.acquired || r.uses_rejected < b.rejected ||
                    r.uses_blocked < b.blocked || r.uses_released < b.released ||
@@ -56,7 +56,7 @@ namespace hgl::profile
                    r.index_register_failed < b.failed;
         }
 
-        static Base Capture(const ::hgl::render::vulkan::ResourceUseSetReport &r)
+        static Base Capture(const ::hgl::vulkan::ResourceUseSetReport &r)
         {
             Base b;
             b.owner = r.owner_id;
@@ -71,7 +71,7 @@ namespace hgl::profile
         }
 
     public:
-        bool Sample(const ::hgl::render::vulkan::ResourceUseSetReport &report, ProfileFrameRecorder &recorder,
+        bool Sample(const ::hgl::vulkan::ResourceUseSetReport &report, ProfileFrameRecorder &recorder,
                     const ResourceUseMetricIDs &ids)
         {
             if (!recorder.IsActive() || ids.active == 0)

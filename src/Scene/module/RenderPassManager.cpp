@@ -81,7 +81,7 @@ inline void CreateColorAttachmentReference(VkAttachmentReference *ref_list, uint
 inline void CreateDepthAttachmentReference(VkAttachmentReference *depth_ref,uint index)             {CreateAttachmentReference(depth_ref,   index,1    ,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);}
 inline void CreateInputAttachmentReference(VkAttachmentReference *ref_list, uint start,uint count)  {CreateAttachmentReference(ref_list,    start,count,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);}
 
-bool CreateAttachmentDescription(ValueArray<VkAttachmentDescription> &desc_list,const ::hgl::render::vulkan::RenderAttachmentInfo *rbi)
+bool CreateAttachmentDescription(ValueArray<VkAttachmentDescription> &desc_list,const ::hgl::vulkan::RenderAttachmentInfo *rbi)
 {
     const uint image_count=rbi->GetColorCount();
 
@@ -223,7 +223,7 @@ RenderPassManager::~RenderPassManager()
     RenderPassIndex.Clear();
 }
 
-void RenderPassManager::EraseIndexByPayload(const ::hgl::render::vulkan::RenderPass *rp)
+void RenderPassManager::EraseIndexByPayload(const ::hgl::vulkan::RenderPass *rp)
 {
     if (!rp)
         return;
@@ -261,7 +261,7 @@ void RenderPassManager::Release()
 
     // 关闭与载荷移交必须是**一次原子操作**：`TryClose` 内部会先清空无借用槽位的
     // 载荷指针，之后再 `TakeAllAlive` 恒为空 —— 旧写法把全部通道漏掉（rh-close-handout）。
-    ValueArray<::hgl::render::vulkan::RenderPass *> alive;
+    ValueArray<::hgl::vulkan::RenderPass *> alive;
 
     const RenderPassSlotMap::CloseResult result =
         render_pass_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
@@ -301,12 +301,12 @@ void RenderPassManager::Release()
 
 void RenderPassManager::DrainDeferredDestroy()
 {
-    ValueArray<::hgl::render::vulkan::RenderPass *> pending;
+    ValueArray<::hgl::vulkan::RenderPass *> pending;
     render_pass_slots.TakePendingReleased(pending);
 
     for (int i = 0; i < pending.GetCount(); ++i)
     {
-        ::hgl::render::vulkan::RenderPass *rp = pending[i];
+        ::hgl::vulkan::RenderPass *rp = pending[i];
 
         EraseIndexByPayload(rp);
         delete rp;
@@ -323,20 +323,20 @@ void RenderPassManager::DrainDeferredPipelines()
     // 故这里不需要额外过滤失效身份。
     for (auto &kv : RenderPassIndex)
     {
-        ::hgl::render::vulkan::RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
+        ::hgl::vulkan::RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
 
         if (rp)
             rp->DrainDeferredPipelines();
     }
 }
 
-int RenderPassManager::PumpPipelineRetirements(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle)
+int RenderPassManager::PumpPipelineRetirements(const ::hgl::vulkan::SubmissionCompletionOracle *oracle)
 {
     int total = 0;
 
     for (auto &kv : RenderPassIndex)
     {
-        ::hgl::render::vulkan::RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
+        ::hgl::vulkan::RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
 
         if (rp)
             total += rp->PumpPipelineRetirement(oracle);
@@ -351,7 +351,7 @@ uint32 RenderPassManager::PendingPipelineRetirementCount()
 
     for (auto &kv : RenderPassIndex)
     {
-        ::hgl::render::vulkan::RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
+        ::hgl::vulkan::RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
 
         if (rp)
             total += rp->PendingPipelineRetirementCount();
@@ -374,7 +374,7 @@ bool RenderPassManager::ReleaseRenderPass(const RenderPassHandle handle)
      *
      * 只读窥视：随后立刻 `ReleaseSlot` 关闭身份，因此这个值不会跨越所有权变化。
      */
-    if (const ::hgl::render::vulkan::RenderPass *peek = render_pass_slots.PeekForDiagnostics(handle))
+    if (const ::hgl::vulkan::RenderPass *peek = render_pass_slots.PeekForDiagnostics(handle))
     {
         if (peek->HasAnyUnprovenPipelineUses())
         {
@@ -384,7 +384,7 @@ bool RenderPassManager::ReleaseRenderPass(const RenderPassHandle handle)
         }
     }
 
-    ::hgl::render::vulkan::RenderPass *payload = nullptr;
+    ::hgl::vulkan::RenderPass *payload = nullptr;
 
     const RenderPassSlotMap::ReleaseResult result =
         render_pass_slots.ReleaseSlot(handle, payload);
@@ -411,7 +411,7 @@ bool RenderPassManager::ReleaseRenderPass(const RenderPassHandle handle)
 
 namespace
 {
-    AnsiString GenerateRenderPassKey(const ::hgl::render::vulkan::RenderAttachmentInfo *rbi,const uint8 subpass_count)
+    AnsiString GenerateRenderPassKey(const ::hgl::vulkan::RenderAttachmentInfo *rbi,const uint8 subpass_count)
     {
         AnsiString key;
         hgl::Sprintf(key,
@@ -432,11 +432,11 @@ namespace
     }
 }
 
-::hgl::render::vulkan::RenderPass *RenderPassManager::CreateRenderPass(const AnsiString &name,
+::hgl::vulkan::RenderPass *RenderPassManager::CreateRenderPass(const AnsiString &name,
                                                 const ValueArray<VkAttachmentDescription> &desc_list,
                                                 const ValueArray<VkSubpassDescription> &subpass,
                                                 const ValueArray<VkSubpassDependency> &dependency,
-                                                const ::hgl::render::vulkan::RenderAttachmentInfo *rbi)
+                                                const ::hgl::vulkan::RenderAttachmentInfo *rbi)
 {
     const VkFormat depth_format=rbi->GetDepthFormat();
 
@@ -456,10 +456,10 @@ namespace
     if(vkCreateRenderPass(GetVkDevice(),&rp_info,nullptr,&render_pass)!=VK_SUCCESS)
         return(nullptr);
 
-    return(new ::hgl::render::vulkan::RenderPass(GetDevice(),name,render_pass,rbi->GetColorFormatList(),depth_format));
+    return(new ::hgl::vulkan::RenderPass(GetDevice(),name,render_pass,rbi->GetColorFormatList(),depth_format));
 }
 
-::hgl::render::vulkan::RenderPass *RenderPassManager::AcquireRenderPass(const ::hgl::render::vulkan::RenderAttachmentInfo *rbi,const uint subpass_count)
+::hgl::vulkan::RenderPass *RenderPassManager::AcquireRenderPass(const ::hgl::vulkan::RenderAttachmentInfo *rbi,const uint subpass_count)
 {
 
     {
@@ -480,7 +480,7 @@ namespace
 
     if (RenderPassIndex.Get(key, cached_handle))
     {
-        if (::hgl::render::vulkan::RenderPass *cached = render_pass_slots.PeekForDiagnostics(cached_handle))
+        if (::hgl::vulkan::RenderPass *cached = render_pass_slots.PeekForDiagnostics(cached_handle))
             return cached;
 
         // 索引里是已失效身份（通道被释放/域已关）：摘掉后按 miss 重建。
@@ -501,16 +501,16 @@ namespace
     if(rbi->HasDepthOrStencil())
     {
         CreateDepthAttachmentReference(&depth_ref,rbi->GetColorCount());
-        subpass_desc_list.Add(::hgl::render::vulkan::SubpassDescription(color_ref_list.GetData(),color_ref_list.GetCount(),&depth_ref));
+        subpass_desc_list.Add(::hgl::vulkan::SubpassDescription(color_ref_list.GetData(),color_ref_list.GetCount(),&depth_ref));
     }
     else
     {
-        subpass_desc_list.Add(::hgl::render::vulkan::SubpassDescription(color_ref_list.GetData(),color_ref_list.GetCount()));
+        subpass_desc_list.Add(::hgl::vulkan::SubpassDescription(color_ref_list.GetData(),color_ref_list.GetCount()));
     }
 
     CreateSubpassDependency(subpass_dependency_list,subpass_count);
 
-    ::hgl::render::vulkan::RenderPass *rp=CreateRenderPass(key,atta_desc_list,subpass_desc_list,subpass_dependency_list,rbi);
+    ::hgl::vulkan::RenderPass *rp=CreateRenderPass(key,atta_desc_list,subpass_desc_list,subpass_dependency_list,rbi);
 
     if (!rp)
     {
@@ -538,12 +538,12 @@ namespace
         // 键已被占用（并发或重复登记）：保留既有实例，丢弃本次新建。
         // 槽位必须显式交回，否则会留下一个永远无人认领的身份。
         RenderPassHandle existing_handle;
-        ::hgl::render::vulkan::RenderPass     *existing = nullptr;
+        ::hgl::vulkan::RenderPass     *existing = nullptr;
 
         if (RenderPassIndex.Get(key, existing_handle))
             existing = render_pass_slots.PeekForDiagnostics(existing_handle);
 
-        ::hgl::render::vulkan::RenderPass *handed = nullptr;
+        ::hgl::vulkan::RenderPass *handed = nullptr;
         render_pass_slots.ReleaseSlot(handle, handed);
 
         if (handed)
@@ -556,14 +556,14 @@ namespace
 
     GetDevice()->TrackObject(VK_OBJECT_TYPE_RENDER_PASS,
                              (uint64_t)(uintptr_t)rp->GetVkRenderPass(),
-                             ::hgl::render::vulkan::ObjectNameBuilder(key).Append(::hgl::render::vulkan::ObjectTypeTag::VKRenderPass));
+                             ::hgl::vulkan::ObjectNameBuilder(key).Append(::hgl::vulkan::ObjectTypeTag::VKRenderPass));
 
     return rp;
 }
 
-::hgl::render::vulkan::RenderPass *RenderPassManager::AcquireDepthOnlyRenderPass(const VkFormat depth_format)
+::hgl::vulkan::RenderPass *RenderPassManager::AcquireDepthOnlyRenderPass(const VkFormat depth_format)
 {
-    ::hgl::render::vulkan::RenderAttachmentInfo rbi;
+    ::hgl::vulkan::RenderAttachmentInfo rbi;
     if(!rbi.SetDepth(depth_format))
         return nullptr;
 

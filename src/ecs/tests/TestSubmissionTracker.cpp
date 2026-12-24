@@ -23,7 +23,7 @@ using namespace hgl::render;
 
 
 using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using hgl::AnsiString;      // VKDeviceClose.h 内的字段类型（声明在 namespace hgl 而非 hgl::render）
 
 namespace{

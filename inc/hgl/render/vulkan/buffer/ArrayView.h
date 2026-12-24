@@ -4,7 +4,7 @@
 #include<cassert>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * 结构化缓冲区数组访问器
@@ -303,6 +303,6 @@ public:
 
 };//class ArrayView
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

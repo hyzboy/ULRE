@@ -4,7 +4,7 @@
 #include <hgl/render/vulkan/buffer/ActiveRowView.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 
 /**
@@ -185,6 +185,6 @@ public:
     }
 };
 
-} // namespace hgl::render::vulkan
+} // namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

@@ -75,7 +75,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -148,7 +148,7 @@ namespace
         Window                                 *win        = nullptr;
         Instance                         *inst       = nullptr;
         Device                           *device     = nullptr;
-        hgl::render::vulkan::Queue                            *obs_queue  = nullptr;
+        hgl::vulkan::Queue                            *obs_queue  = nullptr;
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t                                validation_errors = 0;
 
@@ -221,7 +221,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -372,7 +372,7 @@ namespace
             return rec.calls > 0;
         };
 
-        hgl::render::vulkan::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+        hgl::vulkan::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
                                                              : queue->GetTransferQueue();
         if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 Queue（失败即缺陷）"))
         {

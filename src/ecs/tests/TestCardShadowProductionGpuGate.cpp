@@ -47,7 +47,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 
@@ -259,7 +259,7 @@ int main()
         }
 
         // Card texture array: layer0 opaque, layer1 fully transparent.
-        ::hgl::render::vulkan::Texture2DArray *array = tex_mgr
+        ::hgl::vulkan::Texture2DArray *array = tex_mgr
             ? tex_mgr->CreateTexture2DArray(AnsiString("P3DCardArray"), 8u, 8u, 2u, PF_RGBA8UN, 1u)
             : nullptr;
         TextureHandle array_handle = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
@@ -275,18 +275,18 @@ int main()
                         static_cast<uint8_t>(layer == 0u ? 255u : 0u) };
                     texels.Add(pixel, 4);
                 }
-            ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
+            ::hgl::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
                 AnsiString("P3DCardUpload"),
                 static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
-                ::hgl::render::vulkan::BufferUpdateClass::Default);
+                ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive,
+                ::hgl::vulkan::BufferUpdateClass::Default);
             RectScope2ui scope;
             scope.Width = 8u;
             scope.Height = 8u;
             ok = Check(upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, 2u),
                        "card texture upload failed") && ok;
             if (upload)
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload);
         }
 
         // Material row / recipe for StandardOpaque model receivers.
@@ -543,7 +543,7 @@ int main()
             if (other_proxy) other_proxy->SetCastShadow(false);
             if (ordinary_proxy) ordinary_proxy->SetCastShadow(false);
 
-            ::hgl::render::vulkan::Texture2DArray *bill_array = tex_mgr
+            ::hgl::vulkan::Texture2DArray *bill_array = tex_mgr
                 ? tex_mgr->CreateTexture2DArray(AnsiString("P3DBillboardArray"), 4u, 4u, 1u, PF_RGBA8UN, 1u)
                 : nullptr;
             TextureHandle bill_handle = bill_array ? tex_mgr->WrapTextureAsset(bill_array) : TextureHandle{};
@@ -556,18 +556,18 @@ int main()
                     const uint8_t pixel[4] = { 255u, 204u, 102u, 255u };
                     texels.Add(pixel, 4);
                 }
-                ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
+                ::hgl::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
                     AnsiString("P3DBillboardUpload"),
                     static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-                    ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
-                    ::hgl::render::vulkan::BufferUpdateClass::Default);
+                    ::hgl::vulkan::BufferAllocPolicy::Auto, ::hgl::vulkan::SharingMode::Exclusive,
+                    ::hgl::vulkan::BufferUpdateClass::Default);
                 RectScope2ui scope;
                 scope.Width = 4u;
                 scope.Height = 4u;
                 ok = Check(upload && tex_mgr->ChangeTexture2DArray(bill_array, upload, scope, 0u, 1u),
                            "billboard texture upload failed") && ok;
                 if (upload)
-                    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
+                    ::hgl::vulkan::BufferLifecycleAccess::Destroy(upload);
             }
 
             ssbo::InstanceTransformBatchConfig bill_cfg;

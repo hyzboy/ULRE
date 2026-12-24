@@ -101,7 +101,7 @@ namespace hgl::scene
          * @return CN: 上传任务编号，0 表示失败(staging 交还调用方)。 EN: Upload task id, or 0 on failure (staging returned to caller).
          */
         uint64 CommitTexture2DDirect(const LoadedFile *file,
-                                     ::hgl::render::vulkan::Buffer *staging,
+                                     ::hgl::vulkan::Buffer *staging,
                                      bool auto_mipmaps,
                                      UploadPriority priority=UploadPriority::Normal,
                                      uint32 bindless_handle=0,
@@ -121,7 +121,7 @@ namespace hgl::scene
          *           but never blocks on disk IO because the bytes are already in memory.
          */
         bool CommitTexture2DArrayLayer(const LoadedFile *file,
-                                       ::hgl::render::vulkan::Texture2DArray *array,
+                                       ::hgl::vulkan::Texture2DArray *array,
                                        uint32 layer);
 
         /// 立方纹理异步提交（普通内存 / Direct-to-Staging 零拷贝）。
@@ -133,7 +133,7 @@ namespace hgl::scene
                                  void *user_data=nullptr);
 
         uint64 CommitTextureCubeDirect(const LoadedFile *file,
-                                       ::hgl::render::vulkan::Buffer *staging,
+                                       ::hgl::vulkan::Buffer *staging,
                                        bool auto_mipmaps,
                                        UploadPriority priority=UploadPriority::Normal,
                                        uint32 bindless_handle=0,

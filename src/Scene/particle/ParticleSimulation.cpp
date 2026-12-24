@@ -22,12 +22,12 @@ namespace hgl::scene::particle
             return std::isfinite(dt) && dt > 0.0f && dt <= 0.25f;
         }
 
-        ::hgl::render::vulkan::Buffer *CreateParticleBuffer(::hgl::render::vulkan::Device *device, const char *name,
+        ::hgl::vulkan::Buffer *CreateParticleBuffer(::hgl::vulkan::Device *device, const char *name,
                                          const VkBufferUsageFlags usage,
                                          const VkDeviceSize bytes, const void *data)
         {
-            return device->CreateBuffer(::hgl::render::vulkan::ObjectNameBuilder(name), usage, bytes, bytes, data,
-                                        ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible, ::hgl::render::vulkan::SharingMode::Exclusive);
+            return device->CreateBuffer(::hgl::vulkan::ObjectNameBuilder(name), usage, bytes, bytes, data,
+                                        ::hgl::vulkan::BufferAllocPolicy::CPUVisible, ::hgl::vulkan::SharingMode::Exclusive);
         }
     }
 
@@ -298,7 +298,7 @@ namespace hgl::scene::particle
 
         if (!compute_cmd_->End())
             return false;
-        ::hgl::render::vulkan::GpuSubmissionToken token{};
+        ::hgl::vulkan::GpuSubmissionToken token{};
         if (!compute_queue_->Submit(compute_cmd_, nullptr, 0, nullptr, 0, &token))
             return false;
         last_token_ = token;
@@ -322,7 +322,7 @@ namespace hgl::scene::particle
     {
         if (!pending_submission_)
             return true;
-        const ::hgl::render::vulkan::Queue *queue = compute_queue_;
+        const ::hgl::vulkan::Queue *queue = compute_queue_;
         if (!initialized_ || !queue || !last_token_.IsValid())
             return false;
         return queue->IsSubmissionComplete(last_token_);
@@ -400,7 +400,7 @@ namespace hgl::scene::particle
 
         if (shader_manager_)
         {
-            auto release_or_retire = [this](::hgl::render::vulkan::ComputePipeline *&pipeline)
+            auto release_or_retire = [this](::hgl::vulkan::ComputePipeline *&pipeline)
             {
                 if (!pipeline)
                     return;
@@ -419,11 +419,11 @@ namespace hgl::scene::particle
         compact_pipeline_ = nullptr;
         last_token_.Reset();
 
-        if (state_a_) { ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(state_a_); state_a_ = nullptr; }
-        if (state_b_) { ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(state_b_); state_b_ = nullptr; }
-        if (control_) { ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(control_); control_ = nullptr; }
-        if (indirect_) { ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(indirect_); indirect_ = nullptr; }
-        if (modules_) { ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(modules_); modules_ = nullptr; }
+        if (state_a_) { ::hgl::vulkan::BufferLifecycleAccess::Destroy(state_a_); state_a_ = nullptr; }
+        if (state_b_) { ::hgl::vulkan::BufferLifecycleAccess::Destroy(state_b_); state_b_ = nullptr; }
+        if (control_) { ::hgl::vulkan::BufferLifecycleAccess::Destroy(control_); control_ = nullptr; }
+        if (indirect_) { ::hgl::vulkan::BufferLifecycleAccess::Destroy(indirect_); indirect_ = nullptr; }
+        if (modules_) { ::hgl::vulkan::BufferLifecycleAccess::Destroy(modules_); modules_ = nullptr; }
 
         compute_cmd_ = nullptr;
         compute_queue_ = nullptr;

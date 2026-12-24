@@ -114,15 +114,15 @@ namespace
         Check(CountOccurrences(cpp, "sampler_slots.ReleaseSlot(handle, payload)") == 1,
               "SM-1 归还走槽表三态释放（单点）");
 
-        Check(SegmentContains(cpp, "bool SamplerManager::Release(::hgl::render::vulkan::Sampler *s)", "\n}",
+        Check(SegmentContains(cpp, "bool SamplerManager::Release(::hgl::vulkan::Sampler *s)", "\n}",
                               "if (!handle.IsValid())"),
               "SM-1 未登记/已交还的指针直接返回（不越权销毁他人）");
 
-        Check(SegmentContains(cpp, "bool SamplerManager::Release(::hgl::render::vulkan::Sampler *s)", "\n}",
+        Check(SegmentContains(cpp, "bool SamplerManager::Release(::hgl::vulkan::Sampler *s)", "\n}",
                               "delete payload;"),
               "SM-1 无借用时归还即销毁（身份失效与载荷回收同时成立）");
 
-        Check(!SegmentContains(cpp, "bool SamplerManager::Release(::hgl::render::vulkan::Sampler *s)", "\n}",
+        Check(!SegmentContains(cpp, "bool SamplerManager::Release(::hgl::vulkan::Sampler *s)", "\n}",
                                "AutoIdObjectManager"),
               "SM-1 归还不走无代际的旧注册表");
     }
@@ -130,13 +130,13 @@ namespace
     // ── SM-2 借用语义（取代旧的隐式引用计数） ────────────────────────────
     void TestKeepsBorrowSemantics(const AnsiString &hdr, const AnsiString &cpp)
     {
-        Check(strstr(hdr.c_str(), "using SamplerBorrow = ResourceBorrow<SamplerTag,::hgl::render::vulkan::Sampler>;") != nullptr,
+        Check(strstr(hdr.c_str(), "using SamplerBorrow = ResourceBorrow<SamplerTag,::hgl::vulkan::Sampler>;") != nullptr,
               "SM-2 借用由 ResourceBorrow 表达（不再是自制引用计数）");
         Check(SegmentContains(hdr, "SamplerBorrow BorrowSampler(", "}",
                               "SamplerBorrow::Borrow(sampler_slots, handle)"),
               "SM-2 生产解析入口返回带租约借用");
 
-        Check(SegmentContains(cpp, "bool SamplerManager::Release(::hgl::render::vulkan::Sampler *s)", "\n}",
+        Check(SegmentContains(cpp, "bool SamplerManager::Release(::hgl::vulkan::Sampler *s)", "\n}",
                               "ReleaseResult::DeferredUses"),
               "SM-2 借用中释放必须推迟到归还");
         Check(!SegmentContains(cpp, "case SamplerSlotMap::ReleaseResult::DeferredUses",
@@ -287,7 +287,7 @@ namespace
     void TestSamplerIdentityContract(const AnsiString &hdr, const AnsiString &cpp,
                                      const AnsiString &dev_sampler)
     {
-        Check(strstr(hdr.c_str(), "using SamplerSlotMap = GenerationalSlotMap<SamplerTag,::hgl::render::vulkan::Sampler>;") != nullptr,
+        Check(strstr(hdr.c_str(), "using SamplerSlotMap = GenerationalSlotMap<SamplerTag,::hgl::vulkan::Sampler>;") != nullptr,
               "SM-9 采样器必须用代际化槽表承载身份");
         Check(!SegmentContains(hdr, "GRAPH_MODULE_CLASS(SamplerManager)", "CreateSampler",
                                "AutoIdObjectManager"),

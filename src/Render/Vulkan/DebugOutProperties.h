@@ -4,7 +4,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 inline void debug_out(const char *front,const hgl::ValueArray<VkLayerProperties> &layer_properties)
 {
@@ -46,4 +46,4 @@ inline void debug_out(const char *front,const hgl::ValueArray<VkExtensionPropert
         ++ep;
     }
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

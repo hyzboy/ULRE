@@ -1,7 +1,7 @@
 ﻿#include<hgl/render/vulkan/VKSampler.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 Sampler::~Sampler()
 {
     Device *owner = Device::FromDevice(device);
@@ -10,4 +10,4 @@ Sampler::~Sampler()
 
     vkDestroySampler(device,sampler,nullptr);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

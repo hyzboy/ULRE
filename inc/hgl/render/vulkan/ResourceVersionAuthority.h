@@ -18,7 +18,7 @@
 #include <hgl/sync/Mutex.h>
 #include <hgl/sync/Atomic.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     namespace detail
     {
@@ -742,4 +742,4 @@ namespace hgl::render::vulkan
             return true;
         }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

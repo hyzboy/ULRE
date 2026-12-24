@@ -24,7 +24,7 @@ namespace hgl::scene
 
     protected:
 
-        ::hgl::render::vulkan::Texture2D *tile_texture;                                                                                    ///<TileData所用的纹理对象
+        ::hgl::vulkan::Texture2D *tile_texture;                                                                                    ///<TileData所用的纹理对象
 
         ActiveDataManager<TileObject> to_pool;                                                                      ///<Tile对象池
 
@@ -35,7 +35,7 @@ namespace hgl::scene
 
     protected:
 
-        ::hgl::render::vulkan::Buffer *tile_buffer;                                                                                     ///<Tile暂存缓冲区
+        ::hgl::vulkan::Buffer *tile_buffer;                                                                                     ///<Tile暂存缓冲区
 
         ValueArray<Image2DRegion> commit_list;
         uint8 *commit_ptr;
@@ -50,11 +50,11 @@ namespace hgl::scene
         int         GetMaxCount ()const{return tile_max_count;}                                                     ///<取得Tile最大数量
         int         GetFreeCount()const{return tile_max_count-tile_count;}                                          ///<取得空余Tile数量
 
-        ::hgl::render::vulkan::Texture2D * GetTexture  ()const{return tile_texture;}                                                       ///<取得贴图
+        ::hgl::vulkan::Texture2D * GetTexture  ()const{return tile_texture;}                                                       ///<取得贴图
 
     public:
 
-        TileData(TextureManager *,::hgl::render::vulkan::Texture2D *,const uint tw,const uint th);
+        TileData(TextureManager *,::hgl::vulkan::Texture2D *,const uint tw,const uint th);
         virtual ~TileData();
 
         void BeginCommit();

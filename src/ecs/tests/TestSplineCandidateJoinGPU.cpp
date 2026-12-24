@@ -40,9 +40,9 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::scene;
-    using RenderQueue = hgl::render::vulkan::Queue;
+    using RenderQueue = hgl::vulkan::Queue;
 using hgl::scene::ssbo::SplineCurveRow;
 using hgl::scene::ssbo::SplineSectionRow;
 

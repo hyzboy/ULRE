@@ -4,7 +4,7 @@
 #include<hgl/render/vulkan/VKFence.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /* ============================================================================
  * SubmissionRing / QueueDomain —— 定义在实现文件内，头文件只前向声明。
@@ -1617,4 +1617,4 @@ uint32_t SubmissionTracker::GetOutstandingLeaseCount() const
     return GetOutstandingLeaseCountLocked();
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

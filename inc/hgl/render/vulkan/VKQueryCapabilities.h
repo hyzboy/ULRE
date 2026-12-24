@@ -3,7 +3,7 @@
 #include <hgl/type/DataType.h>
 #include <cmath>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     struct GpuTimestampCapabilities
     {

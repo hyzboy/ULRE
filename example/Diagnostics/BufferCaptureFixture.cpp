@@ -32,8 +32,8 @@ namespace
 {
     class BufferCaptureFixtureApp final : public hgl::app::WorkObject
     {
-        ::hgl::render::vulkan::Buffer *capture_buffer = nullptr;
-        ::hgl::render::vulkan::Buffer *unavailable_capture_buffer = nullptr;
+        ::hgl::vulkan::Buffer *capture_buffer = nullptr;
+        ::hgl::vulkan::Buffer *unavailable_capture_buffer = nullptr;
         ::hgl::BufferHandle capture_buffer_handle;
         ::hgl::BufferHandle unavailable_capture_buffer_handle;
         uint64_t capture_buffer_id = 0;
@@ -42,7 +42,7 @@ namespace
 
         void ProcessCaptureBufferFixture()
         {
-            if (!capture_buffer_id || !::hgl::render::vulkan::DebugCaptureQueue::HasQueued(capture_buffer_id))
+            if (!capture_buffer_id || !::hgl::vulkan::DebugCaptureQueue::HasQueued(capture_buffer_id))
                 return;
             auto *device = GetDevice();
             if (!device)
@@ -55,20 +55,20 @@ namespace
             }
             if (getenv("RTTCD_BUFFER_FAIL_TEST"))
             {
-                ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id, capture_buffer,
+                ::hgl::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id, capture_buffer,
                                              0, device->GetGraphicsQueue(), false);
                 return;
             }
             if (getenv("RTTCD_BUFFER_QUEUE_TEST"))
             {
-                ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id, capture_buffer,
+                ::hgl::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id, capture_buffer,
                                              1, VK_NULL_HANDLE, true);
                 return;
             }
             const VkQueue graphics_queue = device->GetGraphicsQueue();
-            ::hgl::render::vulkan::SubmissionTracker *tracker = device->GetSubmissionTracker();
-            hgl::AutoDelete<::hgl::render::vulkan::TextureCmdBuffer> cmd(
-                device->CreateTextureCommandBuffer(::hgl::render::vulkan::ObjectNameBuilder("CaptureFixtureWrite")));
+            ::hgl::vulkan::SubmissionTracker *tracker = device->GetSubmissionTracker();
+            hgl::AutoDelete<::hgl::vulkan::TextureCmdBuffer> cmd(
+                device->CreateTextureCommandBuffer(::hgl::vulkan::ObjectNameBuilder("CaptureFixtureWrite")));
             bool submitted = false;
             if (cmd && cmd->Begin())
             {
@@ -83,13 +83,13 @@ namespace
                     submit.commandBufferCount = 1;
                     submit.pCommandBuffers = &raw;
                     // R1-4：示例侧的裸提交/排空不进 tracker 记录，但共用同一 VkQueue 同步域
-                    submitted = ::hgl::render::vulkan::RunRawQueueOp(tracker, graphics_queue,
+                    submitted = ::hgl::vulkan::RunRawQueueOp(tracker, graphics_queue,
                         [graphics_queue, &submit]() { return vkQueueSubmit(graphics_queue, 1, &submit, VK_NULL_HANDLE); }) == VK_SUCCESS;
                 }
             }
-            ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id, capture_buffer,
+            ::hgl::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id, capture_buffer,
                                              capture_buffer_frame, graphics_queue, submitted);
-            if (submitted && ::hgl::render::vulkan::RunRawQueueOp(tracker, graphics_queue,
+            if (submitted && ::hgl::vulkan::RunRawQueueOp(tracker, graphics_queue,
                     [graphics_queue]() { return vkQueueWaitIdle(graphics_queue); }) != VK_SUCCESS)
                 GLogError(u8"[CaptureFixture] queue wait failed");
         }
@@ -105,11 +105,11 @@ namespace
             uint32_t upload[16];
             for (uint32_t &value : upload) value = 0xa5a5a5a5u;
             capture_buffer = device->CreateBuffer(
-                ::hgl::render::vulkan::ObjectNameBuilder("CaptureFixtureSSBO"),
+                ::hgl::vulkan::ObjectNameBuilder("CaptureFixtureSSBO"),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 sizeof(upload), sizeof(upload), upload,
-                ::hgl::render::vulkan::BufferAllocPolicy::GPUOnly,
-                ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::GPUOnly,
+                ::hgl::vulkan::SharingMode::Exclusive);
             if (!capture_buffer)
                 return false;
 
@@ -117,13 +117,13 @@ namespace
             if (!capture_buffer_handle.IsValid())
                 return false;
 
-            capture_buffer_id = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(capture_buffer, "fixture_ssbo");
+            capture_buffer_id = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(capture_buffer, "fixture_ssbo");
             unavailable_capture_buffer = device->CreateBuffer(
-                ::hgl::render::vulkan::ObjectNameBuilder("UnavailableFixtureSSBO"),
+                ::hgl::vulkan::ObjectNameBuilder("UnavailableFixtureSSBO"),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 sizeof(upload), sizeof(upload), nullptr,
-                ::hgl::render::vulkan::BufferAllocPolicy::GPUOnly,
-                ::hgl::render::vulkan::SharingMode::Exclusive);
+                ::hgl::vulkan::BufferAllocPolicy::GPUOnly,
+                ::hgl::vulkan::SharingMode::Exclusive);
             if (!unavailable_capture_buffer)
                 return false;
 
@@ -131,7 +131,7 @@ namespace
             if (!unavailable_capture_buffer_handle.IsValid())
                 return false;
 
-            unavailable_capture_buffer_id = ::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
+            unavailable_capture_buffer_id = ::hgl::vulkan::DebugCaptureQueue::RegisterBuffer(
                 unavailable_capture_buffer, "fixture_no_transfer_src");
             if (!capture_buffer_id || !unavailable_capture_buffer_id)
                 return false;
@@ -154,12 +154,12 @@ namespace
                 // 先注销捕获登记，再把缓冲交回管理器。
                 if (capture_buffer_id)
                 {
-                    ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
+                    ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
                     capture_buffer_id = 0;
                 }
                 if (unavailable_capture_buffer_id)
                 {
-                    ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
+                    ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
                     unavailable_capture_buffer_id = 0;
                 }
 
@@ -200,9 +200,9 @@ namespace
         ~BufferCaptureFixtureApp() override
         {
             if (capture_buffer_id)
-                ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
+                ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
             if (unavailable_capture_buffer_id)
-                ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
+                ::hgl::vulkan::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
             capture_buffer = nullptr;
             unavailable_capture_buffer = nullptr;
         }

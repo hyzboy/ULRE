@@ -10,7 +10,7 @@ namespace hgl
     class Window;
 }
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class Instance;
     class Device;
@@ -74,9 +74,9 @@ namespace hgl::app
         Window *win = nullptr;
         bool owns_window = true;        ///< 窗口是否由 AppFramework 创建并拥有（外部注入时为 false）
         AppInitFailure init_failure_ = AppInitFailure::None;
-        ::hgl::render::vulkan::Instance *inst = nullptr;
-        ::hgl::render::vulkan::Device *device = nullptr;
-        ::hgl::render::vulkan::VKDebugOut *external_vulkan_debug_out = nullptr;
+        ::hgl::vulkan::Instance *inst = nullptr;
+        ::hgl::vulkan::Device *device = nullptr;
+        ::hgl::vulkan::VKDebugOut *external_vulkan_debug_out = nullptr;
 
         scene::GraphicsContext *graphics_context = nullptr;
         scene::SwapchainModule *sc_module = nullptr;
@@ -87,12 +87,12 @@ namespace hgl::app
         // ── 方案 A / R2-E：显式关闭仲裁状态 ──────────────────────────────
         // 宿主是仲裁者而不是设备贡献者：Close() 自顶向下驱动
         // ECS → GraphicsContext → device，任何一步非终态即 leak_and_report(O1)。
-        ::hgl::render::vulkan::DeviceCloseReport close_report_;
+        ::hgl::vulkan::DeviceCloseReport close_report_;
         bool in_close_ = false;             ///< 重入保护（ECS/GC 关闭期可能回调宿主）
         bool close_attempted_ = false;      ///< 宿主是否已显式尝试过关闭（析构据此区分漏调用）
         bool host_trees_destroyed_ = false; ///< 宿主拥有的依赖树是否已真正拆除
 
-        ::hgl::render::vulkan::DeviceCloseReport CloseImpl(const ::hgl::render::vulkan::DeviceClosePolicy &policy, bool prepare_only);
+        ::hgl::vulkan::DeviceCloseReport CloseImpl(const ::hgl::vulkan::DeviceClosePolicy &policy, bool prepare_only);
 
     protected:
 
@@ -100,8 +100,8 @@ namespace hgl::app
 
         /// [框架内部接线] 仅供 AppFramework 初始化/resize 时使用。
         /// 应用代码要取"当前渲染目标"，请统一用 ecs::ECSContext::Environment().GetRenderTarget()（唯一权威入口）。
-        ::hgl::render::vulkan::SwapchainRenderTarget *GetSwapchainRenderTarget();
-        const ::hgl::render::vulkan::SwapchainRenderTarget *GetSwapchainRenderTarget() const;
+        ::hgl::vulkan::SwapchainRenderTarget *GetSwapchainRenderTarget();
+        const ::hgl::vulkan::SwapchainRenderTarget *GetSwapchainRenderTarget() const;
 
     public:
         explicit AppFramework(const OSString &name);
@@ -134,7 +134,7 @@ namespace hgl::app
         bool SetExternalWindow(Window *external_win);
 
         /// 诊断/验证专用：注入 VKDebugOut，必须在 Init() 前调用；成功后所有权移交 Instance。
-        bool SetExternalVulkanDebugOut(::hgl::render::vulkan::VKDebugOut *external_out)
+        bool SetExternalVulkanDebugOut(::hgl::vulkan::VKDebugOut *external_out)
         {
             if(inst || close_attempted_ || !external_out)
                 return false;
@@ -147,7 +147,7 @@ namespace hgl::app
          * GatePrepared permits destruction of work-object dependents while their host stays alive.
          * On failure retain those dependents; after releasing them, call Close() to finish shutdown.
          */
-        ::hgl::render::vulkan::DeviceCloseReport PrepareClose(const ::hgl::render::vulkan::DeviceClosePolicy &policy = ::hgl::render::vulkan::DeviceClosePolicy::Default());
+        ::hgl::vulkan::DeviceCloseReport PrepareClose(const ::hgl::vulkan::DeviceClosePolicy &policy = ::hgl::vulkan::DeviceClosePolicy::Default());
 
         /**
          * 显式关闭整条依赖树（方案 A / R2-E）。返回终态或阻塞态报告，永不抛异常。
@@ -161,9 +161,9 @@ namespace hgl::app
          *   只记审计日志并正常返回；证据被消除后可再次调用重试。
          * - 析构兜底仍走同一仲裁；若未达终态则报告并终止进程，避免成员析构破坏依赖树。
          */
-        ::hgl::render::vulkan::DeviceCloseReport Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy = ::hgl::render::vulkan::DeviceClosePolicy::Default());
+        ::hgl::vulkan::DeviceCloseReport Close(const ::hgl::vulkan::DeviceClosePolicy &policy = ::hgl::vulkan::DeviceClosePolicy::Default());
 
-        const ::hgl::render::vulkan::DeviceCloseReport &GetCloseReport() const { return close_report_; }
+        const ::hgl::vulkan::DeviceCloseReport &GetCloseReport() const { return close_report_; }
 
         /// 只有到达 Closed / DeviceLostFinalized 才算关闭完成。
         bool IsClosed() const { return close_report_.IsTerminalSuccess(); }
@@ -175,7 +175,7 @@ namespace hgl::app
     public:
         // Application state access
         Window *GetWindow() const { return win; }
-        ::hgl::render::vulkan::Device *GetDevice() const { return device; }
+        ::hgl::vulkan::Device *GetDevice() const { return device; }
 
         // ECS access
         ecs::ECSContext *GetECSContext() { return default_ecs_context; }

@@ -13,7 +13,7 @@
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
 #include <hgl/render/vulkan/PipelineStateVk.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 using namespace hgl;
 using namespace hgl::mtl;
@@ -93,7 +93,7 @@ namespace
         {
             const MaterialCullMode mode = static_cast<MaterialCullMode>(value);
             if (GetMaterialCullModeName(mode) == nullptr
-                || static_cast<uint32_t>(::hgl::render::vulkan::ToVkCullMode(mode)) != value)
+                || static_cast<uint32_t>(::hgl::vulkan::ToVkCullMode(mode)) != value)
                 return false;
         }
 
@@ -102,7 +102,7 @@ namespace
         {
             const MaterialCompareOp op = static_cast<MaterialCompareOp>(value);
             if (GetMaterialCompareOpName(op) == nullptr
-                || static_cast<uint32_t>(::hgl::render::vulkan::ToVkCompareOp(op)) != value)
+                || static_cast<uint32_t>(::hgl::vulkan::ToVkCompareOp(op)) != value)
                 return false;
         }
 
@@ -111,7 +111,7 @@ namespace
         {
             const MaterialBlendFactor factor = static_cast<MaterialBlendFactor>(value);
             if (GetMaterialBlendFactorName(factor) == nullptr
-                || static_cast<uint32_t>(::hgl::render::vulkan::ToVkBlendFactor(factor)) != value)
+                || static_cast<uint32_t>(::hgl::vulkan::ToVkBlendFactor(factor)) != value)
                 return false;
         }
 

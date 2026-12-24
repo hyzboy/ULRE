@@ -168,7 +168,7 @@ private:
 
     // ── 线段渲染资源（RayPicking 同款通路）──
     scene::Geometry *          geom_line = nullptr;
-    ::hgl::render::vulkan::VertexAttribBuffer *               line_vab  = nullptr;
+    ::hgl::vulkan::VertexAttribBuffer *               line_vab  = nullptr;
     scene::PrimitiveAsset      line_asset{};
     ::hgl::mtl::MaterialRecipe line_recipe{};
     scene::GlobalSSBOBinding   line_material_data_accessor{};

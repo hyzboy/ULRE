@@ -30,7 +30,7 @@
 #include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 

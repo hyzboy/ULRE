@@ -7,7 +7,7 @@
 #include<hgl/type/Smart.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 Framebuffer::Framebuffer(VkDevice dev,VkFramebuffer fb,const VkExtent2D &ext,RenderPass *rp,uint32_t cc,bool depth)
 {
@@ -33,4 +33,4 @@ Framebuffer::~Framebuffer()
 
     vkDestroyFramebuffer(device,frame_buffer,nullptr);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

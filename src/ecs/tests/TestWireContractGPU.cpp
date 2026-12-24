@@ -60,7 +60,7 @@
 #include <cstdint>
 #include <cstddef>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -116,7 +116,7 @@ namespace
         Device   *device = nullptr;
 
         // 仅用于「把池内容搬出来核对」的观测通道，不参与被测路径。
-        hgl::render::vulkan::Queue     *obs_queue = nullptr;
+        hgl::vulkan::Queue     *obs_queue = nullptr;
         RenderCmdBuffer *obs_cmd   = nullptr;
 
         bool Setup()
@@ -178,7 +178,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;

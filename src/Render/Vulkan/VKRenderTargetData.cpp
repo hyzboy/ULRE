@@ -13,7 +13,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /* ── R3-C/R3-D：帧提交事务的进程级审计计数 ─────────────────────────────────
  *
@@ -901,4 +901,4 @@ void RenderTargetData::Clear()
     color_count = 0;
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

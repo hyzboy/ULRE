@@ -56,7 +56,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::profile;
 
 namespace hgl::ecs
@@ -99,7 +99,7 @@ namespace
         bool valid = false;
     };
 
-    struct F7ValidationSink final : public ::hgl::render::vulkan::VKDebugOut
+    struct F7ValidationSink final : public ::hgl::vulkan::VKDebugOut
     {
         uint32_t *errors = nullptr;
         uint32_t *callbacks = nullptr;
@@ -341,14 +341,14 @@ namespace
             IndexCounters out;
             if (!graphics)
                 return out;
-            ::hgl::render::vulkan::DeviceRuntimeState *attr = graphics->GetDevAttr();
+            ::hgl::vulkan::DeviceRuntimeState *attr = graphics->GetDevAttr();
             if (!attr)
                 return out;
-            ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-            ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+            ::hgl::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+            ::hgl::vulkan::ResourceUseIndex *index = access.Get();
             if (!index)
                 return out;
-            const ::hgl::render::vulkan::ResourceUseIndex::Stats stats = index->GetStats();
+            const ::hgl::vulkan::ResourceUseIndex::Stats stats = index->GetStats();
             out.valid = true;
             out.registers = stats.register_calls;
             out.queries = stats.queries;
@@ -1274,10 +1274,10 @@ int main(int argc, char **argv)
                            options.channel == "equivalence");
     auto close_app = [&]() -> bool
     {
-        const ::hgl::render::vulkan::DeviceCloseReport prepared = app.PrepareClose();
+        const ::hgl::vulkan::DeviceCloseReport prepared = app.PrepareClose();
         driver.DestroyHostAfterAppPrepare();
-        const ::hgl::render::vulkan::DeviceCloseReport closed = app.Close();
-        return prepared.status == ::hgl::render::vulkan::DeviceCloseStatus::GatePrepared && closed.IsTerminalSuccess();
+        const ::hgl::vulkan::DeviceCloseReport closed = app.Close();
+        return prepared.status == ::hgl::vulkan::DeviceCloseStatus::GatePrepared && closed.IsTerminalSuccess();
     };
     const uint32_t max_segments = options.blocks * 4u;
     BenchmarkSegment segments[64]{};

@@ -17,7 +17,7 @@ namespace hgl::scene
 {
     class ShaderStageModuleCache
     {
-        UnorderedMap<AnsiString, ::hgl::render::vulkan::ShaderModule *> modules;
+        UnorderedMap<AnsiString, ::hgl::vulkan::ShaderModule *> modules;
 
         static AnsiString MakeNameKey(const ::hgl::render::ShaderStage stage, const AnsiString &name)
         {
@@ -25,24 +25,24 @@ namespace hgl::scene
         }
 
     public:
-        ::hgl::render::vulkan::ShaderModule *Find(const ::hgl::mtl::ShaderStageKey &key) const
+        ::hgl::vulkan::ShaderModule *Find(const ::hgl::mtl::ShaderStageKey &key) const
         {
             return FindName(key.stage, key.ToString());
         }
 
-        ::hgl::render::vulkan::ShaderModule *FindName(const ::hgl::render::ShaderStage stage, const AnsiString &name) const
+        ::hgl::vulkan::ShaderModule *FindName(const ::hgl::render::ShaderStage stage, const AnsiString &name) const
         {
-            ::hgl::render::vulkan::ShaderModule *module = nullptr;
+            ::hgl::vulkan::ShaderModule *module = nullptr;
             modules.Get(MakeNameKey(stage, name), module);
             return module;
         }
 
-        bool Add(const ::hgl::mtl::ShaderStageKey &key, ::hgl::render::vulkan::ShaderModule *module)
+        bool Add(const ::hgl::mtl::ShaderStageKey &key, ::hgl::vulkan::ShaderModule *module)
         {
             return AddName(key.stage, key.ToString(), module);
         }
 
-        bool AddName(const ::hgl::render::ShaderStage stage, const AnsiString &name, ::hgl::render::vulkan::ShaderModule *module)
+        bool AddName(const ::hgl::render::ShaderStage stage, const AnsiString &name, ::hgl::vulkan::ShaderModule *module)
         {
             if (!module || name.IsEmpty())
                 return false;
@@ -55,7 +55,7 @@ namespace hgl::scene
             return modules.DeleteByKey(MakeNameKey(stage, name));
         }
 
-        void GetValues(ValueArray<::hgl::render::vulkan::ShaderModule *> &out_values) const
+        void GetValues(ValueArray<::hgl::vulkan::ShaderModule *> &out_values) const
         {
             modules.GetValueArray(out_values);
         }

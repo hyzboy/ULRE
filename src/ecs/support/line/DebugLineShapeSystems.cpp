@@ -35,7 +35,7 @@ namespace hgl::ecs
         return context ? context->PipelineRegistry().Get(DebugLineShapeManager::kName) : nullptr;
     }
 
-    void DebugLineShapeRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::render::vulkan::RenderCmdBuffer *cmd)
+    void DebugLineShapeRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::vulkan::RenderCmdBuffer *cmd)
     {
         if (pipeline && cmd)
             pipeline->Render(cmd);

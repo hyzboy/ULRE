@@ -9,7 +9,7 @@
 #include<type_traits>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 /**
  * 原始类型数据访问器（单元素类型）
@@ -463,6 +463,6 @@ using RawAccessorU32   = TypedArrayView<RawDataAccess<uint32>>;
 using RawAccessorI32   = TypedArrayView<RawDataAccess<int32>>;
 using RawAccessorFloat = TypedArrayView<RawDataAccess<float>>;
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

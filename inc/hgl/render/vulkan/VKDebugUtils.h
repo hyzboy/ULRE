@@ -6,7 +6,7 @@
 #include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 struct DebugUtilsFunction
 {
     PFN_vkSetDebugUtilsObjectNameEXT    SetName;
@@ -117,5 +117,5 @@ public:
     void CmdEnd      (VkCommandBuffer cmd_buf){duf.CmdEnd(cmd_buf);}
     void CmdInsert   (VkCommandBuffer cmd_buf,const char *,const Color4f &color=Color4f(1,1,1,1));
 };//class DebugUtils
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_DEBUG_UTILS_INCLUDE

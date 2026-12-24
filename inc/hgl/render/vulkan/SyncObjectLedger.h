@@ -29,7 +29,7 @@
 #include <hgl/render/vulkan/VKSemaphore.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     using SyncFenceHandle     = ResourceHandle<FenceTag>;
     using SyncSemaphoreHandle = ResourceHandle<SemaphoreTag>;
@@ -149,6 +149,6 @@ namespace hgl::render::vulkan
         /// 关闭：报出仍未收敛的条目并让全部身份失效（**不销毁载荷**，所有权归调用方）。
         CloseReport Close();
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

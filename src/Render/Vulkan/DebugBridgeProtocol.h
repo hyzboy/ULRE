@@ -8,7 +8,7 @@
 #include<hgl/util/json/JsonTool.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan::debug_bridge
+namespace hgl::vulkan::debug_bridge
 {
     /**
      * Debug Bridge JSON-RPC 2.0 请求（严格解析）。
@@ -251,4 +251,4 @@ namespace hgl::render::vulkan::debug_bridge
             return AnsiString();
         }
     };
-}//namespace hgl::render::vulkan::debug_bridge
+}//namespace hgl::vulkan::debug_bridge

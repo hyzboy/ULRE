@@ -20,7 +20,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 SwapchainRenderTarget::SwapchainRenderTarget(
     Device* dev,
@@ -1221,4 +1221,4 @@ void SwapchainRenderTarget::EndRender()
         frame_submission_failed(this,debug_capture_frame);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

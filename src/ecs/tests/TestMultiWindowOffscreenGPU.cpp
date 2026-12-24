@@ -50,7 +50,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -649,7 +649,7 @@ int main()
             {
                 if (!windows[i].offscreen)
                     continue;
-                ::hgl::render::vulkan::Queue *queue = windows[i].offscreen->GetRenderTarget()->GetQueue();
+                ::hgl::vulkan::Queue *queue = windows[i].offscreen->GetRenderTarget()->GetQueue();
                 AnsiString reason;
                 if (!windows[i].Release(reason))
                 {

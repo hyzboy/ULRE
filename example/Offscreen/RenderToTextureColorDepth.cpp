@@ -61,7 +61,7 @@
 #include <numbers>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::mtl;
 
 
@@ -245,7 +245,7 @@ public:
             return LogStageFail("OffscreenPass::Init", "OffscreenWorld::Create failed");
 
         if(s_capture_on_request)
-            if(auto *target=dynamic_cast<::hgl::render::vulkan::OffscreenRenderTarget *>(offscreen->GetRenderTarget()))
+            if(auto *target=dynamic_cast<::hgl::vulkan::OffscreenRenderTarget *>(offscreen->GetRenderTarget()))
                 target->EnableManagedDebugCapture();
 
         // RTT 内容会被主场景 Lit 材质再乘一次光照，离屏用高太阳强度 profile 补偿
@@ -386,9 +386,9 @@ public:
             return LogStageFail("OffscreenPass::RenderOffscreenFrame", "offscreen world is null");
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        auto *target=dynamic_cast<::hgl::render::vulkan::OffscreenRenderTarget *>(offscreen->GetRenderTarget());
+        auto *target=dynamic_cast<::hgl::vulkan::OffscreenRenderTarget *>(offscreen->GetRenderTarget());
         if(s_capture_on_request && getenv("RTTCD_UNSAFE_CAPTURE_TEST") && offscreen->IsContentReady()
-           && target && ::hgl::render::vulkan::DebugCaptureQueue::HasQueued(target->GetDebugCaptureTargetID()))
+           && target && ::hgl::vulkan::DebugCaptureQueue::HasQueued(target->GetDebugCaptureTargetID()))
         {
             ecs::TargetPassRequest request;
             request.target=target;
@@ -689,9 +689,9 @@ public:
         // 推进，不调 Render() 就没有帧，资源也就永远不会到齐。
 #if ULRE_ENABLE_DEBUG_BRIDGE
         auto *capture_target=offscreen && s_capture_on_request
-            ?dynamic_cast<::hgl::render::vulkan::OffscreenRenderTarget *>(offscreen->GetRenderTarget()):nullptr;
+            ?dynamic_cast<::hgl::vulkan::OffscreenRenderTarget *>(offscreen->GetRenderTarget()):nullptr;
         if (offscreen && (!offscreen->IsContentReady()
-            || (capture_target && ::hgl::render::vulkan::DebugCaptureQueue::HasQueued(capture_target->GetDebugCaptureTargetID()))))
+            || (capture_target && ::hgl::vulkan::DebugCaptureQueue::HasQueued(capture_target->GetDebugCaptureTargetID()))))
         {
             offscreen->RenderOffscreenFrame();
         }

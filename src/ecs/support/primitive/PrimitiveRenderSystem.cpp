@@ -43,7 +43,7 @@ namespace hgl::ecs
     }
 
     void PrimitiveRenderSystem::RenderBatches(ECSContext* context,
-                                              hgl::render::vulkan::RenderCmdBuffer* cmdBuffer,
+                                              hgl::vulkan::RenderCmdBuffer* cmdBuffer,
                                               hgl::mtl::RenderLayer layer,
                                               CullOutputStreamMask output_stream_mask,
                                               const PrimitiveBatchRenderMode mode,
@@ -136,7 +136,7 @@ namespace hgl::ecs
 
     void PrimitiveRenderSystem::RenderDepthPrepass(
         ECSContext *context,
-        hgl::render::vulkan::RenderCmdBuffer *cmdBuffer,
+        hgl::vulkan::RenderCmdBuffer *cmdBuffer,
         const hgl::shader::contract::CullOutputStream stream,
         const bool enable_meshlet_hiz)
     {
@@ -158,7 +158,7 @@ namespace hgl::ecs
 
     void PrimitiveRenderSystem::RenderUnifiedOpaque(
         ECSContext *context,
-        hgl::render::vulkan::RenderCmdBuffer *cmdBuffer)
+        hgl::vulkan::RenderCmdBuffer *cmdBuffer)
     {
         RenderBatches(context,cmdBuffer,hgl::mtl::RenderLayer::Scene,
                       CullOutputStreamMask::EarlyAndLate,
@@ -167,14 +167,14 @@ namespace hgl::ecs
 
     void PrimitiveRenderSystem::RenderTransparentAndOverlay(
         ECSContext *context,
-        hgl::render::vulkan::RenderCmdBuffer *cmdBuffer)
+        hgl::vulkan::RenderCmdBuffer *cmdBuffer)
     {
         RenderBatches(context,cmdBuffer,hgl::mtl::RenderLayer::Scene,
                       CullOutputStreamMask::LateOnly,
                       PrimitiveBatchRenderMode::TransparentAndOverlay,true);
     }
 
-    void PrimitiveRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::render::vulkan::RenderCmdBuffer* cmdBuffer)
+    void PrimitiveRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::vulkan::RenderCmdBuffer* cmdBuffer)
     {
         RenderBatches(context, cmdBuffer, hgl::mtl::RenderLayer::Scene);
     }

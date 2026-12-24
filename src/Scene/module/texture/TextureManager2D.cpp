@@ -11,7 +11,7 @@
 
 namespace hgl::scene{
 
-::hgl::render::vulkan::Texture2D *TextureManager::CreateTexture2D(::hgl::render::vulkan::TextureData *tex_data)
+::hgl::vulkan::Texture2D *TextureManager::CreateTexture2D(::hgl::vulkan::TextureData *tex_data)
 {
     if(!tex_data)
         return(nullptr);
@@ -20,7 +20,7 @@ namespace hgl::scene{
     if(!AdmissionsAllowed("TextureManager::CreateTexture2D(TextureData*)"))
         return(nullptr);
 
-    ::hgl::render::vulkan::Texture2D *tex=new ::hgl::render::vulkan::Texture2D(this,AcquireID(),tex_data);
+    ::hgl::vulkan::Texture2D *tex=new ::hgl::vulkan::Texture2D(this,AcquireID(),tex_data);
 
     if(Add(tex)<0)
     {
@@ -33,7 +33,7 @@ namespace hgl::scene{
     return tex;
 }
 
-void TextureManager::Clear(::hgl::render::vulkan::TextureCreateInfo *tci)
+void TextureManager::Clear(::hgl::vulkan::TextureCreateInfo *tci)
 {
     if(!tci)return;
 
@@ -44,7 +44,7 @@ void TextureManager::Clear(::hgl::render::vulkan::TextureCreateInfo *tci)
     delete tci;
 }
 
-::hgl::render::vulkan::Texture2D *TextureManager::CreateTexture2D(::hgl::render::vulkan::TextureCreateInfo *tci)
+::hgl::vulkan::Texture2D *TextureManager::CreateTexture2D(::hgl::vulkan::TextureCreateInfo *tci)
 {
     if(!tci)return(nullptr);
 
@@ -66,7 +66,7 @@ void TextureManager::Clear(::hgl::render::vulkan::TextureCreateInfo *tci)
 
     if(!tci->image)
     {
-        ::hgl::render::vulkan::Image2DCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
+        ::hgl::vulkan::Image2DCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
 
         uint32_t queue_families[2] = {
             GetDevice()->GetGraphicsFamilyIndex(),
@@ -87,14 +87,14 @@ void TextureManager::Clear(::hgl::render::vulkan::TextureCreateInfo *tci)
             return(nullptr);
         }
 
-        tci->memory=GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ::hgl::render::vulkan::ObjectNameBuilder(tci->name.IsEmpty() ? "Texture2DMemory" : (const char*)tci->name.c_str()));
+        tci->memory=GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ::hgl::vulkan::ObjectNameBuilder(tci->name.IsEmpty() ? "Texture2DMemory" : (const char*)tci->name.c_str()));
     }
 
     if(!tci->image_view)
-        tci->image_view=::hgl::render::vulkan::CreateImageView2D(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
+        tci->image_view=::hgl::vulkan::CreateImageView2D(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
 
-    ::hgl::render::vulkan::TextureData *tex_data = new ::hgl::render::vulkan::TextureData(tci);
-    ::hgl::render::vulkan::Texture2D *tex=CreateTexture2D(tex_data);
+    ::hgl::vulkan::TextureData *tex_data = new ::hgl::vulkan::TextureData(tci);
+    ::hgl::vulkan::Texture2D *tex=CreateTexture2D(tex_data);
 
     if(!tex)
     {
@@ -125,7 +125,7 @@ void TextureManager::Clear(::hgl::render::vulkan::TextureCreateInfo *tci)
         if(tci->origin_mipmaps<=1)          //本身不含mipmaps数据,又想要mipmaps
         {
             CommitTexture2D(tex,tci->buffer->GetBuffer(),VK_PIPELINE_STAGE_2_BLIT_BIT);
-            ::hgl::render::vulkan::GenerateMipmaps(texture_cmd_buf,tex->GetImage(),tex->GetAspect(),tci->extent,tci->target_mipmaps,1);
+            ::hgl::vulkan::GenerateMipmaps(texture_cmd_buf,tex->GetImage(),tex->GetAspect(),tci->extent,tci->target_mipmaps,1);
         }
 
         texture_cmd_buf->End();
@@ -133,14 +133,14 @@ void TextureManager::Clear(::hgl::render::vulkan::TextureCreateInfo *tci)
         if(SubmitTexture(texture_cmd_buf))
             tex->MarkContentChanged();
 
-        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(tci->buffer);
+        ::hgl::vulkan::BufferLifecycleAccess::Destroy(tci->buffer);
     }
 
     delete tci;     //"delete tci" is correct,please don't use "Clear(tci)"
     return tex;
 }
 
-bool TextureManager::CommitTexture2D(::hgl::render::vulkan::Texture2D *tex,VkBuffer buf,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::CommitTexture2D(::hgl::vulkan::Texture2D *tex,VkBuffer buf,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||buf==VK_NULL_HANDLE)return(false);
 
@@ -149,7 +149,7 @@ bool TextureManager::CommitTexture2D(::hgl::render::vulkan::Texture2D *tex,VkBuf
     return CopyBufferToImage2D(tex,buf,&buffer_image_copy,destinationStage);
 }
 
-bool TextureManager::CommitTexture2DMipmaps(::hgl::render::vulkan::Texture2D *tex,VkBuffer buf,const VkExtent3D &extent,uint32_t total_bytes)
+bool TextureManager::CommitTexture2DMipmaps(::hgl::vulkan::Texture2D *tex,VkBuffer buf,const VkExtent3D &extent,uint32_t total_bytes)
 {
     if(!tex||!buf
       ||extent.width*extent.height<=0)
@@ -188,9 +188,9 @@ bool TextureManager::CommitTexture2DMipmaps(::hgl::render::vulkan::Texture2D *te
         const bool can_half_height = (height > 1);
 
         uint32_t level_bytes = 0;
-        if(::hgl::render::vulkan::IsBlockCompressedFormat(tex->GetFormat()))
+        if(::hgl::vulkan::IsBlockCompressedFormat(tex->GetFormat()))
         {
-            if(!::hgl::render::vulkan::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
+            if(!::hgl::vulkan::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
                 return(false);      // 块压缩但字节布局未支持：明确失败，勿按非压缩规则静默推进
 
             offset += level_bytes;
@@ -213,7 +213,7 @@ bool TextureManager::CommitTexture2DMipmaps(::hgl::render::vulkan::Texture2D *te
     return CopyBufferToImage2D(tex,buf,buffer_image_copy,miplevel,VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }
 
-bool TextureManager::ChangeTexture2D(::hgl::render::vulkan::Texture2D *tex,::hgl::render::vulkan::Buffer *buf_dev,const ValueArray<Image2DRegion> &ir_list,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2D(::hgl::vulkan::Texture2D *tex,::hgl::vulkan::Buffer *buf_dev,const ValueArray<Image2DRegion> &ir_list,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf_dev||ir_list.GetCount()<=0)
         return(false);
@@ -257,7 +257,7 @@ bool TextureManager::ChangeTexture2D(::hgl::render::vulkan::Texture2D *tex,::hgl
     return copied&&submitted;
 }
 
-bool TextureManager::ChangeTexture2D(::hgl::render::vulkan::Texture2D *tex,::hgl::render::vulkan::Buffer *buf,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2D(::hgl::vulkan::Texture2D *tex,::hgl::vulkan::Buffer *buf,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf
         ||scope.GetWidth()<=0
@@ -278,7 +278,7 @@ bool TextureManager::ChangeTexture2D(::hgl::render::vulkan::Texture2D *tex,::hgl
     return copied&&submitted;
 }
 
-bool TextureManager::ChangeTexture2D(::hgl::render::vulkan::Texture2D *tex,const void *data,const VkDeviceSize size,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2D(::hgl::vulkan::Texture2D *tex,const void *data,const VkDeviceSize size,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!data
         ||size<=0
@@ -288,11 +288,11 @@ bool TextureManager::ChangeTexture2D(::hgl::render::vulkan::Texture2D *tex,const
         ||scope.GetBottom()>tex->GetHeight())
         return(false);
 
-    ::hgl::render::vulkan::Buffer *buf=CreateTransferSourceBuffer(size,data);
+    ::hgl::vulkan::Buffer *buf=CreateTransferSourceBuffer(size,data);
 
     bool result=ChangeTexture2D(tex,buf,scope,destinationStage);
 
-    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf);
+    ::hgl::vulkan::BufferLifecycleAccess::Destroy(buf);
     return(result);
 }
 }//namespace hgl::scene

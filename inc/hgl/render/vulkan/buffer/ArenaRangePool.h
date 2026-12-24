@@ -9,7 +9,7 @@
 #include <cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 
 class Buffer;
@@ -199,4 +199,4 @@ public:
     uint32_t    GetRowCapacity() const { return row_capacity; }
 };
 
-} // namespace hgl::render::vulkan
+} // namespace hgl::vulkan

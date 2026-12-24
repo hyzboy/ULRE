@@ -4,7 +4,7 @@
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 namespace{
 
@@ -274,4 +274,4 @@ void SubmissionFaults::InitFromEnvironment()
     MLogInfoF(Vulkan,"[SUBMIT-FAULT] submit_faults='{}' -> mask=0x{:X}",env.c_str(),armed);
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

@@ -33,7 +33,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 using namespace hgl::world;
 
 namespace hgl::ecs
@@ -46,12 +46,12 @@ namespace hgl::ecs
             return pipeline.SetVersionUseModeForTesting(mode);
         }
 
-        static ::hgl::render::vulkan::Device *Device(DynamicMeshRenderPipeline &pipeline)
+        static ::hgl::vulkan::Device *Device(DynamicMeshRenderPipeline &pipeline)
         {
             return pipeline.device_;
         }
 
-        static ::hgl::render::vulkan::ResourceVersionAuthority &Authority(DynamicMeshRenderPipeline &pipeline)
+        static ::hgl::vulkan::ResourceVersionAuthority &Authority(DynamicMeshRenderPipeline &pipeline)
         {
             return pipeline.version_authority_;
         }
@@ -755,11 +755,11 @@ int main()
             if (ok) ok = RenderFrame() && ok;
             auto *held = hold.CurrentVersion();
             ok = Check(held != nullptr && held->command_buffer != nullptr, "证据保留测试未生成版本") && ok;
-            ::hgl::render::vulkan::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
-            ::hgl::render::vulkan::RenderCmdBuffer *hold_cmd = vk_device
-                ? vk_device->CreateRenderCommandBuffer(::hgl::render::vulkan::ObjectNameBuilder("DynamicEvidenceHoldCmd")) : nullptr;
-            ::hgl::render::vulkan::Queue *hold_queue = vk_device
-                ? vk_device->CreateQueue(::hgl::render::vulkan::ObjectNameBuilder("DynamicEvidenceHoldQueue"), 4u) : nullptr;
+            ::hgl::vulkan::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
+            ::hgl::vulkan::RenderCmdBuffer *hold_cmd = vk_device
+                ? vk_device->CreateRenderCommandBuffer(::hgl::vulkan::ObjectNameBuilder("DynamicEvidenceHoldCmd")) : nullptr;
+            ::hgl::vulkan::Queue *hold_queue = vk_device
+                ? vk_device->CreateQueue(::hgl::vulkan::ObjectNameBuilder("DynamicEvidenceHoldQueue"), 4u) : nullptr;
             ok = Check(hold_cmd != nullptr && hold_queue != nullptr, "证据保留测试命令单元创建失败") && ok;
             bool recorded = false;
             if (ok && held)
@@ -778,7 +778,7 @@ int main()
             bool proven = false;
             if (ok && hold_cmd && hold_queue)
             {
-                ::hgl::render::vulkan::SubmitResult submitted = hold_queue->SubmitDetailed(hold_cmd, nullptr, 0, nullptr, 0);
+                ::hgl::vulkan::SubmitResult submitted = hold_queue->SubmitDetailed(hold_cmd, nullptr, 0, nullptr, 0);
                 ok = Check(submitted.IsSubmitted(), "证据保留测试命令提交失败") && ok;
                 for (uint32_t attempt = 0u; ok && attempt < 500u && submitted.IsSubmitted(); ++attempt)
                 {
@@ -1163,9 +1163,9 @@ int main()
             ok = Check(held != nullptr && held->command_buffer != nullptr,
                        "关闭证据测试未生成版本") && ok;
 
-            ::hgl::render::vulkan::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
-            ::hgl::render::vulkan::RenderCmdBuffer *cmd = vk_device
-                ? vk_device->CreateRenderCommandBuffer(::hgl::render::vulkan::ObjectNameBuilder("DynamicShutdownHoldCmd")) : nullptr;
+            ::hgl::vulkan::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
+            ::hgl::vulkan::RenderCmdBuffer *cmd = vk_device
+                ? vk_device->CreateRenderCommandBuffer(::hgl::vulkan::ObjectNameBuilder("DynamicShutdownHoldCmd")) : nullptr;
             ok = Check(cmd != nullptr, "关闭证据测试命令单元创建失败") && ok;
 
             bool recorded = false;
@@ -1284,7 +1284,7 @@ int main()
             auto *cver = cprobe.CurrentVersion();
             ok = Check(cver != nullptr && cver->composite && cver->version_credential.IsValid(),
                        "复合模式必须生成带真实凭据的复合版本") && ok;
-            ::hgl::render::vulkan::ResourceVersionCredential old_credential;
+            ::hgl::vulkan::ResourceVersionCredential old_credential;
             if (cver)
                 old_credential = cver->version_credential;
             PixelStats cp{};
@@ -1321,10 +1321,10 @@ int main()
                        "复合模式旧版本必须在证据收敛后回收") && ok;
 
             // 回池后旧版本凭据必须失效。
-            ::hgl::render::vulkan::Device *cdevice = DynamicMeshTestAccess::Device(*cpipeline);
+            ::hgl::vulkan::Device *cdevice = DynamicMeshTestAccess::Device(*cpipeline);
             if (cdevice)
             {
-                ::hgl::render::vulkan::ResourceUseIndexAccess cindex = cdevice->GetDevAttr()->AcquireUseIndexForRetirement();
+                ::hgl::vulkan::ResourceUseIndexAccess cindex = cdevice->GetDevAttr()->AcquireUseIndexForRetirement();
                 if (Check(cindex.Get() != nullptr, "复合模式必须取得设备用途索引"))
                 {
                     ResourceUseSet probe_set;

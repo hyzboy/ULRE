@@ -46,7 +46,7 @@
 
 using namespace hgl::scene;
 using namespace hgl::mtl;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 namespace hgl::ecs
 {
@@ -503,7 +503,7 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
-        ::hgl::render::vulkan::BufferRangePoolConfig transform_pool_config;
+        ::hgl::vulkan::BufferRangePoolConfig transform_pool_config;
         transform_pool_config.initial_block_bytes = 4096ull;
         transform_pool_config.max_total_bytes = 1024ull * 1024ull;
         transform_pool_config.max_ranges = 1024u;
@@ -572,7 +572,7 @@ namespace hgl::ecs
             return false;
         }
 
-        if(::hgl::render::vulkan::GPUBuffer *gpu = identity_l2w_->GetGPUBuffer())
+        if(::hgl::vulkan::GPUBuffer *gpu = identity_l2w_->GetGPUBuffer())
         {
             void *ptr = gpu->Map(0, sizeof(math::Matrix4f));
             if(!ptr)
@@ -589,7 +589,7 @@ namespace hgl::ecs
             return false;
         }
 
-        if(::hgl::render::vulkan::GPUBuffer *gpu = identity_l2w_index_->GetGPUBuffer())
+        if(::hgl::vulkan::GPUBuffer *gpu = identity_l2w_index_->GetGPUBuffer())
         {
             void *ptr = gpu->Map(0, sizeof(uint32_t));
             if(!ptr)
@@ -625,12 +625,12 @@ namespace hgl::ecs
         if(!device_ || !identity_l2w_ || !identity_l2w_index_ || !draw_count_buffer_)
             return false;
 
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+        ::hgl::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
 
@@ -644,12 +644,12 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+        ::hgl::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
 
@@ -664,25 +664,25 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+        ::hgl::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
 
-        const auto is_empty = [index](const ::hgl::render::vulkan::Buffer *buffer) -> bool
+        const auto is_empty = [index](const ::hgl::vulkan::Buffer *buffer) -> bool
         {
             if(!buffer)
                 return true;
-            const ::hgl::render::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
-            if(!::hgl::render::vulkan::IsUsableResourceIdentity(identity))
+            const ::hgl::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
+            if(!::hgl::vulkan::IsUsableResourceIdentity(identity))
                 return false;
-            ::hgl::render::vulkan::UseIndexReport report{};
-            const ::hgl::render::vulkan::UseIndexVerdict verdict = index->Query(identity, report);
-            return (verdict == ::hgl::render::vulkan::UseIndexVerdict::Empty || verdict == ::hgl::render::vulkan::UseIndexVerdict::Complete)
+            ::hgl::vulkan::UseIndexReport report{};
+            const ::hgl::vulkan::UseIndexVerdict verdict = index->Query(identity, report);
+            return (verdict == ::hgl::vulkan::UseIndexVerdict::Empty || verdict == ::hgl::vulkan::UseIndexVerdict::Complete)
                 && report.fully_covered && !report.coverage_lost &&
                 report.held == 0u && report.recording == 0u && report.resubmittable == 0u &&
                 report.live_submits == 0u && report.unproven == 0u &&
@@ -697,24 +697,24 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+        ::hgl::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
 
         bool ok = true;
-        const auto forget = [index, &ok](const ::hgl::render::vulkan::Buffer *buffer) -> void
+        const auto forget = [index, &ok](const ::hgl::vulkan::Buffer *buffer) -> void
         {
             if(!buffer)
                 return;
-            const ::hgl::render::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
+            const ::hgl::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
             index->Forget(identity);
-            ::hgl::render::vulkan::UseIndexReport report{};
-            if(index->Query(identity, report) != ::hgl::render::vulkan::UseIndexVerdict::Unindexed)
+            ::hgl::vulkan::UseIndexReport report{};
+            if(index->Query(identity, report) != ::hgl::vulkan::UseIndexVerdict::Unindexed)
                 ok = false;
         };
         forget(identity_l2w_);
@@ -796,12 +796,12 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+        ::hgl::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
 
@@ -811,19 +811,19 @@ namespace hgl::ecs
              || !version.command_buffer || !version.task_buffer)
                 return false;
 
-            const ::hgl::render::vulkan::ResourceIdentity members[5] = {
+            const ::hgl::vulkan::ResourceIdentity members[5] = {
                 version.position_vab->GetResourceIdentity(),
                 version.color_vab->GetResourceIdentity(),
                 version.ibo->GetResourceIdentity(),
                 version.command_buffer->GetResourceIdentity(),
                 version.task_buffer->GetResourceIdentity()
             };
-            ::hgl::render::vulkan::ResourceVersionCredential credential;
-            const ::hgl::render::vulkan::FrameDiag build = version_authority_.BeginBuild(members, 5u, *index, credential);
+            ::hgl::vulkan::ResourceVersionCredential credential;
+            const ::hgl::vulkan::FrameDiag build = version_authority_.BeginBuild(members, 5u, *index, credential);
             if(!build.Ok())
                 return false;
 
-            const ::hgl::render::vulkan::FrameDiag published = version_authority_.Publish(credential, *index);
+            const ::hgl::vulkan::FrameDiag published = version_authority_.Publish(credential, *index);
             if(!published.Ok())
             {
                 version_authority_.AbortBuild(credential);
@@ -854,18 +854,18 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+        ::hgl::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
 
         if(version.composite)
         {
-            const ::hgl::render::vulkan::FrameDiag retired = version_authority_.BeginRetire(version.version_credential, *index);
+            const ::hgl::vulkan::FrameDiag retired = version_authority_.BeginRetire(version.version_credential, *index);
             version.identity_closed = retired.Ok();
             return version.identity_closed;
         }
@@ -884,30 +884,30 @@ namespace hgl::ecs
         if(!version.identity_closed || !device_)
             return false;
 
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+        ::hgl::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
 
         if(version.composite)
             return version_authority_.TryReclaim(version.version_credential, *index).Ok();
 
-        const auto is_empty = [index](const ::hgl::render::vulkan::BufferOwner *owner)
+        const auto is_empty = [index](const ::hgl::vulkan::BufferOwner *owner)
         {
             if(!owner)
                 return false;
 
-            const ::hgl::render::vulkan::ResourceIdentity identity = owner->GetResourceIdentity();
-            if(!::hgl::render::vulkan::IsUsableResourceIdentity(identity))
+            const ::hgl::vulkan::ResourceIdentity identity = owner->GetResourceIdentity();
+            if(!::hgl::vulkan::IsUsableResourceIdentity(identity))
                 return false;
 
-            ::hgl::render::vulkan::UseIndexReport report{};
-            const ::hgl::render::vulkan::UseIndexVerdict verdict = index->Query(identity, report);
-            return (verdict == ::hgl::render::vulkan::UseIndexVerdict::Empty || verdict == ::hgl::render::vulkan::UseIndexVerdict::Complete)
+            ::hgl::vulkan::UseIndexReport report{};
+            const ::hgl::vulkan::UseIndexVerdict verdict = index->Query(identity, report);
+            return (verdict == ::hgl::vulkan::UseIndexVerdict::Empty || verdict == ::hgl::vulkan::UseIndexVerdict::Complete)
                 && report.fully_covered && !report.coverage_lost &&
                 report.held == 0u && report.recording == 0u && report.resubmittable == 0u &&
                 report.live_submits == 0u && report.unproven == 0u &&
@@ -928,9 +928,9 @@ namespace hgl::ecs
         if(!device_)
             return;
 
-        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
-        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : ::hgl::render::vulkan::ResourceUseIndexAccess();
-        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+        ::hgl::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::vulkan::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : ::hgl::vulkan::ResourceUseIndexAccess();
+        ::hgl::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return;
 
@@ -954,38 +954,38 @@ namespace hgl::ecs
 
         if(version.position_vab)
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(version.position_vab);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(version.position_vab);
             version.position_vab = nullptr;
         }
         if(version.color_vab)
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(version.color_vab);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(version.color_vab);
             version.color_vab = nullptr;
         }
         if(version.ibo)
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(version.ibo);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(version.ibo);
             version.ibo = nullptr;
         }
         if(version.command_buffer)
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(version.command_buffer);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(version.command_buffer);
             version.command_buffer = nullptr;
         }
         if(version.task_buffer)
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(version.task_buffer);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(version.task_buffer);
             version.task_buffer = nullptr;
         }
     }
 
-    ::hgl::render::vulkan::VertexAttribBuffer *DynamicMeshRenderPipeline::TakePooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, const uint32_t capacity)
+    ::hgl::vulkan::VertexAttribBuffer *DynamicMeshRenderPipeline::TakePooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, const uint32_t capacity)
     {
         for(int i = 0; i < pool.GetCount(); ++i)
         {
             if(pool[i].buffer && pool[i].capacity == capacity)
             {
-                ::hgl::render::vulkan::VertexAttribBuffer *buffer = pool[i].buffer;
+                ::hgl::vulkan::VertexAttribBuffer *buffer = pool[i].buffer;
                 pool.DeleteSwap(i);
                 return buffer;
             }
@@ -994,7 +994,7 @@ namespace hgl::ecs
     }
 
     void DynamicMeshRenderPipeline::ReturnPooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool,
-                                                    ::hgl::render::vulkan::VertexAttribBuffer *buffer,
+                                                    ::hgl::vulkan::VertexAttribBuffer *buffer,
                                                     const uint32_t capacity)
     {
         if(!buffer)
@@ -1002,7 +1002,7 @@ namespace hgl::ecs
 
         if(pool.GetCount() >= static_cast<int>(kMaxPooledBuffersPerKind))
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(buffer);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(buffer);
             return;
         }
 
@@ -1012,13 +1012,13 @@ namespace hgl::ecs
         pool.Add(entry);
     }
 
-    ::hgl::render::vulkan::IndexBuffer *DynamicMeshRenderPipeline::TakePooledIBO(const uint32_t capacity)
+    ::hgl::vulkan::IndexBuffer *DynamicMeshRenderPipeline::TakePooledIBO(const uint32_t capacity)
     {
         for(int i = 0; i < pooled_index_buffers_.GetCount(); ++i)
         {
             if(pooled_index_buffers_[i].buffer && pooled_index_buffers_[i].capacity == capacity)
             {
-                ::hgl::render::vulkan::IndexBuffer *buffer = pooled_index_buffers_[i].buffer;
+                ::hgl::vulkan::IndexBuffer *buffer = pooled_index_buffers_[i].buffer;
                 pooled_index_buffers_.DeleteSwap(i);
                 return buffer;
             }
@@ -1026,14 +1026,14 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    void DynamicMeshRenderPipeline::ReturnPooledIBO(::hgl::render::vulkan::IndexBuffer *buffer, const uint32_t capacity)
+    void DynamicMeshRenderPipeline::ReturnPooledIBO(::hgl::vulkan::IndexBuffer *buffer, const uint32_t capacity)
     {
         if(!buffer)
             return;
 
         if(pooled_index_buffers_.GetCount() >= static_cast<int>(kMaxPooledBuffersPerKind))
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(buffer);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(buffer);
             return;
         }
 
@@ -1043,25 +1043,25 @@ namespace hgl::ecs
         pooled_index_buffers_.Add(entry);
     }
 
-    ::hgl::render::vulkan::Buffer *DynamicMeshRenderPipeline::TakePooledBuffer(ValueArray<::hgl::render::vulkan::Buffer *> &pool)
+    ::hgl::vulkan::Buffer *DynamicMeshRenderPipeline::TakePooledBuffer(ValueArray<::hgl::vulkan::Buffer *> &pool)
     {
         if(pool.IsEmpty())
             return nullptr;
 
         const int last = pool.GetCount() - 1;
-        ::hgl::render::vulkan::Buffer *buffer = pool[last];
+        ::hgl::vulkan::Buffer *buffer = pool[last];
         pool.Delete(last);
         return buffer;
     }
 
-    void DynamicMeshRenderPipeline::ReturnPooledBuffer(ValueArray<::hgl::render::vulkan::Buffer *> &pool, ::hgl::render::vulkan::Buffer *buffer)
+    void DynamicMeshRenderPipeline::ReturnPooledBuffer(ValueArray<::hgl::vulkan::Buffer *> &pool, ::hgl::vulkan::Buffer *buffer)
     {
         if(!buffer)
             return;
 
         if(pool.GetCount() >= static_cast<int>(kMaxPooledBuffersPerKind))
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(buffer);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(buffer);
             return;
         }
 
@@ -1104,27 +1104,27 @@ namespace hgl::ecs
     {
         for(int i = 0; i < pooled_position_vabs_.GetCount(); ++i)
             if(pooled_position_vabs_[i].buffer)
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(pooled_position_vabs_[i].buffer);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(pooled_position_vabs_[i].buffer);
         pooled_position_vabs_.Clear();
 
         for(int i = 0; i < pooled_color_vabs_.GetCount(); ++i)
             if(pooled_color_vabs_[i].buffer)
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(pooled_color_vabs_[i].buffer);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(pooled_color_vabs_[i].buffer);
         pooled_color_vabs_.Clear();
 
         for(int i = 0; i < pooled_index_buffers_.GetCount(); ++i)
             if(pooled_index_buffers_[i].buffer)
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(pooled_index_buffers_[i].buffer);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(pooled_index_buffers_[i].buffer);
         pooled_index_buffers_.Clear();
 
         for(int i = 0; i < pooled_command_buffers_.GetCount(); ++i)
             if(pooled_command_buffers_[i])
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(pooled_command_buffers_[i]);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(pooled_command_buffers_[i]);
         pooled_command_buffers_.Clear();
 
         for(int i = 0; i < pooled_task_buffers_.GetCount(); ++i)
             if(pooled_task_buffers_[i])
-                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(pooled_task_buffers_[i]);
+                ::hgl::vulkan::BufferLifecycleAccess::Destroy(pooled_task_buffers_[i]);
         pooled_task_buffers_.Clear();
     }
 
@@ -1196,9 +1196,9 @@ namespace hgl::ecs
         version.position_vab = TakePooledVertexAttribBuffer(pooled_position_vabs_, vcap);
         if(!version.position_vab)
         {
-            version.position_vab = device_->CreateVertexAttribBuffer(::hgl::render::vulkan::ObjectNameBuilder(name + ":DynamicPosition"),
+            version.position_vab = device_->CreateVertexAttribBuffer(::hgl::vulkan::ObjectNameBuilder(name + ":DynamicPosition"),
                                                       VK_FORMAT_R32G32B32_SFLOAT, vcap, nullptr,
-                                                      ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
+                                                      ::hgl::vulkan::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;
         }
         else
@@ -1209,9 +1209,9 @@ namespace hgl::ecs
         version.color_vab = TakePooledVertexAttribBuffer(pooled_color_vabs_, vcap);
         if(!version.color_vab)
         {
-            version.color_vab = device_->CreateVertexAttribBuffer(::hgl::render::vulkan::ObjectNameBuilder(name + ":DynamicColor"),
+            version.color_vab = device_->CreateVertexAttribBuffer(::hgl::vulkan::ObjectNameBuilder(name + ":DynamicColor"),
                                                    VK_FORMAT_R32G32B32A32_SFLOAT, vcap, nullptr,
-                                                   ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
+                                                   ::hgl::vulkan::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;
         }
         else
@@ -1222,9 +1222,9 @@ namespace hgl::ecs
         version.ibo = TakePooledIBO(icap);
         if(!version.ibo)
         {
-            version.ibo = device_->CreateIndexBuffer(::hgl::render::vulkan::ObjectNameBuilder(name + ":DynamicIndex"),
-                                             ::hgl::render::vulkan::IndexType::U32, icap, nullptr,
-                                             ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
+            version.ibo = device_->CreateIndexBuffer(::hgl::vulkan::ObjectNameBuilder(name + ":DynamicIndex"),
+                                             ::hgl::vulkan::IndexType::U32, icap, nullptr,
+                                             ::hgl::vulkan::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;
         }
         else
@@ -1237,9 +1237,9 @@ namespace hgl::ecs
         {
             version.command_buffer = device_->CreateSSBO(name + ":DynamicDrawCommand",
                                                          sizeof(::hgl::mtl::MeshDrawCommand), nullptr,
-                                                         ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible,
-                                                         ::hgl::render::vulkan::SharingMode::Exclusive,
-                                                         ::hgl::render::vulkan::BufferUpdateClass::Default);
+                                                         ::hgl::vulkan::BufferAllocPolicy::CPUVisible,
+                                                         ::hgl::vulkan::SharingMode::Exclusive,
+                                                         ::hgl::vulkan::BufferUpdateClass::Default);
             ++version_buffer_creations_;
         }
         else
@@ -1252,9 +1252,9 @@ namespace hgl::ecs
         {
             version.task_buffer = device_->CreateINBO(name + ":DynamicTaskIndirect",
                                                       sizeof(VkDrawMeshTasksIndirectCommandEXT), nullptr,
-                                                      ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible,
-                                                      ::hgl::render::vulkan::SharingMode::Exclusive,
-                                                      ::hgl::render::vulkan::BufferUpdateClass::Default);
+                                                      ::hgl::vulkan::BufferAllocPolicy::CPUVisible,
+                                                      ::hgl::vulkan::SharingMode::Exclusive,
+                                                      ::hgl::vulkan::BufferUpdateClass::Default);
             ++version_buffer_creations_;
         }
         else
@@ -1277,9 +1277,9 @@ namespace hgl::ecs
             return false;
         }
 
-        ::hgl::render::vulkan::TypedArrayView3f positions(version.position_vab, 0, vc);
-        ::hgl::render::vulkan::TypedArrayView4f colors(version.color_vab, 0, vc);
-        ::hgl::render::vulkan::TypedArrayView<::hgl::render::vulkan::RawDataAccess<uint32_t>> indices(version.ibo, 0, ic);
+        ::hgl::vulkan::TypedArrayView3f positions(version.position_vab, 0, vc);
+        ::hgl::vulkan::TypedArrayView4f colors(version.color_vab, 0, vc);
+        ::hgl::vulkan::TypedArrayView<::hgl::vulkan::RawDataAccess<uint32_t>> indices(version.ibo, 0, ic);
         if(!positions.IsValid() || !colors.IsValid() || !indices.IsValid())
         {
             discard();
@@ -1360,7 +1360,7 @@ namespace hgl::ecs
             return false;
         }
 
-        ::hgl::render::vulkan::GPUBuffer *command_gpu = version.command_buffer->GetGPUBuffer();
+        ::hgl::vulkan::GPUBuffer *command_gpu = version.command_buffer->GetGPUBuffer();
         auto *command = command_gpu ? static_cast<::hgl::mtl::MeshDrawCommand *>(
             command_gpu->Map(0, sizeof(::hgl::mtl::MeshDrawCommand))) : nullptr;
         if(!command)
@@ -1372,7 +1372,7 @@ namespace hgl::ecs
         command->first_instance = 0u;
         command_gpu->Unmap();
 
-        ::hgl::render::vulkan::GPUBuffer *task_gpu = version.task_buffer->GetGPUBuffer();
+        ::hgl::vulkan::GPUBuffer *task_gpu = version.task_buffer->GetGPUBuffer();
         auto *task = task_gpu ? static_cast<VkDrawMeshTasksIndirectCommandEXT *>(
             task_gpu->Map(0, sizeof(VkDrawMeshTasksIndirectCommandEXT))) : nullptr;
         if(!task)
@@ -1813,8 +1813,8 @@ namespace hgl::ecs
             frame_telemetry_.tx_present = false;
         }
 
-        ::hgl::render::vulkan::RenderPass *active_pass = nullptr;
-        if(::hgl::render::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
+        ::hgl::vulkan::RenderPass *active_pass = nullptr;
+        if(::hgl::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
             active_pass = target->GetRenderPass();
         if(!active_pass || active_pass->GetColorCount() == 0u)
             return;
@@ -1881,13 +1881,13 @@ namespace hgl::ecs
         const uint32_t active_cam_row = context_->GetActiveCameraRow();
         const uint64_t addr_global = gc->GetGlobalAddressesAddress();
         const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress();
-        ::hgl::render::vulkan::GPUBuffer *l2w_gpu = identity_l2w_ ? identity_l2w_->GetGPUBuffer() : nullptr;
-        ::hgl::render::vulkan::GPUBuffer *l2w_index_gpu = identity_l2w_index_ ? identity_l2w_index_->GetGPUBuffer() : nullptr;
-        ::hgl::render::vulkan::GPUBuffer *count_gpu = draw_count_buffer_ ? draw_count_buffer_->GetGPUBuffer() : nullptr;
+        ::hgl::vulkan::GPUBuffer *l2w_gpu = identity_l2w_ ? identity_l2w_->GetGPUBuffer() : nullptr;
+        ::hgl::vulkan::GPUBuffer *l2w_index_gpu = identity_l2w_index_ ? identity_l2w_index_->GetGPUBuffer() : nullptr;
+        ::hgl::vulkan::GPUBuffer *count_gpu = draw_count_buffer_ ? draw_count_buffer_->GetGPUBuffer() : nullptr;
         if(!l2w_gpu || !l2w_index_gpu || !count_gpu)
             return;
 
-        const auto record_shared_use = [&](const ::hgl::render::vulkan::ResourceIdentity &identity, const char *label,
+        const auto record_shared_use = [&](const ::hgl::vulkan::ResourceIdentity &identity, const char *label,
                                            const uint32_t shared_kind) -> bool
         {
             if(!detail::RecordBufferReadUse(cmd, identity, label))
@@ -1911,8 +1911,8 @@ namespace hgl::ecs
             if(!version)
                 return;
 
-            ::hgl::render::vulkan::GPUBuffer *command_gpu = version->command_buffer ? version->command_buffer->GetGPUBuffer() : nullptr;
-            ::hgl::render::vulkan::GPUBuffer *task_gpu = version->task_buffer ? version->task_buffer->GetGPUBuffer() : nullptr;
+            ::hgl::vulkan::GPUBuffer *command_gpu = version->command_buffer ? version->command_buffer->GetGPUBuffer() : nullptr;
+            ::hgl::vulkan::GPUBuffer *task_gpu = version->task_buffer ? version->task_buffer->GetGPUBuffer() : nullptr;
             if(!version->position_vab || !version->color_vab || !version->ibo
              || !task_gpu || !command_gpu || version->draw_groups == 0u)
                 return;
@@ -2153,9 +2153,9 @@ namespace hgl::ecs
                     return;
                 }
             }
-            ::hgl::render::vulkan::DeviceRuntimeState *attr = device_ ? device_->GetDevAttr() : nullptr;
-            ::hgl::render::vulkan::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : ::hgl::render::vulkan::ResourceUseIndexAccess();
-            ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
+            ::hgl::vulkan::DeviceRuntimeState *attr = device_ ? device_->GetDevAttr() : nullptr;
+            ::hgl::vulkan::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : ::hgl::vulkan::ResourceUseIndexAccess();
+            ::hgl::vulkan::ResourceUseIndex *index = access.Get();
             for(int i = 0; i < versions_.GetCount(); ++i)
             {
                 Version *version = versions_[i];
@@ -2167,7 +2167,7 @@ namespace hgl::ecs
                     MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：终态回收取不到用途索引，资源保留");
                     return;
                 }
-                const ::hgl::render::vulkan::FrameDiag forced = version_authority_.ForceReclaimForTerminalClose(
+                const ::hgl::vulkan::FrameDiag forced = version_authority_.ForceReclaimForTerminalClose(
                     version->version_credential, *index, true);
                 if(!forced.Ok())
                 {
@@ -2239,17 +2239,17 @@ namespace hgl::ecs
         // 共享缓冲身份已在上方验证注销收敛，随后销毁载荷；五成员版本由其自身流程处理。
         if(identity_l2w_)
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(identity_l2w_);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(identity_l2w_);
             identity_l2w_ = nullptr;
         }
         if(identity_l2w_index_)
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(identity_l2w_index_);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(identity_l2w_index_);
             identity_l2w_index_ = nullptr;
         }
         if(draw_count_buffer_)
         {
-            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(draw_count_buffer_);
+            ::hgl::vulkan::BufferLifecycleAccess::Destroy(draw_count_buffer_);
             draw_count_buffer_ = nullptr;
         }
 

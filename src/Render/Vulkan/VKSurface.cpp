@@ -1,7 +1,7 @@
 #include<hgl/render/vulkan/VkContractAliases.h>
 #include<hgl/render/vulkan/Surface.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 using VkQueueFamilyPropertiesList=ValueArray<VkQueueFamilyProperties>;
 
 Surface::Surface(const PhysicalDevice *phy_dev,VkSurfaceKHR sface)
@@ -121,4 +121,4 @@ void Surface::RefreshCaps()
     }
 
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

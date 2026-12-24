@@ -141,7 +141,7 @@ namespace hgl::scene
                 return false;
 
             const uint8_t final_vec_size = vec_size ? vec_size : detail::InferVecSizeFromFormat(format);
-            const uint32_t final_stride = stride ? stride : ::hgl::render::vulkan::GetStrideByFormat(format);
+            const uint32_t final_stride = stride ? stride : ::hgl::vulkan::GetStrideByFormat(format);
             if (final_vec_size == 0 || final_stride == 0)
                 return false;
 
@@ -468,7 +468,7 @@ namespace hgl::scene
 
     inline GeometryVertexCompatibilityDecision EvaluateGeometryVertexAttributeCompatibility(
         const GeometryVertexAttributeFormat &geometry_attribute,
-        const ::hgl::render::vulkan::VertexInputFormat &material_attribute)
+        const ::hgl::vulkan::VertexInputFormat &material_attribute)
     {
         GeometryVertexCompatibilityDecision decision;
 
@@ -504,7 +504,7 @@ namespace hgl::scene
 
     inline GeometryVertexMatchKind MatchGeometryVertexAttribute(
         const GeometryVertexAttributeFormat &geometry_attribute,
-        const ::hgl::render::vulkan::VertexInputFormat &material_attribute,
+        const ::hgl::vulkan::VertexInputFormat &material_attribute,
         const AttributeCompatibilityRule **out_compatibility_rule = nullptr)
     {
         if (out_compatibility_rule)
@@ -521,7 +521,7 @@ namespace hgl::scene
 
     inline GeometryVertexFormatMatch MatchGeometryVertexFormat(
         const GeometryVertexFormat &geometry_format,
-        const ::hgl::render::vulkan::VertexInputFormat *material_vif_list,
+        const ::hgl::vulkan::VertexInputFormat *material_vif_list,
         const uint32_t material_vif_count)
     {
         GeometryVertexFormatMatch result;
@@ -531,7 +531,7 @@ namespace hgl::scene
 
         for (uint32_t i = 0; i < material_vif_count; ++i)
         {
-            const ::hgl::render::vulkan::VertexInputFormat *material_attribute=material_vif_list+i;
+            const ::hgl::vulkan::VertexInputFormat *material_attribute=material_vif_list+i;
 
             GeometryVertexAttributeMatch match;
             match.semantic = material_attribute->semantic;

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
     * 不可变提交凭据（contract §0.1b C4-A）。
@@ -42,6 +42,6 @@ namespace hgl::render::vulkan
 
     static_assert(sizeof(GpuSubmissionToken) == 32);
     static_assert(alignof(GpuSubmissionToken) == 8);
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

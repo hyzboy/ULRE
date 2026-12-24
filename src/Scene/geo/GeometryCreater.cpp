@@ -18,7 +18,7 @@
 
 
 namespace hgl::scene{
-GeometryCreater::GeometryCreater(::hgl::render::vulkan::Device *dev,const GeometryVertexFormat &gvf,BufferManager *bm)
+GeometryCreater::GeometryCreater(::hgl::vulkan::Device *dev,const GeometryVertexFormat &gvf,BufferManager *bm)
 {
     device          =dev;
     buffer_manager  =bm;
@@ -57,11 +57,11 @@ void GeometryCreater::Clear()
     vertices_number =0;
 
     index_number    =0;
-    index_type      =::hgl::render::vulkan::IndexType::ERR;
+    index_type      =::hgl::vulkan::IndexType::ERR;
     ibo             =nullptr;
 }
 
-bool GeometryCreater::Init(const AnsiString &pname,const uint32_t vertex_count,const uint32_t index_count,::hgl::render::vulkan::IndexType it)
+bool GeometryCreater::Init(const AnsiString &pname,const uint32_t vertex_count,const uint32_t index_count,::hgl::vulkan::IndexType it)
 {
     if(geometry_data)
     {
@@ -80,11 +80,11 @@ bool GeometryCreater::Init(const AnsiString &pname,const uint32_t vertex_count,c
 
     if(index_count>0)
     {
-        if(it==::hgl::render::vulkan::IndexType::AUTO)
+        if(it==::hgl::vulkan::IndexType::AUTO)
         {
             it=device->ChooseIndexType(vertex_count);
 
-            if(!::hgl::render::vulkan::IsIndexType(it))
+            if(!::hgl::vulkan::IsIndexType(it))
                 return(false);
         }
         else
@@ -148,7 +148,7 @@ const int GeometryCreater::InitVertexAttribBuffer(const ::hgl::render::VertexSem
             return(-2);
     }
 
-    ::hgl::render::vulkan::VertexAttribBuffer *vab=geometry_data->GetVertexAttribBuffer(vab_index);
+    ::hgl::vulkan::VertexAttribBuffer *vab=geometry_data->GetVertexAttribBuffer(vab_index);
 
     if(!vab)
     {
@@ -162,7 +162,7 @@ const int GeometryCreater::InitVertexAttribBuffer(const ::hgl::render::VertexSem
     return(vab_index);
 }
 
-::hgl::render::vulkan::VertexAttribBuffer *GeometryCreater::GetVertexAttribBuffer(const ::hgl::render::VertexSemantic semantic,const VkFormat format)
+::hgl::vulkan::VertexAttribBuffer *GeometryCreater::GetVertexAttribBuffer(const ::hgl::render::VertexSemantic semantic,const VkFormat format)
 {
     const int vab_index=InitVertexAttribBuffer(semantic,format,nullptr);
 
@@ -217,7 +217,7 @@ static void CaptureMeshletSources(GeometryData *geometry_data,
 {
     if (positions.GetCount() != static_cast<int>(vertex_count * 3u))
     {
-        ::hgl::render::vulkan::VertexAttribBuffer *position_vab = geometry_data->GetVertexAttribBuffer(::hgl::render::VertexSemantic::Position);
+        ::hgl::vulkan::VertexAttribBuffer *position_vab = geometry_data->GetVertexAttribBuffer(::hgl::render::VertexSemantic::Position);
         void *mapped = position_vab ? position_vab->Map(geometry_data->GetVertexOffset(), vertex_count) : nullptr;
         if (mapped)
         {
@@ -253,7 +253,7 @@ static void CaptureMeshletSources(GeometryData *geometry_data,
 
     if (indices.GetCount() != static_cast<int>(index_count))
     {
-        ::hgl::render::vulkan::IndexBuffer *ibo = geometry_data->GetIBO();
+        ::hgl::vulkan::IndexBuffer *ibo = geometry_data->GetIBO();
         void *mapped = ibo ? ibo->Map(geometry_data->GetFirstIndex(), index_count) : nullptr;
         if (!mapped)
             return;
@@ -261,21 +261,21 @@ static void CaptureMeshletSources(GeometryData *geometry_data,
         indices.Clear();
         switch (ibo->GetType())
         {
-        case ::hgl::render::vulkan::IndexType::U8:
+        case ::hgl::vulkan::IndexType::U8:
         {
             const auto *source = static_cast<const uint8_t *>(mapped);
             for (uint32_t i = 0; i < index_count; ++i)
                 indices.Add(source[i]);
             break;
         }
-        case ::hgl::render::vulkan::IndexType::U16:
+        case ::hgl::vulkan::IndexType::U16:
         {
             const auto *source = static_cast<const uint16_t *>(mapped);
             for (uint32_t i = 0; i < index_count; ++i)
                 indices.Add(source[i]);
             break;
         }
-        case ::hgl::render::vulkan::IndexType::U32:
+        case ::hgl::vulkan::IndexType::U32:
         {
             const auto *source = static_cast<const uint32_t *>(mapped);
             indices.Add(source, static_cast<int>(index_count));
@@ -293,7 +293,7 @@ int32_t GeometryCreater::GetVertexOffset()const
     return geometry_data?geometry_data->GetVertexOffset():0;
 }
 
-::hgl::render::vulkan::IndexBuffer *GeometryCreater::GetIBO()
+::hgl::vulkan::IndexBuffer *GeometryCreater::GetIBO()
 {
     return geometry_data?geometry_data->GetIBO():nullptr;
 }
@@ -310,7 +310,7 @@ bool GeometryCreater::WriteIBO(const void *data,const uint32_t count)
     if(count > index_number)
         return false;
 
-    ::hgl::render::vulkan::IndexBuffer *ibo=geometry_data->GetIBO();
+    ::hgl::vulkan::IndexBuffer *ibo=geometry_data->GetIBO();
     if (!ibo)
         return false;
 
@@ -406,7 +406,7 @@ Geometry *GeometryCreater::Create()
 // -----------------------------------------------------------------------------
 //  新增：直接创建 Geometry 的便捷函数
 // -----------------------------------------------------------------------------
-Geometry *CreateGeometry(::hgl::render::vulkan::Device *device, const GeometryVertexFormat &geometry_vertex_format, const AnsiString &name, const uint32_t vertex_count, const uint32_t index_count , ::hgl::render::vulkan::IndexType it, BufferManager *bm, ::hgl::render::vulkan::BufferAllocPolicy policy)
+Geometry *CreateGeometry(::hgl::vulkan::Device *device, const GeometryVertexFormat &geometry_vertex_format, const AnsiString &name, const uint32_t vertex_count, const uint32_t index_count , ::hgl::vulkan::IndexType it, BufferManager *bm, ::hgl::vulkan::BufferAllocPolicy policy)
 {
     if(!device || name.IsEmpty() || vertex_count==0)
         return nullptr;
@@ -414,14 +414,14 @@ Geometry *CreateGeometry(::hgl::render::vulkan::Device *device, const GeometryVe
     if(geometry_vertex_format.GetCount()==0)
         return nullptr;
 
-    ::hgl::render::vulkan::IndexType index_type = ::hgl::render::vulkan::IndexType::ERR;
+    ::hgl::vulkan::IndexType index_type = ::hgl::vulkan::IndexType::ERR;
 
     if(index_count>0)
     {
         // 索引 buffer 统一使用 U32：mesh shader 的 SSBO 顶点取索按 uint[]（4 字节
         // 步长）读取 sbo_vertex_index（MeshShaderModeVertexPassthrough），U16/U8
         // buffer 会被错读出乱值索引；引擎已无 vkCmdDrawIndexed 路径，U32 化无副作用。
-        it=::hgl::render::vulkan::IndexType::U32;
+        it=::hgl::vulkan::IndexType::U32;
 
         if(!device->CheckIndexType(it, vertex_count))
             return nullptr;
@@ -446,7 +446,7 @@ Geometry *CreateGeometry(::hgl::render::vulkan::Device *device, const GeometryVe
     // 创建索引缓冲（如果需要）
     if(index_count>0)
     {
-        ::hgl::render::vulkan::IndexBuffer *ibo = pd->InitIBO(index_count, index_type, name+":IBO");
+        ::hgl::vulkan::IndexBuffer *ibo = pd->InitIBO(index_count, index_type, name+":IBO");
 
         if(!ibo)
         {

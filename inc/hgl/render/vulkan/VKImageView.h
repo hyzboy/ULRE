@@ -6,7 +6,7 @@
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 class Texture;
 class BindlessTextureManager;
 class ImageView
@@ -99,5 +99,5 @@ using ImageViewBorrow  = ResourceBorrow<ImageViewTag,ImageView>;
     CREATE_IMAGE_VIEW(2DArray,2D_ARRAY);
     CREATE_IMAGE_VIEW(CubeArray,CUBE_ARRAY);
 #undef CREATE_IMAGE_VIEW
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_IMAGE_VIEW_INCLUDE

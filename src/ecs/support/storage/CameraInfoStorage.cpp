@@ -11,7 +11,7 @@
 
 namespace hgl::ecs
 {
-    bool CameraInfoStorage::Create(::hgl::render::vulkan::Device *device, const std::string &world_name)
+    bool CameraInfoStorage::Create(::hgl::vulkan::Device *device, const std::string &world_name)
     {
         if (pool.GetBuffer())
             return true;   // 已建

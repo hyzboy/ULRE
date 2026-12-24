@@ -4,7 +4,7 @@
 #include<cstdio>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
 namespace
 {
@@ -152,4 +152,4 @@ AnsiString RenderHealthLedger::GetStatusJSON()
         document["coverage_reason"]="no_registered_production_alert_producer";
     return debug_bridge::DebugJsonToText(document);
 }
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

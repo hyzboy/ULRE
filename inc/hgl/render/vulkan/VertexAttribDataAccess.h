@@ -10,7 +10,7 @@
 #include<cstring>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     using namespace hgl::math;
 
@@ -1326,6 +1326,6 @@ namespace hgl::render::vulkan
     typedef VertexAttribDataAccess4<uint8 ,PF_RGBA8UN >  VB4uf8;            //输入0-255,但使用为0-1
     typedef VertexAttribDataAccess4<uint16,PF_RGBA16UN>  VB4uf16;           //输入0-65535,但使用为0-1
     typedef VertexAttribDataAccess4<half_float,PF_RGBA16F >  VB4hf;             //half float
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

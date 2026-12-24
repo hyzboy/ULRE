@@ -22,9 +22,9 @@ namespace hgl::ecs
         {
             TransformAssignmentBuffer *tab = nullptr;
             TransformDataStorage *storage = nullptr;
-            ::hgl::render::vulkan::Buffer *buffer = nullptr;
-            ::hgl::render::vulkan::GPUBuffer *gpu = nullptr;
-            ::hgl::render::vulkan::ResourceIdentity identity{};
+            ::hgl::vulkan::Buffer *buffer = nullptr;
+            ::hgl::vulkan::GPUBuffer *gpu = nullptr;
+            ::hgl::vulkan::ResourceIdentity identity{};
             uint64_t address = 0;
             uint64_t bytes = 0;
             uint32_t epoch = 0;
@@ -49,17 +49,17 @@ namespace hgl::ecs
                 return false;
             }
 
-            ::hgl::render::vulkan::Buffer *buffer = tab->GetTransformDataBuffer();
-            ::hgl::render::vulkan::GPUBuffer *gpu = buffer->GetGPUBuffer();
-            ::hgl::render::vulkan::Device *device = world.Environment().GetGPUDevice();
+            ::hgl::vulkan::Buffer *buffer = tab->GetTransformDataBuffer();
+            ::hgl::vulkan::GPUBuffer *gpu = buffer->GetGPUBuffer();
+            ::hgl::vulkan::Device *device = world.Environment().GetGPUDevice();
             if (!gpu || !device)
             {
                 reason = "transform-buffer-gpu-unready";
                 return false;
             }
 
-            const ::hgl::render::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
-            if (!::hgl::render::vulkan::IsUsableResourceIdentity(identity))
+            const ::hgl::vulkan::ResourceIdentity identity = buffer->GetResourceIdentity();
+            if (!::hgl::vulkan::IsUsableResourceIdentity(identity))
             {
                 reason = "transform-buffer-identity-invalid";
                 return false;
@@ -130,12 +130,12 @@ namespace hgl::ecs
         }
     }
 
-    ::hgl::render::vulkan::ResourceIdentity TransformReadBinding::GetIndexIdentity() const
+    ::hgl::vulkan::ResourceIdentity TransformReadBinding::GetIndexIdentity() const
     {
         return index_range_.GetResourceIdentity();
     }
 
-    ::hgl::render::vulkan::ResourceIdentity TransformReadBinding::GetIndexPhysicalIdentity() const
+    ::hgl::vulkan::ResourceIdentity TransformReadBinding::GetIndexPhysicalIdentity() const
     {
         return index_range_.GetPhysicalIdentity();
     }
@@ -149,7 +149,7 @@ namespace hgl::ecs
     }
 
     bool TransformReadBinding::BindForRecord(ECSContext &world,
-                                             ::hgl::render::vulkan::RenderCmdBuffer *cmd,
+                                             ::hgl::vulkan::RenderCmdBuffer *cmd,
                                              uint64_t &out_matrix_addr,
                                              uint64_t &out_index_addr) const
     {
@@ -164,7 +164,7 @@ namespace hgl::ecs
         if (!ResolveCurrentMatrixView(world, current, reason))
             return false;
 
-        if (!::hgl::render::vulkan::SameResourceIdentity(current.identity, matrix_identity_)
+        if (!::hgl::vulkan::SameResourceIdentity(current.identity, matrix_identity_)
             || current.epoch != frame_epoch_
             || current.address != matrix_address_
             || current.bytes < matrix_bytes_)
@@ -201,7 +201,7 @@ namespace hgl::ecs
 
         uint64_t index_addr = 0;
         if (!index_range_.BindBda(cmd,
-                                  ::hgl::render::vulkan::ResourceUsage::Read,
+                                  ::hgl::vulkan::ResourceUsage::Read,
                                   0,
                                   index_range_bytes_,
                                   index_addr)
@@ -209,10 +209,10 @@ namespace hgl::ecs
             || (index_addr % kIndexRangeAlign) != 0)
             return false;
 
-        ::hgl::render::vulkan::ResourceLease matrix_lease;
-        const ::hgl::render::vulkan::FrameDiag matrix_diag =
+        ::hgl::vulkan::ResourceLease matrix_lease;
+        const ::hgl::vulkan::FrameDiag matrix_diag =
             cmd->RecordResourceUse(matrix_identity_,
-                                   ::hgl::render::vulkan::ResourceUsage::Read,
+                                   ::hgl::vulkan::ResourceUsage::Read,
                                    matrix_lease);
         if (!matrix_diag.Ok())
             return false;
@@ -226,7 +226,7 @@ namespace hgl::ecs
     }
 
     bool ResolveTransformReadBinding(ECSContext &world,
-                                     ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                     ::hgl::vulkan::BufferRangePool &index_pool,
                                      const TransformID *handles,
                                      const uint32_t handle_count,
                                      const uint32_t first_instance,
@@ -326,7 +326,7 @@ namespace hgl::ecs
             }
         }
 
-        ::hgl::render::vulkan::BufferRangeWriteLease lease =
+        ::hgl::vulkan::BufferRangeWriteLease lease =
             index_pool.Acquire(static_cast<VkDeviceSize>(index_bytes), "TransformReadIndexRange");
         if (!lease.IsValid())
         {
@@ -340,7 +340,7 @@ namespace hgl::ecs
             return false;
         }
 
-        ::hgl::render::vulkan::BufferRangeHandle committed;
+        ::hgl::vulkan::BufferRangeHandle committed;
         if (!lease.Commit(committed) || !committed.IsValid())
         {
             out_reason = "index-range-commit-failed";
@@ -365,7 +365,7 @@ namespace hgl::ecs
     }
 
     bool ResolveIdentityTransformReadBinding(ECSContext &world,
-                                             ::hgl::render::vulkan::BufferRangePool &index_pool,
+                                             ::hgl::vulkan::BufferRangePool &index_pool,
                                              const uint32_t instance_count,
                                              TransformReadBinding &out,
                                              AnsiString &out_reason)
@@ -402,7 +402,7 @@ namespace hgl::ecs
         for (uint32_t i = 0u; i < instance_count; ++i)
             rows[static_cast<int>(i)] = kIdentityL2WSlot;
 
-        ::hgl::render::vulkan::BufferRangeWriteLease lease =
+        ::hgl::vulkan::BufferRangeWriteLease lease =
             index_pool.Acquire(static_cast<VkDeviceSize>(index_bytes), "TransformReadIdentityRange");
         if (!lease.IsValid())
         {
@@ -415,7 +415,7 @@ namespace hgl::ecs
             out_reason = "index-range-write-failed";
             return false;
         }
-        ::hgl::render::vulkan::BufferRangeHandle committed;
+        ::hgl::vulkan::BufferRangeHandle committed;
         if (!lease.Commit(committed) || !committed.IsValid())
         {
             out_reason = "index-range-commit-failed";

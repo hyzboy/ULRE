@@ -52,7 +52,7 @@
 #include <cfloat>
 #include "TestVKValidationCount.h"
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 
 
@@ -392,7 +392,7 @@ namespace
 
         // 必须写全限定名：LoadGeometry.h 在 hgl 命名空间留下一份同名前置声明，
         // 未加限定时会解析到那个不完整类型（与生产装载函数参数不兼容）。
-        hgl::render::vulkan::Device *device = nullptr;
+        hgl::vulkan::Device *device = nullptr;
 
         Queue    *obs_queue = nullptr;
         RenderCmdBuffer *obs_cmd  = nullptr;

@@ -19,12 +19,12 @@
 #include<hgl/render/vulkan/TextureRetireClock.h>
 #include<hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
-using hgl::render::vulkan::BindlessSlotAllocator;
-using hgl::render::vulkan::kTextureRetireEpochDelay;
-using hgl::render::vulkan::TextureRetireEpochFromSubmit;
-using hgl::render::vulkan::TextureRetireEpochProven;
+using hgl::vulkan::BindlessSlotAllocator;
+using hgl::vulkan::kTextureRetireEpochDelay;
+using hgl::vulkan::TextureRetireEpochFromSubmit;
+using hgl::vulkan::TextureRetireEpochProven;
 
 namespace
 {

@@ -162,9 +162,9 @@ int main(int, char **)
     g_phase = 2;
 
     // 登记侧与退休侧必须是同一个派生函数：PipelineUseGate 是唯一登记入口。
-    Check(Has(gate, "::hgl::render::vulkan::MakeResourceIdentity(handle)"),
+    Check(Has(gate, "::hgl::vulkan::MakeResourceIdentity(handle)"),
           "KM-1 管线登记侧必须用同一派生函数");
-    Check(Has(gate, "::hgl::render::vulkan::IsUsableResourceIdentity(identity)"),
+    Check(Has(gate, "::hgl::vulkan::IsUsableResourceIdentity(identity)"),
           "KM-1 登记前必须校验身份可用");
 
     g_phase = 3;

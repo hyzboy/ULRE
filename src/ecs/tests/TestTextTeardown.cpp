@@ -26,7 +26,7 @@
 #include <cstring>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 using namespace hgl;
 
@@ -150,7 +150,7 @@ namespace
         const bool abort_impl = Contains(pool_src, "BufferRangePoolCore::AbortBuilding");
         Check(acquire_commit && acquire_abort && commit_impl && dtor_impl && abort_impl,
               "T5 文本代际必须打包为单一 Range，候选失败/析构走 Abort 回滚");
-        Check(ContainsInOrder(src, "if (!gen.range.BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read,",
+        Check(ContainsInOrder(src, "if (!gen.range.BindBda(cmd, ::hgl::vulkan::ResourceUsage::Read,",
                               "scene::PushRootAddresses("),
               "T5 文本绘制必须先经 Range 绑定接口登记用途再推送 BDA 地址");
         Check(!Contains(src, "device->CreateSSBO(name, bytes)"),

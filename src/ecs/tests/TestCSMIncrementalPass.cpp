@@ -43,7 +43,7 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
 // 源码计数助手（Test 28）：verify_source_contracts 只能判「有没有」，判不了「有几条」——
 // 而「指针版是否又走了一次 GetEntity」这种不变量必须按**条数**钉（同一段直通体 const/非 const 各一条）。
@@ -4192,8 +4192,8 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!ats.Contains("::hgl::render::vulkan::ReadbackDepthTarget(")
-         || !ats.Contains("::hgl::render::vulkan::ReadbackColorTarget(")
+        if (!ats.Contains("::hgl::vulkan::ReadbackDepthTarget(")
+         || !ats.Contains("::hgl::vulkan::ReadbackColorTarget(")
          || !ats.Contains("bitmap::SaveBitmapToTGA(")
          || !ats.Contains("MakeDumpName(")
          || !ats.Contains("SaveRaw("))
@@ -4202,7 +4202,7 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!csm.Contains("::hgl::render::vulkan::ReadbackDepthTarget(")
+        if (!csm.Contains("::hgl::vulkan::ReadbackDepthTarget(")
          || !csm.Contains("bitmap::SaveBitmapToTGA(")
          || !csm.Contains("MakeDumpName(")
          || !csm.Contains("SaveRaw("))
@@ -4263,7 +4263,7 @@ int main(int argc, char** argv)
               "std::shared_ptr<CameraInfoStorage> camera_info_storage",
               "相机行存储不再是每世界一份（退化成全局 ⇒ 两世界同帧互相覆写）" },
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
-              "::hgl::render::vulkan::StructView<scene::WorldAddresses> *world_addresses_table",
+              "::hgl::vulkan::StructView<scene::WorldAddresses> *world_addresses_table",
               "世界地址表不再是每世界一张（共表 ⇒ 两世界的地址互相覆盖）" },
             { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "WorldRenderData render_data;",
@@ -6005,7 +6005,7 @@ int main(int argc, char** argv)
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
               "byte_stride", "材质授权记录又持每实体字节步长（真源在 SSBOBufferRegistry）", true },
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
-              "::hgl::render::vulkan::Buffer", "材质授权记录又挂 ::hgl::render::vulkan::Buffer（每实体缓冲指针）", true },
+              "::hgl::vulkan::Buffer", "材质授权记录又挂 ::hgl::vulkan::Buffer（每实体缓冲指针）", true },
             { "MaterialData.cpp", OS_TEXT("src/ecs/components/MaterialData.cpp"),
               "resource.buffer", "材质组件重置又在写每实体缓冲指针", true },
         };
@@ -6370,10 +6370,10 @@ int main(int argc, char** argv)
               "世界缺管线旁表取用口" },
             // ③ slot 变全 POD：两个指针禁复活 + 行宽冻结断言在位
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
-              "::hgl::render::vulkan::RenderPass *runtime_pipeline_pass",
+              "::hgl::vulkan::RenderPass *runtime_pipeline_pass",
               "RenderPass 指针又回到 slot（行内不放指针）", true },
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
-              "::hgl::render::vulkan::Pipeline   *runtime_pipeline",
+              "::hgl::vulkan::Pipeline   *runtime_pipeline",
               "Pipeline 指针又回到 slot（行内不放指针）", true },
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
               "static_assert(sizeof(MaterialRuntimeSlot) == 32,",
@@ -7100,7 +7100,7 @@ int main(int argc, char** argv)
         {
             // ① 归属搬家：世界持有 CPU 权威 + 世界私有设备镜像
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
-              "::hgl::render::vulkan::StructView<scene::ShadowInfo> *shadow_info_view = nullptr;",
+              "::hgl::vulkan::StructView<scene::ShadowInfo> *shadow_info_view = nullptr;",
               "T6b/P4：影子数据设备镜像不在世界（退回 profile ⇒ 两世界互踩）" },
 
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),

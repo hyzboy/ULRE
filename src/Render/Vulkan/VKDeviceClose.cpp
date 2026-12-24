@@ -4,7 +4,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 const char * DeviceCloseStatusName(DeviceCloseStatus status)
 {
@@ -672,4 +672,4 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     return report.status;
 }
 
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan

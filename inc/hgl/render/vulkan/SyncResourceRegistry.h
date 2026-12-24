@@ -20,7 +20,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     struct SyncResourceHandle
     {
@@ -210,6 +210,6 @@ namespace hgl::render::vulkan
 
         uint32_t Capacity() const { return static_cast<uint32_t>(slots.GetCount()); }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

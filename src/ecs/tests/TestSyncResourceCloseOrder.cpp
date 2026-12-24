@@ -25,7 +25,7 @@ namespace
 {
     using namespace hgl;
     using namespace hgl::scene;
-using namespace hgl::render::vulkan;
+using namespace hgl::vulkan;
 
     int g_passed = 0;
     int g_failed = 0;

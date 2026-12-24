@@ -4,7 +4,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     class Texture;
     class ImageView;
@@ -68,6 +68,6 @@ namespace hgl::render::vulkan
          */
         virtual bool ReleaseImageView(ImageView *) { return false; }
     };
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 
 #include<hgl/render/vulkan/VkFwd.h>

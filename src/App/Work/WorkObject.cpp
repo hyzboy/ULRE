@@ -39,7 +39,7 @@ namespace hgl::scene
     template GlobalSSBOBufferRegistry *GetGraphicsManager<GlobalSSBOBufferRegistry>(GraphicsContext *);
     template GraphModuleManager *GetGraphicsManager<GraphModuleManager>(GraphicsContext *);
     template EnvironmentManager *GetGraphicsManager<EnvironmentManager>(GraphicsContext *);
-    template ::hgl::render::vulkan::BindlessTextureManager *GetGraphicsManager<::hgl::render::vulkan::BindlessTextureManager>(GraphicsContext *);
+    template ::hgl::vulkan::BindlessTextureManager *GetGraphicsManager<::hgl::vulkan::BindlessTextureManager>(GraphicsContext *);
 }
 
 namespace hgl::app
@@ -54,7 +54,7 @@ namespace hgl::app
         return world ? world->Environment().GetGraphicsContext() : nullptr;
     }
 
-    ::hgl::render::vulkan::Device *WorkObject::GetDevice() const
+    ::hgl::vulkan::Device *WorkObject::GetDevice() const
     {
         auto *gc = GetGraphicsContext();
         return gc ? gc->GetDevice() : nullptr;

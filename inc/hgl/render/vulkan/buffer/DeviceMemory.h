@@ -5,7 +5,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 #include<hgl/type/RangeAllocator.h>
-namespace hgl::render::vulkan{
+namespace hgl::vulkan{
 
 class DeviceMemoryPool;
 struct DeviceMemoryPoolChunk;
@@ -114,5 +114,5 @@ public:
     void    Flush       (VkDeviceSize size){Flush(0,size);}
     bool    InvalidateMapped();
 };//class DeviceMemory
-}//namespace hgl::render::vulkan
+}//namespace hgl::vulkan
 #endif//HGL_GRAPH_VULKAN_MEMORY_INCLUDE

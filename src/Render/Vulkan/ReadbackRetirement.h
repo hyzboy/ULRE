@@ -34,7 +34,7 @@
 #include <hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::render::vulkan
+namespace hgl::vulkan
 {
     /**
      * 读回命令登记源资源 Read 用途（L3-1b）。
