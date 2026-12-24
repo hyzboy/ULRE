@@ -1,4 +1,4 @@
-/**
+﻿/**
  * ULRE SceneGraph transform action composition.
  *
  * This runtime layer depends on CMCore; the pure TRS Transform remains in CMMath.
@@ -57,7 +57,7 @@ namespace hgl::math
             WorldPosition=wp;
             WorldNormal=wn;
 
-            return GetNewestVersionData(mat);
+            return EnsureNewestVersionData(mat);
         }
 
         virtual TransformAction *CloneSelf()const=0;                     ///<创建一个自身的复制

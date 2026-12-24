@@ -1,4 +1,4 @@
-﻿#include "InlineGeometryCommon.h"
+#include "InlineGeometryCommon.h"
 
 
 namespace hgl::scene::inline_geometry
@@ -7,7 +7,7 @@ namespace hgl::scene::inline_geometry
 
     Geometry *CreatePlaneGrid2D(GeometryCreater *pc,const PlaneGridCreateInfo *pgci)
     {
-        if(!pc->Init("PlaneGrid",((pgci->grid_size.Width()+1)+(pgci->grid_size.Height()+1))*2,0))
+        if(!pc->Init("PlaneGrid",((pgci->grid_size.GetWidth()+1)+(pgci->grid_size.GetHeight()+1))*2,0))
             return(nullptr);
 
         auto vertex = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView2f>(::hgl::render::VAN::Position);
@@ -15,19 +15,19 @@ namespace hgl::scene::inline_geometry
         if(!vertex.IsValid())
             return(nullptr);
 
-        const float right=float(pgci->grid_size.Width())/2.0f;
+        const float right=float(pgci->grid_size.GetWidth())/2.0f;
         const float left =-right;
 
-        const float bottom=float(pgci->grid_size.Height())/2.0f;
+        const float bottom=float(pgci->grid_size.GetHeight())/2.0f;
         const float top   =-bottom;
 
-        for(uint row=0;row<=pgci->grid_size.Height();row++)
+        for(uint row=0;row<=pgci->grid_size.GetHeight();row++)
         {
             vertex->WriteLine(  Vector2f(left ,top+row),
                                 Vector2f(right,top+row));
         }
 
-        for(uint col=0;col<=pgci->grid_size.Width();col++)
+        for(uint col=0;col<=pgci->grid_size.GetWidth();col++)
         {
             vertex->WriteLine(  Vector2f(left+col,top   ),
                                 Vector2f(left+col,bottom));
@@ -40,17 +40,17 @@ namespace hgl::scene::inline_geometry
             // Luminance 与 Position 顶点一一对应：每行线 2 顶点、每列线 2 顶点，
             // 主网格线（row%sub_count==0）用 sub_lum（加亮）、子网格线用 lum（暗线）。
             // 修复：之前只为主网格线写值（数量<顶点数）→ 其余顶点未初始化（0）
-            for(uint row=0;row<=pgci->grid_size.Height();row++)
+            for(uint row=0;row<=pgci->grid_size.GetHeight();row++)
             {
-                const uint8 lum_val=(row%pgci->sub_count.Height()==0)?pgci->sub_lum:pgci->lum;
+                const uint8 lum_val=(row%pgci->sub_count.GetHeight()==0)?pgci->sub_lum:pgci->lum;
 
                 lum->Write(lum_val);
                 lum->Write(lum_val);
             }
 
-            for(uint col=0;col<=pgci->grid_size.Width();col++)
+            for(uint col=0;col<=pgci->grid_size.GetWidth();col++)
             {
-                const uint8 lum_val=(col%pgci->sub_count.Width()==0)?pgci->sub_lum:pgci->lum;
+                const uint8 lum_val=(col%pgci->sub_count.GetWidth()==0)?pgci->sub_lum:pgci->lum;
 
                 lum->Write(lum_val);
                 lum->Write(lum_val);
@@ -65,7 +65,7 @@ namespace hgl::scene::inline_geometry
 
     Geometry *CreatePlaneGrid3D(GeometryCreater *pc,const PlaneGridCreateInfo *pgci)
     {
-        if(!pc->Init("PlaneGrid",((pgci->grid_size.Width()+1)+(pgci->grid_size.Height()+1))*2,0))
+        if(!pc->Init("PlaneGrid",((pgci->grid_size.GetWidth()+1)+(pgci->grid_size.GetHeight()+1))*2,0))
             return(nullptr);
 
         auto vertex = pc->GetTypedArrayView<::hgl::vulkan::TypedArrayView3f>(::hgl::render::VAN::Position);
@@ -73,19 +73,19 @@ namespace hgl::scene::inline_geometry
         if(!vertex.IsValid())
             return(nullptr);
 
-        const float right=float(pgci->grid_size.Width())/2.0f;
+        const float right=float(pgci->grid_size.GetWidth())/2.0f;
         const float left =-right;
 
-        const float bottom=float(pgci->grid_size.Height())/2.0f;
+        const float bottom=float(pgci->grid_size.GetHeight())/2.0f;
         const float top   =-bottom;
 
-        for(uint row=0;row<=pgci->grid_size.Height();row++)
+        for(uint row=0;row<=pgci->grid_size.GetHeight();row++)
         {
             vertex->WriteLine(  Vector3f(left ,top+row,0),
                                 Vector3f(right,top+row,0));
         }
 
-        for(uint col=0;col<=pgci->grid_size.Width();col++)
+        for(uint col=0;col<=pgci->grid_size.GetWidth();col++)
         {
             vertex->WriteLine(  Vector3f(left+col,top   ,0),
                                 Vector3f(left+col,bottom,0));
@@ -96,17 +96,17 @@ namespace hgl::scene::inline_geometry
         if(lum.IsValid())
         {
             // Luminance 与 Position 顶点一一对应（同 CreatePlaneGrid2D 修复）
-            for(uint row=0;row<=pgci->grid_size.Height();row++)
+            for(uint row=0;row<=pgci->grid_size.GetHeight();row++)
             {
-                const uint8 lum_val=(row%pgci->sub_count.Height()==0)?pgci->sub_lum:pgci->lum;
+                const uint8 lum_val=(row%pgci->sub_count.GetHeight()==0)?pgci->sub_lum:pgci->lum;
 
                 lum->Write(lum_val);
                 lum->Write(lum_val);
             }
 
-            for(uint col=0;col<=pgci->grid_size.Width();col++)
+            for(uint col=0;col<=pgci->grid_size.GetWidth();col++)
             {
-                const uint8 lum_val=(col%pgci->sub_count.Width()==0)?pgci->sub_lum:pgci->lum;
+                const uint8 lum_val=(col%pgci->sub_count.GetWidth()==0)?pgci->sub_lum:pgci->lum;
 
                 lum->Write(lum_val);
                 lum->Write(lum_val);
