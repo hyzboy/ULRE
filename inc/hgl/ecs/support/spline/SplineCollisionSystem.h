@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/components/ModelCollisionProxyComponent.h>
+#include<hgl/ecs/support/spline/SplineBakedSnapshot.h>
 #include<hgl/ecs/support/spatial/ICollisionProxySink.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
@@ -11,6 +12,25 @@ namespace hgl::ecs
     class ECSCoreContext;
     class System;
     class SplineMeshBakeSystem;
+
+    /// Complete offline collision candidate for one component/local view.
+    /// Built away from the live proxy; any clipped hull failure rejects the whole batch.
+    struct SplineCollisionCandidate
+    {
+        bool valid = false;
+        SplineMeshStatusReason status_reason = SplineMeshStatusReason::None;
+        uint32_t expected_hulls = 0u;
+        ValueArray<ModelCollisionBody> bodies;
+        ValueArray<math::Vector3f> hulls;
+    };
+
+    /// Build the complete clipped local hull batch from immutable local bindings.
+    /// Hull centers transform as points and relative corners as vectors by the
+    /// binding's independent local transform; the host transform is not applied.
+    bool BuildSplineCollisionCandidate(const SplineLocalCacheSnapshot &local_snapshot,
+                                       float width_scale,
+                                       float thickness_scale,
+                                       SplineCollisionCandidate &out_candidate);
 
     /**
      * 实时 SplineMesh 分段复合碰撞代理同步器。

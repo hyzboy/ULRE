@@ -466,15 +466,18 @@ namespace
            && Contains(pipeline_h, "component_entity"),
               "SMC-15 render pipeline consumes component snapshots, deformed bounds and visibility");
         Check(Contains(collision_h, "SyncWorld")
+           && Contains(collision_h, "BuildSplineCollisionCandidate")
            && Contains(collision_cpp, "SyncWorld")
-           && Contains(collision_cpp, "local_sections")
+           && Contains(collision_cpp, "SplineLocalCacheSnapshot")
+           && Contains(collision_cpp, "bindings")
+           && Contains(collision_cpp, "ClipSplineDeformSection")
            && Contains(collision_cpp, "SplineMeshBakeSystem")
            && Contains(collision_cpp, "component_states_")
            && Contains(collision_cpp, "RemoveOwnedBodies")
            && Contains(collision_cpp, "ForEachRegisteredSystem")
            && Contains(bake_system_cpp, "collision_.SyncWorld")
-           && ContainsInOrder(collision_cpp, "SplineCollisionSystem::SyncWorld", "local_sections"),
-              "SMC-15 world tick collision consumes baked CPU snapshots, tracks sinks and preserves foreign bodies");
+           && ContainsInOrder(collision_cpp, "SplineCollisionSystem::SyncWorld", "bindings"),
+              "SMC-15 world tick collision consumes local cache snapshots, tracks sinks and preserves foreign bodies");
     }
 }
 

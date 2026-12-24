@@ -141,7 +141,9 @@ namespace hgl::ecs
 
             for (uint32_t i = 0; i < count; ++i)
             {
-                const float dist = math::Length(vertices[i], local_center);
+                // Hull vertices are relative to local_center (Jolt offsets the shape by
+                // local_center), so the enclosing radius is their distance from origin.
+                const float dist = math::Length(vertices[i]);
 
                 if (dist > max_dist)
                     max_dist = dist;

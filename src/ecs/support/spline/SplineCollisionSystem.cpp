@@ -8,6 +8,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/math/Vector.h>
+#include<glm/glm.hpp>
 #include<glm/geometric.hpp>
 #include<cmath>
 
@@ -95,22 +96,49 @@ namespace hgl::ecs
             }
         }
 
+        bool FiniteVector3(const math::Vector3f &v)
+        {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        }
+
         bool BuildSectionHull(const hgl::curve::SplineMeshSection &s,
                               const hgl::curve::SplineDeformParams &params,
+                              const uint32_t section_count,
+                              const float u_start,
+                              const float u_end,
                               const float width_scale,
                               const float thickness_scale,
                               const math::Vector3f &source_bounds_min,
                               const math::Vector3f &source_bounds_max,
-                              const uint32_t section_count,
                               math::Vector3f &out_center,
                               math::Vector3f out_corners[8])
         {
-            const math::Vector3f mid = (s.start_position + s.end_position) * 0.5f;
-            const math::Vector3f chord = s.end_position - s.start_position;
+            if(!(u_end > u_start) || section_count == 0u)
+                return false;
+
+            hgl::curve::SplineLinearFrame start_frame{};
+            hgl::curve::SplineLinearFrame end_frame{};
+            const float mid_u = (u_start + u_end) * 0.5f;
+            hgl::curve::SplineLinearFrame mid_frame{};
+            if(hgl::curve::SampleSplineSectionFrame(s, u_start, start_frame)
+                   != hgl::curve::CurveStatus::Ok
+             || hgl::curve::SampleSplineSectionFrame(s, u_end, end_frame)
+                   != hgl::curve::CurveStatus::Ok
+             || hgl::curve::SampleSplineSectionFrame(s, mid_u, mid_frame)
+                   != hgl::curve::CurveStatus::Ok)
+                return false;
+
+            const math::Vector3f chord = end_frame.position - start_frame.position;
             const float chord_len = glm::length(chord);
-            const math::Vector3f tangent = SafeNormalize(chord, s.start_tangent);
-            const math::Vector3f normal = SafeNormalize(s.start_normal, math::Vector3f(1.0f, 0.0f, 0.0f));
-            const math::Vector3f binormal = SafeNormalize(s.start_binormal, math::Vector3f(0.0f, 1.0f, 0.0f));
+            if(!(chord_len > 1e-8f) || !std::isfinite(chord_len))
+                return false;
+
+            const math::Vector3f tangent = SafeNormalize(chord, mid_frame.tangent);
+            math::Vector3f normal = mid_frame.normal
+                - tangent * glm::dot(mid_frame.normal, tangent);
+            normal = SafeNormalize(normal, start_frame.normal);
+            math::Vector3f binormal = glm::cross(normal, tangent);
+            binormal = SafeNormalize(binormal, mid_frame.binormal);
 
             float normal_min = 0.0f;
             float normal_max = 0.0f;
@@ -123,18 +151,21 @@ namespace hgl::ecs
                               binormal_min, binormal_max,
                               axis_span);
 
+            // Only extend longitudinally by the clipped fraction; never reuse the
+            // full-section expansion beyond a clipped range endpoint.
+            const float clipped_fraction = u_end - u_start;
             const float half_tangent = chord_len * 0.5f
-                + axis_span / (2.0f * static_cast<float>(section_count));
-            float width_factor = s.start_width;
-            if(s.end_width > width_factor)
-                width_factor = s.end_width;
-            if(width_factor < 0.0f)
-                width_factor = -width_factor;
+                + axis_span * clipped_fraction
+                    / (2.0f * static_cast<float>(section_count));
+            float width_factor = std::fabs(start_frame.width);
+            const float end_width_factor = std::fabs(end_frame.width);
+            if(end_width_factor > width_factor)
+                width_factor = end_width_factor;
             if(!(width_factor > 1e-6f) || !std::isfinite(width_factor))
                 width_factor = 1.0f;
             float ns = 1.0f;
             float bs = 1.0f;
-            GetSideAxes(params.forward_axis, s.start_scale, ns, bs);
+            GetSideAxes(params.forward_axis, mid_frame.scale, ns, bs);
             const float lateral_scale = ns * width_factor;
             ScaleRange(normal_min, normal_max, lateral_scale * width_scale);
             ScaleRange(binormal_min, binormal_max, bs * thickness_scale);
@@ -151,7 +182,12 @@ namespace hgl::ecs
             const float binormal_center = (binormal_min + binormal_max) * 0.5f;
             const float normal_extent = (normal_max - normal_min) * 0.5f;
             const float binormal_extent = (binormal_max - binormal_min) * 0.5f;
-            out_center = mid + normal * normal_center + binormal * binormal_center;
+            out_center = mid_frame.position + normal * normal_center + binormal * binormal_center;
+            if(!FiniteVector3(out_center)
+             || !std::isfinite(half_tangent)
+             || !std::isfinite(normal_extent)
+             || !std::isfinite(binormal_extent))
+                return false;
             int idx = 0;
             for(int st = -1; st <= 1; st += 2)
             {
@@ -162,11 +198,123 @@ namespace hgl::ecs
                         out_corners[idx++] = tangent * (static_cast<float>(st) * half_tangent)
                             + normal * (static_cast<float>(sn) * normal_extent)
                             + binormal * (static_cast<float>(sb) * binormal_extent);
+                        if(!FiniteVector3(out_corners[idx - 1]))
+                            return false;
                     }
                 }
             }
-            return chord_len > 0.0f;
+            return true;
         }
+    }
+
+    bool BuildSplineCollisionCandidate(const SplineLocalCacheSnapshot &local_snapshot,
+                                       const float width_scale,
+                                       const float thickness_scale,
+                                       SplineCollisionCandidate &out_candidate)
+    {
+        out_candidate = {};
+        if(!local_snapshot.valid || !local_snapshot.drawable
+         || local_snapshot.bindings.IsEmpty()
+         || !std::isfinite(width_scale) || !std::isfinite(thickness_scale)
+         || !(width_scale > 0.0f) || !(thickness_scale > 0.0f))
+        {
+            out_candidate.status_reason = SplineMeshStatusReason::InvalidCurve;
+            return false;
+        }
+
+        ModelCollisionProxyComponent staged;
+        uint32_t expected_hulls = 0u;
+        for(int bi = 0; bi < local_snapshot.bindings.GetCount(); ++bi)
+        {
+            const SplineInstanceBinding &binding = local_snapshot.bindings[bi];
+            if(!binding.valid || !binding.curve || !binding.curve->valid
+             || !binding.mapping.valid)
+            {
+                out_candidate.status_reason = SplineMeshStatusReason::InvalidCurve;
+                return false;
+            }
+            if(!hgl::curve::ValidateSplineDeformParams(binding.mapping.deform_params))
+            {
+                out_candidate.status_reason = SplineMeshStatusReason::InvalidForwardAxis;
+                return false;
+            }
+            if(!ValidateSplineInstanceTransform(binding.local_transform))
+            {
+                out_candidate.status_reason = SplineMeshStatusReason::UnsupportedTransform;
+                return false;
+            }
+
+            const SplineLocalCurveSnapshot &curve = *binding.curve;
+            if(curve.section_count == 0u || curve.sections.IsEmpty()
+             || curve.sections.GetCount() != static_cast<int>(curve.section_count)
+             || curve.sections.GetCount() != local_snapshot.section_count
+             || local_snapshot.section_count == 0u)
+            {
+                out_candidate.status_reason = SplineMeshStatusReason::InvalidSections;
+                return false;
+            }
+
+            const hgl::curve::SplineDeformParams &params = binding.mapping.deform_params;
+            const glm::mat3 linear(binding.local_transform);
+            for(uint32_t si = 0u; si < curve.section_count; ++si)
+            {
+                float u_start = 0.0f;
+                float u_end = 0.0f;
+                if(!hgl::curve::ClipSplineDeformSection(
+                       params, curve.section_count, si, u_start, u_end))
+                    continue;
+                ++expected_hulls;
+
+                math::Vector3f local_center{};
+                math::Vector3f local_corners[8]{};
+                if(!BuildSectionHull(curve.sections[static_cast<int>(si)],
+                                     params, curve.section_count,
+                                     u_start, u_end,
+                                     width_scale, thickness_scale,
+                                     binding.mapping.source_bounds_min,
+                                     binding.mapping.source_bounds_max,
+                                     local_center, local_corners))
+                {
+                    out_candidate.status_reason = SplineMeshStatusReason::InvalidSections;
+                    return false;
+                }
+
+                const glm::vec4 transformed_center =
+                    binding.local_transform * glm::vec4(local_center, 1.0f);
+                math::Vector3f center(
+                    transformed_center.x, transformed_center.y, transformed_center.z);
+                math::Vector3f corners[8]{};
+                for(uint32_t c = 0u; c < 8u; ++c)
+                {
+                    const glm::vec3 v = linear * glm::vec3(
+                        local_corners[c].x, local_corners[c].y, local_corners[c].z);
+                    corners[c] = math::Vector3f(v.x, v.y, v.z);
+                }
+                const uint32_t body_index = staged.AddConvexHull(corners, 8u, center);
+                if(body_index == ModelCollisionProxyComponent::kInvalidBodyIndex
+                 || body_index >= static_cast<uint32_t>(staged.bodies.GetCount()))
+                {
+                    out_candidate.status_reason = SplineMeshStatusReason::InvalidSections;
+                    return false;
+                }
+                staged.bodies[static_cast<int>(body_index)].collision_flags |=
+                    SplineCollisionSystem::kSourceCollisionFlag;
+            }
+        }
+
+        if(expected_hulls == 0u
+         || staged.bodies.GetCount() != static_cast<int>(expected_hulls))
+        {
+            out_candidate.status_reason = SplineMeshStatusReason::InvalidSections;
+            return false;
+        }
+
+        out_candidate.bodies = staged.bodies;
+        out_candidate.hulls = staged.hulls;
+        out_candidate.expected_hulls = expected_hulls;
+        out_candidate.valid = true;
+        out_candidate.status_reason = SplineMeshStatusReason::None;
+        return true;
     }
 
     uint32_t SplineCollisionSystem::CountOwnedBodies(const ModelCollisionProxyComponent *proxy) const
@@ -312,7 +460,7 @@ namespace hgl::ecs
 
         uint32_t total_segments = 0u;
         ValueArray<EntityID> alive;
-        const auto sync_one = [&](Entity *entity, const SplineBakedSnapshot *snapshot,
+        const auto sync_one = [&](Entity *entity, const SplineLocalCacheSnapshot *snapshot,
                                   const bool instanced, auto *component)
         {
             if (!entity || !component)
@@ -329,8 +477,8 @@ namespace hgl::ecs
 
             const bool has_collision = enabled && enable_collision && snapshot
                 && snapshot->valid && snapshot->drawable
-                && !snapshot->local_sections.IsEmpty()
-                && snapshot->section_count != 0u && snapshot->has_source_bounds;
+                && !snapshot->bindings.IsEmpty()
+                && snapshot->section_count != 0u;
 
             SourceState *state = component_states_.GetValuePointer(entity_id);
             if (!has_collision)
@@ -372,49 +520,79 @@ namespace hgl::ecs
                 return;
             }
 
-            const uint32_t removed = RemoveOwnedBodies(proxy);
+            const float effective_width_scale = width_scale > 0.0f ? width_scale : 1.0f;
+            const float effective_thickness_scale = thickness_scale > 0.0f ? thickness_scale : 1.0f;
+            SplineCollisionCandidate candidate{};
+            if (!BuildSplineCollisionCandidate(*snapshot,
+                                               effective_width_scale,
+                                               effective_thickness_scale,
+                                               candidate))
+            {
+                // Reject the whole batch without touching the previous proxy or
+                // revision; the next tick retries the latest local snapshot.
+                if (state && proxy && CountOwnedBodies(proxy) == state->expected_bodies)
+                    total_segments += state->expected_bodies;
+                return;
+            }
+
+            ValueArray<ModelCollisionBody> merged_bodies;
+            ValueArray<math::Vector3f> merged_hulls;
+            merged_bodies.Reserve((proxy ? proxy->bodies.GetCount() : 0)
+                                  + candidate.bodies.GetCount());
+            merged_hulls.Reserve((proxy ? proxy->hulls.GetCount() : 0)
+                                 + candidate.hulls.GetCount());
+
+            if (proxy)
+            {
+                for (int i = 0; i < proxy->bodies.GetCount(); ++i)
+                {
+                    ModelCollisionBody body = proxy->bodies[i];
+                    if (IsSplineOwnedBody(body))
+                        continue;
+                    if (body.hull_vertex_count > 0u)
+                    {
+                        const uint64_t offset = body.hull_vertex_offset;
+                        const uint64_t end = offset + body.hull_vertex_count;
+                        if (end <= static_cast<uint64_t>(proxy->hulls.GetCount()))
+                        {
+                            body.hull_vertex_offset =
+                                static_cast<uint32_t>(merged_hulls.GetCount());
+                            for (uint32_t v = 0u; v < body.hull_vertex_count; ++v)
+                                merged_hulls.Add(proxy->hulls[static_cast<int>(offset + v)]);
+                        }
+                        else
+                        {
+                            body.hull_vertex_offset = 0u;
+                            body.hull_vertex_count = 0u;
+                        }
+                    }
+                    else
+                    {
+                        body.hull_vertex_offset = 0u;
+                    }
+                    merged_bodies.Add(body);
+                }
+            }
+
+            const uint32_t added = static_cast<uint32_t>(candidate.bodies.GetCount());
+            const uint32_t hull_base = static_cast<uint32_t>(merged_hulls.GetCount());
+            for (int i = 0; i < candidate.bodies.GetCount(); ++i)
+            {
+                ModelCollisionBody body = candidate.bodies[i];
+                body.hull_vertex_offset += hull_base;
+                merged_bodies.Add(body);
+            }
+            if (!candidate.hulls.IsEmpty())
+                merged_hulls.Add(candidate.hulls.GetData(), candidate.hulls.GetCount());
+
             if (!proxy)
                 proxy = entity->AddComponent<ModelCollisionProxyComponent>();
             if (!proxy)
-            {
-                const bool notified = notify(entity, removed > 0u);
-                if (!notified)
-                    return;
-                component_states_.DeleteByKey(entity_id);
-                component->collision_revision = 0u;
                 return;
-            }
 
-            const float effective_width_scale = width_scale > 0.0f ? width_scale : 1.0f;
-            const float effective_thickness_scale = thickness_scale > 0.0f ? thickness_scale : 1.0f;
-            uint32_t added = 0u;
-            const auto &sections = snapshot->local_sections;
-            for (int i = 0; i < sections.GetCount(); ++i)
-            {
-                math::Vector3f center;
-                math::Vector3f corners[8];
-                if (!BuildSectionHull(sections[i], snapshot->deform_params,
-                                      effective_width_scale, effective_thickness_scale,
-                                      snapshot->source_bounds_min, snapshot->source_bounds_max,
-                                      snapshot->section_count, center, corners))
-                    continue;
-
-                const uint32_t body_index = proxy->AddConvexHull(corners, 8u, center);
-                if (body_index == ModelCollisionProxyComponent::kInvalidBodyIndex)
-                    continue;
-                if (body_index < static_cast<uint32_t>(proxy->bodies.GetCount()))
-                    proxy->bodies[static_cast<int>(body_index)].collision_flags |= kSourceCollisionFlag;
-                ++added;
-            }
-
-            if (added == 0u)
-            {
-                if (!notify(entity, removed > 0u))
-                    return;
-                component_states_.DeleteByKey(entity_id);
-                component->collision_revision = 0u;
-                return;
-            }
+            // Atomic publication: all hulls were built and merged off-proxy already.
+            proxy->bodies = merged_bodies;
+            proxy->hulls = merged_hulls;
 
             if (!notify(entity, true))
             {
@@ -445,7 +623,7 @@ namespace hgl::ecs
             if (!component || !component->GetOwner())
                 continue;
             const EntityID id = component->GetOwnerID();
-            sync_one(component->GetOwner(), bake->GetSnapshot(id), false, component);
+            sync_one(component->GetOwner(), bake->GetLocalSnapshot(id), false, component);
         }
 
         ValueArray<InstancedSplineMeshComponent *> instanced_components;
@@ -456,7 +634,7 @@ namespace hgl::ecs
             if (!component || !component->GetOwner())
                 continue;
             const EntityID id = component->GetOwnerID();
-            sync_one(component->GetOwner(), bake->GetInstancedSnapshot(id), true, component);
+            sync_one(component->GetOwner(), bake->GetInstancedLocalSnapshot(id), true, component);
         }
 
         ValueArray<EntityID> dead;
