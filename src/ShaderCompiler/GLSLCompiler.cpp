@@ -43,6 +43,10 @@ namespace hgl
 
             uint32_t            vulkan_version  = ::hgl::mtl::contract::TARGET_VULKAN_VERSION;
             uint32_t            spv_version     = ::hgl::mtl::contract::TARGET_SPV_VERSION;
+            // ABI 2 ignores this trailing field; ABI 3 reads it. Keep the
+            // plugin's opt-in -O default (off) so frozen SPIR-V baselines stay
+            // reproducible across the 9eb71b7 -> 7b8c833 interface transition.
+            uint32_t            optimize        = 0;
         };
 
         static ::hgl::mtl::contract::PhysicalDeviceProfileLite g_pd_profile{};
@@ -226,8 +230,11 @@ namespace hgl
 
         typedef GLSLCompilerInterface *(*GetInterfaceFUNC)();
 
-        // 与插件侧 glsl2spv.cpp 的 plug_in_interface 首字段同步
-        constexpr uint32_t kGLSLCompilerInterfaceABIVersion = 2;
+        // 与插件侧 glsl2spv.cpp 的 plug_in_interface 首字段同步。
+        // ABI 2 = pinned 9eb71b7; ABI 3 = opt-in -O field appended in 7b8c833.
+        // Both layouts share the leading fields, and CompileInfo only appends optimize.
+        constexpr uint32_t kGLSLCompilerInterfaceMinABIVersion = 2;
+        constexpr uint32_t kGLSLCompilerInterfaceMaxABIVersion = 3;
 
         bool InitShaderCompiler()
         {
@@ -285,10 +292,11 @@ namespace hgl
                 gsi=get_func();
                 if(gsi)
                 {
-                    if (gsi->abi_version != kGLSLCompilerInterfaceABIVersion)
+                    if (gsi->abi_version < kGLSLCompilerInterfaceMinABIVersion
+                        || gsi->abi_version > kGLSLCompilerInterfaceMaxABIVersion)
                     {
-                        MLogErrorF(ShaderCompiler,"[GLSLCompiler] interface ABI mismatch: plugin={} expected={}; rebuild the plugin for the current include/resource contract",
-                                  gsi->abi_version, kGLSLCompilerInterfaceABIVersion);
+                        MLogErrorF(ShaderCompiler,"[GLSLCompiler] interface ABI mismatch: plugin={} supported={}..{}; rebuild the plugin for the current include/resource contract",
+                                  gsi->abi_version, kGLSLCompilerInterfaceMinABIVersion, kGLSLCompilerInterfaceMaxABIVersion);
                         gsi=nullptr;
                         CloseShaderCompiler();
                         return false;
