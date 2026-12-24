@@ -481,8 +481,9 @@ namespace
         Check(!scene::TextureURI::Parse(OS_TEXT("pack(res)image/a.Tex2D")).IsValid()
               && !scene::TextureURI::Parse(OS_TEXT("pack():image/a.Tex2D")).IsValid()
               && !scene::TextureURI::Parse(OS_TEXT("pack(res):")).IsValid()
-              && !scene::TextureURI::Parse(OS_TEXT("pack(a:b):image/a.Tex2D")).IsValid(),
-              "坏 pack() 形态判非法，不当磁盘路径放行");
+              && !scene::TextureURI::Parse(OS_TEXT("pack(a:b):image/a.Tex2D")).IsValid()
+              && !scene::TextureURI::Parse(OS_TEXT("pack(a b):image/a.Tex2D")).IsValid(),
+              "坏 pack() 形态判非法，不当磁盘路径放行（名字语法与 AssetURI 同源）");
 
         Check(named.IsValid() && named.IsArrayByName()
               && named.GetArrayName() == OS_TEXT("pbr_10x10_baseColor"),

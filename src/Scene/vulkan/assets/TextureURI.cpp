@@ -1,6 +1,7 @@
 #include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/vulkan/assets/RenderTargetAsset.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
+#include<hgl/asset/AssetURI.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/utf.h>
 
@@ -102,23 +103,27 @@ namespace hgl::scene
             const os_char *data=text.c_str();
             const int      len =text.Length();
 
-            int i=5;      // 跳过 "pack("
-            while(i<len && data[i]!=OS_TEXT(')'))
-            {
+            int colon=-1;
+            for(int i=5;i<len;++i)
                 if(data[i]==OS_TEXT(':'))
-                    return(false);
-                ++i;
-            }
+                {
+                    colon=i;
+                    break;
+                }
 
-            // 必须是 `):` 收尾，且名字（i-5）与目标（len-i-2）都非空
-            if(data[i]!=OS_TEXT(')') || i+1>=len || data[i+1]!=OS_TEXT(':'))
+            // 必须是 `pack(<合法名字>):<非空目标>`：名字语法与 AssetURI 同源，
+            // 不再在这里维护第二套括号/字符集规则。
+            if(colon<=5 || colon+1>=len)
                 return(false);
 
-            if(i<=5 || i+2>=len)
+            const AnsiString segment=asset::AssetURISegmentToAnsi(text.SubString(0,colon));
+            AnsiString pack_name;
+
+            if(!asset::ParsePackSegment(segment,pack_name))
                 return(false);
 
-            out_name_end     =i;
-            out_target_begin =i+2;
+            out_name_end     =colon-1;
+            out_target_begin =colon+1;
             return(true);
         }
     }//namespace

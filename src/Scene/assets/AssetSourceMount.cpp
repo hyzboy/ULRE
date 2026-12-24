@@ -357,7 +357,7 @@ namespace hgl::scene
             // 并在这里拒绝绝对路径、盘符与 `..` 越界（旧写法直接把 target 拼到根上）。
             asset::AssetRelativePath relative_target;
 
-            if(!relative_target.Assign(ToU8String(uri.target)))
+            if(!uri.GetMountedRelativePath(relative_target))
             {
                 MLogErrorF(SceneAsset,"[AssetSourceMount] 包裹内逻辑路径非法: pack={}",
                           uri.pack_name.c_str());
