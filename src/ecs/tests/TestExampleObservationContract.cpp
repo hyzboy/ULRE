@@ -44,6 +44,78 @@ namespace
         return std::strstr(text.c_str(), needle) != nullptr;
     }
 
+    int CountOccurrences(const AnsiString &text, const char *needle)
+    {
+        const int needle_len = static_cast<int>(std::strlen(needle));
+        if (needle_len <= 0)
+            return 0;
+
+        int count = 0;
+        const char *cursor = text.c_str();
+        while ((cursor = std::strstr(cursor, needle)) != nullptr)
+        {
+            ++count;
+            cursor += needle_len;
+        }
+        return count;
+    }
+
+    bool ExtractFunctionBody(const AnsiString &source, const char *signature, AnsiString &out)
+    {
+        const char *signature_pos = std::strstr(source.c_str(), signature);
+        if (!signature_pos)
+            return false;
+        const char *open = std::strchr(signature_pos, '{');
+        if (!open)
+            return false;
+
+        int depth = 0;
+        for (const char *cursor = open; *cursor; ++cursor)
+        {
+            if (*cursor == '{')
+                ++depth;
+            else if (*cursor == '}')
+            {
+                --depth;
+                if (depth == 0)
+                {
+                    out.Strcat(open, static_cast<int>(cursor - open + 1));
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool ReadRequired(const OSString &path, AnsiString &source)
+    {
+        const bool readable = ReadSource(path, source);
+        Check(readable, "example source readable");
+        return readable;
+    }
+
+    void CheckFunctionScopedCalls(const OSString &path,
+                                  const char *call_token,
+                                  const char *allowed_function_a,
+                                  const char *allowed_function_b = nullptr)
+    {
+        AnsiString source;
+        if (!ReadRequired(path, source))
+            return;
+
+        const int total = CountOccurrences(source, call_token);
+        AnsiString body_a;
+        AnsiString body_b;
+        int allowed = 0;
+        if (ExtractFunctionBody(source, allowed_function_a, body_a))
+            allowed += CountOccurrences(body_a, call_token);
+        if (allowed_function_b && ExtractFunctionBody(source, allowed_function_b, body_b))
+            allowed += CountOccurrences(body_b, call_token);
+
+        Check(total > 0 && total == allowed,
+              "concrete pipeline calls are confined to whitelisted read-only functions");
+    }
+
     void CheckExample(const OSString &path,
                       const char *required_a,
                       const char *required_b,
@@ -94,6 +166,77 @@ int main()
                  "LinesComponent", nullptr, "LineRenderPipeline");
     CheckExample(OS_TEXT("example/Geometry/SimpleLineRender.cpp"),
                  "SimpleLinesComponent", nullptr, "SimpleLineRenderPipeline");
+    CheckExample(OS_TEXT("example/Geometry/DynamicMeshShowcase.cpp"),
+                 "AddComponent<DynamicMeshComponent>", "dynamic_mesh->Set(",
+                 "DynamicMeshRenderPipeline");
+
+    {
+        AnsiString source;
+        if (ReadRequired(OS_TEXT("example/Geometry/SplineMeshShowcase.cpp"), source))
+        {
+            Check(Contains(source, "AddComponent<SplineMeshComponent>")
+                  && !Contains(source, "DynamicMeshRenderPipeline")
+                  && !Contains(source, "CreateMesh("),
+                  "spline showcase uses formal components without legacy manual writes");
+        }
+        CheckFunctionScopedCalls(OS_TEXT("example/Geometry/SplineMeshShowcase.cpp"),
+                                 "pipeline->", "void UpdateHud(", "void OnTick(");
+        CheckFunctionScopedCalls(OS_TEXT("example/Geometry/SplineMeshShowcase.cpp"),
+                                 "PipelineRegistry().Get(", "bool OnInit(");
+    }
+
+    {
+        AnsiString source;
+        if (ReadRequired(OS_TEXT("example/Geometry/SplineCurveEditor.cpp"), source))
+        {
+            Check(Contains(source, "AddComponent<SplineMeshComponent>")
+                  && Contains(source, "AddComponent<DynamicMeshComponent>")
+                  && !Contains(source, "CreateMesh(")
+                  && !Contains(source, "->Publish("),
+                  "curve editor uses formal spline/dynamic components without manual writes");
+        }
+        CheckFunctionScopedCalls(OS_TEXT("example/Geometry/SplineCurveEditor.cpp"),
+                                 "spline_pipeline->", "bool GetRoadMeshStats(");
+        CheckFunctionScopedCalls(OS_TEXT("example/Geometry/SplineCurveEditor.cpp"),
+                                 "PipelineRegistry().Get(", "bool OnInit(");
+    }
+
+    {
+        AnsiString source;
+        if (ReadRequired(OS_TEXT("example/Impostor/ImpostorShowcase.cpp"), source))
+        {
+            Check(Contains(source, "QueryObservation(")
+                  && !Contains(source, "pipeline_->"),
+                  "impostor showcase uses value observation without pipeline method calls");
+        }
+        CheckFunctionScopedCalls(OS_TEXT("example/Impostor/ImpostorShowcase.cpp"),
+                                 "dynamic_cast<InstanceRenderPipeline *>", "bool OnInit(");
+    }
+
+    {
+        AnsiString source;
+        if (ReadRequired(OS_TEXT("example/Shadow/InstanceShadowShowcase.cpp"), source))
+        {
+            Check(Contains(source, "AddComponent<InstanceBatchComponent>")
+                  && !Contains(source, "pipeline->"),
+                  "instance shadow showcase uses instance batches without pipeline method calls");
+        }
+        CheckFunctionScopedCalls(OS_TEXT("example/Shadow/InstanceShadowShowcase.cpp"),
+                                 "dynamic_cast<InstanceRenderPipeline *>", "bool InitSystems(");
+    }
+
+    {
+        AnsiString source;
+        if (ReadRequired(OS_TEXT("example/Shadow/CardShadowSelfExclusion.cpp"), source))
+        {
+            Check(Contains(source, "AddComponent<InstanceBatchComponent>")
+                  && Contains(source, "SetCardShadowProxy(")
+                  && !Contains(source, "pipeline->"),
+                  "card shadow showcase uses instance batches without pipeline method calls");
+        }
+        CheckFunctionScopedCalls(OS_TEXT("example/Shadow/CardShadowSelfExclusion.cpp"),
+                                 "dynamic_cast<InstanceRenderPipeline *>", "bool InitScene(");
+    }
 
     ECSContext world("ExampleObservationQuery");
     const DomainCapabilities inst = world.QueryDomainCapabilities(ComponentType::InstanceBatch);

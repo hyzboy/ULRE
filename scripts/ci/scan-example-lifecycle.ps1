@@ -269,13 +269,54 @@ function Get-RelativeRepoPath {
     return ($rel -replace '\\', '/')
 }
 
-# ── 1. 权威构建目标清单：CreateProject(Name Source) ──────────────────────────
+# ── 1. 权威构建目标清单：ulre_example_project(...) / CreateProject(...) ──────
 $targets = New-Object System.Collections.Generic.List[object]
 Get-ChildItem -LiteralPath $exampleRoot -Recurse -Filter CMakeLists.txt -File | Sort-Object FullName | ForEach-Object {
     $cmake = $_
     $dirRel = Get-RelativeExamplePath (Split-Path -Parent $cmake.FullName)
     if ($dirRel -eq 'Shared' -or $dirRel.StartsWith('Shared/')) { return }
 
+    $raw = Get-Content -LiteralPath $cmake.FullName -Raw -Encoding UTF8
+    if ($null -eq $raw) { return }
+    $cmakeText = ($raw -split "`n" | ForEach-Object { ($_ -replace '#.*$', '') }) -join "`n"
+    $seenTargets = @{}
+
+    # 现行显式声明宏：解析 SOURCES 段，兼容多行声明与共享源文件。
+    [regex]::Matches($cmakeText, '(?ms)^\s*ulre_example_project\s*\(([^)]*)\)') | ForEach-Object {
+        $tokens = @($_.Groups[1].Value -split '\s+' | Where-Object { $_ })
+        if ($tokens.Count -lt 1) { return }
+
+        $name = $tokens[0].Trim('"')
+        if ($name.StartsWith('$') -or $name.StartsWith('{')) { return }
+
+        $sources = New-Object System.Collections.Generic.List[string]
+        $section = ''
+        for ($i = 1; $i -lt $tokens.Count; ++$i) {
+            $tok = $tokens[$i].Trim('"')
+            if ($tok -in @('SOURCES', 'LIBS', 'CAPABILITIES')) {
+                $section = $tok
+                continue
+            }
+            if ($section -eq 'SOURCES' -and $tok -notmatch '\$\{|\$<') {
+                $sources.Add($tok)
+            }
+        }
+        if ($sources.Count -lt 1) { $sources.Add("$name.cpp") }
+
+        $relSources = @($sources | ForEach-Object {
+                if ($dirRel.Length -gt 0) { "$dirRel/$_" } else { $_ }
+            })
+        if ($seenTargets.ContainsKey($name)) { return }
+        $seenTargets[$name] = $true
+        $targets.Add([pscustomobject]@{
+                target  = $name
+                source  = $relSources[0]
+                sources = $relSources
+                cmake   = (Get-RelativeExamplePath $cmake.FullName)
+            })
+    }
+
+    # 兼容旧 CreateProject(Name Source)，供历史夹具与门禁自测使用。
     Select-String -LiteralPath $cmake.FullName -Pattern '^\s*CreateProject\(' | ForEach-Object {
         $line = $_.Line.Trim()
         if ($line -match '^CreateProject\(\s*([^\)]+)\)') {
@@ -283,12 +324,13 @@ Get-ChildItem -LiteralPath $exampleRoot -Recurse -Filter CMakeLists.txt -File | 
             if ($tokens.Count -lt 1) { return }
 
             $name = $tokens[0]
+            if ($seenTargets.ContainsKey($name)) { return }
             $sources = if ($tokens.Count -ge 2) { @($tokens[1..($tokens.Count - 1)]) } else { @("$name.cpp") }
             $sources = @($sources | ForEach-Object { $_.Trim('"') })
             $relSources = @($sources | ForEach-Object {
                     if ($dirRel.Length -gt 0) { "$dirRel/$_" } else { $_ }
                 })
-
+            $seenTargets[$name] = $true
             $targets.Add([pscustomobject]@{
                     target  = $name
                     source  = $relSources[0]

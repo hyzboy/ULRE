@@ -46,7 +46,18 @@ function Assert([bool]$condition, [string]$message) {
 try {
     # ── 违规样例 ─────────────────────────────────────────────────────────────
     Set-Content -LiteralPath (Join-Path $exampleDir "CMakeLists.txt") -Encoding ASCII -Value @'
-CreateProject(BadApp Bad.cpp)
+ulre_example_project(BadApp
+    SOURCES Bad.cpp
+    LIBS ULRE.Work)
+'@
+
+    $legacyDir = Join-Path $root "example/Legacy"
+    New-Item -ItemType Directory -Force -Path $legacyDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $legacyDir "CMakeLists.txt") -Encoding ASCII -Value @'
+CreateProject(LegacyApp Legacy.cpp)
+'@
+    Set-Content -LiteralPath (Join-Path $legacyDir "Legacy.cpp") -Encoding ASCII -Value @'
+int LegacyEntry() { return 0; }
 '@
 
     Set-Content -LiteralPath (Join-Path $exampleDir "Bad.cpp") -Encoding ASCII -Value @'
@@ -93,6 +104,11 @@ class BadApp : public hgl::WorkObject
     $cats = @($scan.findings | ForEach-Object { $_.category } | Select-Object -Unique)
 
     Assert ($scanExit -eq 0) "违规样例的审计模式仍返回 0（审计不失败）"
+    $targetNames = @($scan.targets | ForEach-Object { $_.target })
+    Assert ($scan.summary.build_targets -ge 2) "现行 ulre_example_project 与旧 CreateProject 都计入权威构建目标"
+    Assert ($targetNames -contains 'BadApp' -and $targetNames -contains 'LegacyApp') "构建目标清单包含新旧宏声明"
+    $badTarget = @($scan.targets | Where-Object { $_.target -eq 'BadApp' } | Select-Object -First 1)
+    Assert ($badTarget.Count -eq 1 -and @($badTarget[0].sources) -contains 'Bad/Bad.cpp') "ulre_example_project 的 SOURCES 段被解析为目标源文件"
     Assert (@($scan.findings).Count -ge 5) "违规样例被识别为多条命中"
     foreach ($expect in @('geometry_delete', 'scoped_clear_vertex_pool', 'registry_clear', 'new_vertex_pool', 'vk_destroy',
             'test_backdoor', 'geometry_factory_bypass', 'internal_header_include', 'buffer_internal_header_include',
