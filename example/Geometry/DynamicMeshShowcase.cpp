@@ -32,6 +32,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/io/event/KeyboardEvent.h>
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleAppBase.h"
 #include<cmath>
@@ -111,6 +112,19 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
     bool prev_left = false;
     bool prev_right = false;
     bool prev_r = false;
+
+    bool self_test_enabled = false;
+    bool self_test_drive_auto = false;
+    bool self_test_release_pending = false;
+    bool self_test_finished = false;
+    bool self_test_failed = false;
+    uint32_t self_test_phase = 0u;
+    uint32_t self_test_wait_frames = 0u;
+    uint32_t self_test_pause_frames = 0u;
+    uint32_t self_test_paused_count = 0u;
+    uint32_t self_test_probe_serial = 0u;
+    uint64_t self_test_revision = 0u;
+    io::KeyboardButton self_test_release_key = io::KeyboardButton::A;
 
     U16String last_hud;
 
@@ -368,6 +382,258 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
             RecreateProbe();
     }
 
+    void AdvanceAutoStep()
+    {
+        if (cube_count >= kMaxCubes)
+            auto_growing = false;
+        else if (cube_count == 0u)
+            auto_growing = true;
+
+        if (auto_growing)
+        {
+            if (cube_count < kMaxCubes && SetCubeCount(cube_count + 1u)
+                && cube_count >= kMaxCubes)
+                auto_growing = false;
+        }
+        else
+        {
+            if (cube_count > 0u && SetCubeCount(cube_count - 1u)
+                && cube_count == 0u)
+                auto_growing = true;
+        }
+    }
+
+    void SendSelfTestKey(const io::KeyboardButton key, const io::KeyboardEventID event_id)
+    {
+        auto input_holder = world ? world->GetSystem<InputSystem>() : decltype(world->GetSystem<InputSystem>())();
+        if (!input_holder)
+            return;
+        io::EventHeader header{};
+        header.type = io::InputEventSource::Keyboard;
+        header.id = static_cast<uint16_t>(event_id);
+        io::KeyboardEventData data{};
+        data.key = static_cast<uint32_t>(key);
+        input_holder->GetEventDispatcher()->OnEvent(header, data.data);
+    }
+
+    void PressSelfTestKey(const io::KeyboardButton key)
+    {
+        SendSelfTestKey(key, io::KeyboardEventID::Pressed);
+        self_test_release_key = key;
+        self_test_release_pending = true;
+    }
+
+    bool SelfTestMeshReady(const uint32_t cubes) const
+    {
+        const DomainMountStatus mesh = world->QueryDomainMount(
+            dynamic_entity_id, ComponentType::DynamicMesh);
+        const bool drawable = cubes != 0u;
+        return mesh.requested_revision > 0u
+            && mesh.published_revision == mesh.requested_revision
+            && mesh.vertex_count == cubes * 24u
+            && mesh.index_count == cubes * 36u
+            && mesh.drawable == drawable
+            && (drawable || mesh.reason == DomainQueryReason::EmptyInput);
+    }
+
+    void FailSelfTest(const char *reason)
+    {
+        self_test_failed = true;
+        self_test_finished = true;
+        GLogError(u8"[DMS][TEST] FAIL phase=%u cubes=%u reason=%s",
+                  self_test_phase, cube_count, reason);
+        RequestExit(1);
+    }
+
+    void PassSelfTest()
+    {
+        self_test_finished = true;
+        GLogInfo(u8"[DMS][TEST] PASS auto=1->6->0->1 manual=6->auto5 pause=0 clear=1 reset=1 revision=%llu",
+                 static_cast<unsigned long long>(self_test_revision));
+        RequestExit(0);
+    }
+
+    void UpdateSelfTest()
+    {
+        enum : uint32_t
+        {
+            Initial = 0, AutoMax, AutoZero, AutoOne, DisableAuto,
+            ManualMax, ManualCheck, NormalizeAuto, NormalizeCheck,
+            PauseOn, PauseCheck, PauseOff, ResumeCheck,
+            DisableForClear, ClearAll, ClearCheck, AddOne, AddOneCheck,
+            RebuildProbe, RebuildCheck, Done
+        };
+
+        if (!self_test_enabled || self_test_finished)
+            return;
+        if (self_test_release_pending)
+        {
+            SendSelfTestKey(self_test_release_key, io::KeyboardEventID::Released);
+            self_test_release_pending = false;
+            return;
+        }
+        if (++self_test_wait_frames > 180u)
+        {
+            FailSelfTest("timeout");
+            return;
+        }
+
+        switch (self_test_phase)
+        {
+            case Initial:
+                if (!SelfTestMeshReady(1u))
+                    return;
+                self_test_revision = world->QueryDomainMount(
+                    dynamic_entity_id, ComponentType::DynamicMesh).published_revision;
+                self_test_drive_auto = true;
+                self_test_phase = AutoMax;
+                return;
+            case AutoMax:
+                if (cube_count == kMaxCubes && !auto_growing)
+                    self_test_drive_auto = false;
+                if (cube_count != kMaxCubes || auto_growing || !SelfTestMeshReady(kMaxCubes))
+                    return;
+                self_test_phase = AutoZero;
+                self_test_drive_auto = true;
+                return;
+            case AutoZero:
+                if (cube_count == 0u)
+                    self_test_drive_auto = false;
+                if (cube_count != 0u || !SelfTestMeshReady(0u))
+                    return;
+                self_test_revision = world->QueryDomainMount(
+                    dynamic_entity_id, ComponentType::DynamicMesh).published_revision;
+                self_test_phase = AutoOne;
+                self_test_drive_auto = true;
+                return;
+            case AutoOne:
+                if (cube_count == 1u)
+                    self_test_drive_auto = false;
+                if (cube_count != 1u || !auto_growing || !SelfTestMeshReady(1u))
+                    return;
+                self_test_phase = DisableAuto;
+                return;
+            case DisableAuto:
+                PressSelfTestKey(io::KeyboardButton::A);
+                self_test_phase = ManualMax;
+                return;
+            case ManualMax:
+                if (auto_resize)
+                    return;
+                if (cube_count < kMaxCubes)
+                {
+                    PressSelfTestKey(io::KeyboardButton::RightBracket);
+                    return;
+                }
+                self_test_phase = ManualCheck;
+                return;
+            case ManualCheck:
+                if (!SelfTestMeshReady(kMaxCubes))
+                    return;
+                PressSelfTestKey(io::KeyboardButton::A);
+                self_test_phase = NormalizeAuto;
+                return;
+            case NormalizeAuto:
+                if (!auto_resize)
+                    return;
+                self_test_drive_auto = true;
+                self_test_phase = NormalizeCheck;
+                return;
+            case NormalizeCheck:
+                if (cube_count == kMaxCubes - 1u && !auto_growing)
+                    self_test_drive_auto = false;
+                if (cube_count != kMaxCubes - 1u || auto_growing
+                    || !SelfTestMeshReady(kMaxCubes - 1u))
+                    return;
+                PressSelfTestKey(io::KeyboardButton::Space);
+                self_test_phase = PauseOn;
+                return;
+            case PauseOn:
+                if (!paused)
+                    return;
+                self_test_paused_count = cube_count;
+                self_test_pause_frames = 0u;
+                self_test_phase = PauseCheck;
+                return;
+            case PauseCheck:
+                if (cube_count != self_test_paused_count)
+                {
+                    FailSelfTest("count changed while paused");
+                    return;
+                }
+                if (++self_test_pause_frames < 4u)
+                    return;
+                PressSelfTestKey(io::KeyboardButton::Space);
+                self_test_phase = PauseOff;
+                return;
+            case PauseOff:
+                if (paused)
+                    return;
+                self_test_drive_auto = true;
+                self_test_phase = ResumeCheck;
+                return;
+            case ResumeCheck:
+                if (cube_count == self_test_paused_count - 1u)
+                    self_test_drive_auto = false;
+                if (cube_count != self_test_paused_count - 1u
+                    || !SelfTestMeshReady(cube_count))
+                    return;
+                self_test_phase = DisableForClear;
+                return;
+            case DisableForClear:
+                PressSelfTestKey(io::KeyboardButton::A);
+                self_test_phase = ClearAll;
+                return;
+            case ClearAll:
+                if (auto_resize)
+                    return;
+                if (cube_count > 0u)
+                {
+                    PressSelfTestKey(io::KeyboardButton::LeftBracket);
+                    return;
+                }
+                self_test_phase = ClearCheck;
+                return;
+            case ClearCheck:
+                if (!SelfTestMeshReady(0u))
+                    return;
+                self_test_revision = world->QueryDomainMount(
+                    dynamic_entity_id, ComponentType::DynamicMesh).published_revision;
+                PressSelfTestKey(io::KeyboardButton::RightBracket);
+                self_test_phase = AddOne;
+                return;
+            case AddOne:
+                if (cube_count != 1u)
+                    return;
+                self_test_phase = AddOneCheck;
+                return;
+            case AddOneCheck:
+                if (!SelfTestMeshReady(1u) || world->QueryDomainMount(
+                        dynamic_entity_id, ComponentType::DynamicMesh).published_revision
+                        <= self_test_revision)
+                    return;
+                self_test_probe_serial = probe_serial;
+                PressSelfTestKey(io::KeyboardButton::R);
+                self_test_phase = RebuildProbe;
+                return;
+            case RebuildProbe:
+                if (probe_serial == self_test_probe_serial)
+                    return;
+                self_test_phase = RebuildCheck;
+                return;
+            case RebuildCheck:
+                if (probe_serial != self_test_probe_serial + 1u
+                    || !probe_entity_ids[0].IsValid() || !probe_entity_ids[1].IsValid()
+                    || !probe_entity_ids[2].IsValid())
+                    return;
+                self_test_phase = Done;
+                PassSelfTest();
+                return;
+            default:
+                return;
+        }
+    }
+
     void UpdateHud()
     {
         if (!hud || !world)
@@ -418,6 +684,7 @@ public:
         cfg.selfcheck_frame = 20u;
         cfg.dump_frame = 20u;
         SetupExampleConfig(cfg);
+        self_test_enabled = getenv("DMS_SELFTEST") != nullptr;
     }
 
     bool OnInit() override
@@ -504,23 +771,11 @@ public:
 
             if (auto_resize)
             {
-                auto_timer += delta_time;
+                auto_timer = self_test_drive_auto ? 0.8 : auto_timer + delta_time;
                 if (auto_timer >= 0.8)
                 {
                     auto_timer = 0.0;
-                    if (auto_growing)
-                    {
-                        if (cube_count < kMaxCubes && SetCubeCount(cube_count + 1u)
-                            && cube_count >= kMaxCubes)
-                            auto_growing = false;
-                    }
-                    else
-                    {
-                        if (cube_count > 0u)
-                            SetCubeCount(cube_count - 1u);
-                        if (cube_count == 0u)
-                            auto_growing = true;
-                    }
+                    AdvanceAutoStep();
                 }
             }
 
@@ -528,6 +783,7 @@ public:
         }
 
         UpdateHud();
+        UpdateSelfTest();
     }
 };
 
