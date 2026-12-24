@@ -35,6 +35,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/utf.h>
 #include<glm/glm.hpp>
+#include<glm/gtc/matrix_transform.hpp>
 #include<cmath>
 #include<cstring>
 
@@ -778,7 +779,14 @@ int main()
             for (uint32_t i = 0u; i < 3u; ++i)
             {
                 const float z_off = -1.1f + static_cast<float>(i) * 1.1f;
-                instanced_component->AddInstance(MakeSplineCurve(z_off, 0.0f, 0.4f + static_cast<float>(i)));
+                const CurveData instance_curve =
+                    MakeSplineCurve(z_off, 0.0f, 0.4f + static_cast<float>(i));
+                if (i == 1u)
+                    instanced_component->AddInstance(
+                        instance_curve,
+                        glm::translate(glm::mat4(1.0f), glm::vec3(0.35f, 0.0f, 0.25f)));
+                else
+                    instanced_component->AddInstance(instance_curve);
             }
             instanced_component->MarkDirty();
             ok = Check(RenderUntilDrawable(instanced_entity), "实例调用方材质资源未在重试窗口内就绪") && ok;

@@ -6,6 +6,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 
 using namespace hgl;
@@ -231,6 +232,47 @@ int main()
           "instanced distinct curve shares old refs and adds a new local entry");
     Check(bake->GetLocalBakeCount() == 3u && bake->GetLocalCacheEntryCount() == 3u,
           "new instanced curve bakes exactly once");
+
+    // Per-instance local transform updates bounds without touching the shared curve entry.
+    SplineInstanceItem *third_instance =
+        instanced->instances.GetCount() > 2 ? instanced->instances[2] : nullptr;
+    Check(third_instance != nullptr, "third instanced item accessible");
+    if (third_instance)
+    {
+        const glm::mat4 translated =
+            glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 0.0f));
+        third_instance->local_transform = translated;
+        instanced->MarkDirty();
+        bake->Update(0.0f);
+        const SplineLocalCacheSnapshot *inst_transformed =
+            bake->GetInstancedLocalSnapshot(inst_entity->GetEntityID());
+        Check(inst_transformed && inst_transformed->valid
+              && inst_transformed->instance_count == 3u
+              && inst_transformed->bindings[2].local_transform == translated
+              && inst_transformed->has_bounds
+              && inst_transformed->bounds_max.x > 4.0f
+              && bake->GetLocalBakeCount() == 3u
+              && bake->GetLocalCacheEntryCount() == 3u,
+              "instance local transform updates bounds without rebaking curve");
+
+        third_instance->local_transform =
+            glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+        instanced->MarkDirty();
+        bake->Update(0.0f);
+        Check(bake->GetInstancedLocalSnapshot(inst_entity->GetEntityID()) == nullptr
+              && instanced->status_reason == SplineMeshStatusReason::UnsupportedTransform,
+              "invalid instance local transform rejects local view");
+
+        third_instance->local_transform = glm::mat4(1.0f);
+        instanced->MarkDirty();
+        bake->Update(0.0f);
+        const SplineLocalCacheSnapshot *inst_restored =
+            bake->GetInstancedLocalSnapshot(inst_entity->GetEntityID());
+        Check(inst_restored && inst_restored->valid
+              && inst_restored->bindings[2].local_transform == glm::mat4(1.0f)
+              && bake->GetLocalBakeCount() == 3u,
+              "restored instance local transform reuses cached curve without rebake");
+    }
 
     // Disabled clears the local view; re-enable rebuilds through the shared cache.
     single->enabled = false;
