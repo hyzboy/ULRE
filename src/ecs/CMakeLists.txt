@@ -860,6 +860,8 @@ add_ecs_test(TestSharedRangeProofGPU tests/TestSharedRangeProofGPU.cpp)
 add_ecs_test(TestSharedRangeLeaseGPU tests/TestSharedRangeLeaseGPU.cpp)
 add_ecs_test(TestManagedMatrixSource tests/TestManagedMatrixSource.cpp)
 add_ecs_test(TestSplineRenderCandidateGPU tests/TestSplineRenderCandidateGPU.cpp)
+# sc-sdraw：受管候选批表/间接命令、设备组数与逐 pass 实际读取证据。
+add_ecs_test(TestSplineRenderBatchDrawGPU tests/TestSplineRenderBatchDrawGPU.cpp)
 # sc-sglsl：候选固定 ABI 着色器独立执行与 CPU 对拍（测试自有 GLSL，不进生产清单）。
 add_ecs_test(TestSplineCandidateShaderGPU tests/TestSplineCandidateShaderGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
@@ -2399,6 +2401,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSplineRenderCandidateGPU
         PROPERTIES LABELS "ecs;render;spline;candidate;gpu" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestSplineRenderBatchDrawGPU
+        COMMAND TestSplineRenderBatchDrawGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSplineRenderBatchDrawGPU
+        PROPERTIES LABELS "ecs;render;spline;draw;gpu" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestSplineCandidateShaderGPU
