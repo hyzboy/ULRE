@@ -1272,11 +1272,11 @@ bool TextureManager::DiscardUnpublishedTexture(::hgl::vulkan::Texture *tex)
     OSString cached_name;
 
     for(auto &cache:texture_by_filename)
-        if(cache.GetByValue(tex,cached_name))
+        if(cache.TryGetKeyByValue(tex,cached_name))
             return(false);
 
     for(auto &cache:texture_cube_by_filename)
-        if(cache.GetByValue(tex,cached_name))
+        if(cache.TryGetKeyByValue(tex,cached_name))
             return(false);
 
     // 有壳体征召 ⇒ 已交给资产（份额/退休簿都在管）：同样只能走退休。
@@ -1294,7 +1294,7 @@ bool TextureManager::DiscardUnpublishedTexture(::hgl::vulkan::Texture *tex)
 
     ::hgl::vulkan::Texture *tex=nullptr;
 
-    if(!texture_by_filename[auto_mipmaps ? 1 : 0].Get(filename,tex))
+    if(!texture_by_filename[auto_mipmaps ? 1 : 0].TryGetValueByKey(filename,tex))
         return(nullptr);
 
     return tex;
@@ -1319,7 +1319,7 @@ bool TextureManager::RegisterTextureFilename(const OSString &filename,::hgl::vul
     ::hgl::vulkan::Texture *existing=nullptr;
 
     auto &cache=texture_by_filename[auto_mipmaps ? 1 : 0];
-    if(cache.Get(filename,existing))
+    if(cache.TryGetValueByKey(filename,existing))
         return(existing==texture);
 
     cache.Add(filename,texture);
@@ -1333,7 +1333,7 @@ bool TextureManager::RegisterTextureFilename(const OSString &filename,::hgl::vul
         return(nullptr);
 
     ::hgl::vulkan::Texture *tex=nullptr;
-    if(!texture_cube_by_filename[auto_mipmaps ? 1 : 0].Get(filename,tex))
+    if(!texture_cube_by_filename[auto_mipmaps ? 1 : 0].TryGetValueByKey(filename,tex))
         return(nullptr);
     return tex;
 }
@@ -1354,7 +1354,7 @@ bool TextureManager::RegisterCubeTextureFilename(const OSString &filename,::hgl:
 
     ::hgl::vulkan::Texture *existing=nullptr;
     auto &cache=texture_cube_by_filename[auto_mipmaps ? 1 : 0];
-    if(cache.Get(filename,existing))
+    if(cache.TryGetValueByKey(filename,existing))
         return(existing==texture);
 
     cache.Add(filename,texture);
@@ -1377,7 +1377,7 @@ uint64_t CreateTexture2DFromFileAsync(TextureManager *tm,
     const OSString probed=ProbeTextureURI(filename);
 
     ::hgl::vulkan::Texture *cached=nullptr;
-    if(texture_by_filename[auto_mipmaps ? 1 : 0].Get(probed,cached))
+    if(texture_by_filename[auto_mipmaps ? 1 : 0].TryGetValueByKey(probed,cached))
         return static_cast<::hgl::vulkan::Texture2D *>(cached);
 
     ::hgl::vulkan::Texture2D *tex=CreateTexture2DFromFile(this,probed,auto_mipmaps);
@@ -1543,7 +1543,7 @@ bool TextureManager::LoadTexture2DArray(::hgl::vulkan::Texture2DArray *ta,const 
     const OSString probed=ProbeTextureURI(filename,TextureURIKind::CubeFile);
 
     ::hgl::vulkan::Texture *cached=nullptr;
-    if(texture_cube_by_filename[auto_mipmaps ? 1 : 0].Get(probed,cached))
+    if(texture_cube_by_filename[auto_mipmaps ? 1 : 0].TryGetValueByKey(probed,cached))
         return static_cast<::hgl::vulkan::TextureCube *>(cached);
 
     ::hgl::vulkan::TextureCube *tex=CreateTextureCubeFromFile(this,probed,auto_mipmaps);
