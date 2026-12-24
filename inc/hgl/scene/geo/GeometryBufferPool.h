@@ -110,11 +110,11 @@ public:
     const GeometryVertexFormat &GetGeometryVertexFormat()const{return geometry_vertex_format;}
 
     const VkDeviceSize  GetVertexAttribBufferMaxCount  ()const{return vab_max_size;}                                ///<取得顶点属性缓冲区分配的空间最大数量
-    const VkDeviceSize  GetVertexAttribBufferCurCount  ()const{return vbo_data_chain.GetStats().allocated;}         ///<取得顶点属性缓冲区当前占用数量
+    const VkDeviceSize  GetVertexAttribBufferCurCount  ()const{return vbo_data_chain.GetAllocatorStats().allocated;}         ///<取得顶点属性缓冲区当前占用数量
 
     const ::hgl::vulkan::IndexType     GetIndexType      ()const{return ibo?ibo->GetType(): ::hgl::vulkan::IndexType::ERR;}         ///<取得索引缓冲区类型
     const VkDeviceSize  GetIndexMaxCount  ()const{return ibo?ibo->GetCount():-1;}                    ///<取得索引缓冲区分配的空间最大数量
-    const VkDeviceSize  GetIndexCurCount  ()const{return ibo?ibo_data_chain.GetStats().allocated:-1;} ///<取得索引缓冲区当前占用数量
+    const VkDeviceSize  GetIndexCurCount  ()const{return ibo?ibo_data_chain.GetAllocatorStats().allocated:-1;} ///<取得索引缓冲区当前占用数量
     const uint          GetVertexAttribBufferStreamCount ()const{return vi_count;}
 
 public:

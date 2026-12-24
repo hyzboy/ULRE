@@ -482,7 +482,7 @@ namespace hgl::scene::layout
         DrawStringItem item;
 
         // ✅ 使用 AddAndGet 获取 ConstStringView，并添加到 draw_all_strings
-        auto *csv = draw_all_strings.AddAndGet(str);
+        auto *csv = draw_all_strings.AddAndGetStringView(str);
 
         if(!csv)
             return(false);

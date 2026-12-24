@@ -83,7 +83,7 @@ namespace hgl::scene
             for(const u32char cp:chars_sets)
             {
                 if(!not_bitmap_chars.ContainsValue(cp))
-                if(!to_res.Get(cp,to))
+                if(!to_res.TryAcquireValueByKey(cp,to))
                 {
                     bmp=source->GetCharBitmap(cp);
 
@@ -93,7 +93,7 @@ namespace hgl::scene
                                                 bmp->metrics_info.w*bmp->metrics_info.h,
                                                 bmp->metrics_info.w,bmp->metrics_info.h);
 
-                        to_res.Add(cp,to);
+                        to_res.AddActiveValueByKey(cp,to);
                     }
                     else
                     {
@@ -121,7 +121,7 @@ namespace hgl::scene
             {
                 to=nullptr;                 //Get 未命中时不改动出参，必须逐项复位，防止沿用上一项指针
 
-                if(to_res.Get(cp,to) && to)
+                if(to_res.TryAcquireValueByKey(cp,to) && to)
                     uv_map.Add(cp,to->uv_float);
                 else
                     uv_map.Add(cp,null_uv_float);   //防御：池中被缓存为空指针时回落空UV，原先直接解引用会崩溃
@@ -138,6 +138,6 @@ namespace hgl::scene
     void TileFont::Unregistry(const std::vector<u32char> &ch_list)
     {
         for(const u32char &ch:ch_list)
-            to_res.Release(ch);
+            to_res.ReleaseValueByKey(ch);
     }
 }//namespace hgl::scene

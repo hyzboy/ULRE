@@ -245,25 +245,25 @@ namespace
         AutoIdObjectManager<uint32, Probe> manager;
 
         Probe *first = new Probe{1};
-        const uint32 first_id = manager.Add(first);
+        const uint32 first_id = manager.AddObjectWithAutoID(first);
 
         Check(first_id == 0u, "SP-5 首个对象拿到 0 号 id");
-        // 用 Find（不增引用计数）核对身份；Get 会 +1 引用，会改变释放口径。
-        Check(manager.Find(first_id) == first, "SP-5 按 id 解析到对象");
+        // 用 FindObjectPointerByKey（不增引用计数）核对身份；AcquireObjectPointerByKey 会 +1 引用，会改变释放口径。
+        Check(manager.FindObjectPointerByKey(first_id) == first, "SP-5 按 id 解析到对象");
 
         // 引用计数归零即注销：此后旧 id 不得再解析。
-        Check(manager.Release(first_id, true) == 0, "SP-5 释放后引用计数归零并注销");
-        Check(manager.Find(first_id) == nullptr, "SP-5 注销后旧 id 不再解析");
+        Check(manager.ReleaseReferenceByKey(first_id, true) == 0, "SP-5 释放后引用计数归零并注销");
+        Check(manager.FindObjectPointerByKey(first_id) == nullptr, "SP-5 注销后旧 id 不再解析");
 
         Probe *second = new Probe{2};
-        const uint32 second_id = manager.Add(second);
+        const uint32 second_id = manager.AddObjectWithAutoID(second);
 
         Check(second_id != first_id, "SP-5 注销后新对象不复用旧 id");
         Check(second_id == first_id + 1u, "SP-5 id 单调递增");
-        Check(manager.Find(first_id) == nullptr, "SP-5 新对象登记后旧 id 仍为空");
-        Check(manager.Find(second_id) == second, "SP-5 新 id 解析到新对象");
+        Check(manager.FindObjectPointerByKey(first_id) == nullptr, "SP-5 新对象登记后旧 id 仍为空");
+        Check(manager.FindObjectPointerByKey(second_id) == second, "SP-5 新 id 解析到新对象");
 
-        manager.Clear();
+        manager.DeleteAllObjects();
     }
 
     // ── SP-6 源码契约 ────────────────────────────────────────────────────
@@ -394,28 +394,28 @@ namespace
         AutoIdObjectManager<uint32, Probe> manager;
 
         Probe *program = new Probe{7};
-        const uint32 id = manager.Add(program);
+        const uint32 id = manager.AddObjectWithAutoID(program);
 
-        Check(manager.GetRefCount(id) == 1, "SP-7 入表后引用计数为 1（manager 持有）");
+        Check(manager.GetRefCountByKey(id) == 1, "SP-7 入表后引用计数为 1（manager 持有）");
 
         // 缓存命中 = 再取一次引用（与 AcquireCachedShaderProgram 同一条路径）。
         uint32 hit_id = 0xFFFFFFFFu;
         uint   hit_count = 0;
 
-        Check(manager.GetKeyByValue(program, &hit_id, &hit_count, true),
+        Check(manager.TryGetKeyAndRefCountByValuePointer(program, &hit_id, &hit_count, true),
               "SP-7 命中时可按指针定位并发起取引用");
         Check(hit_id == id, "SP-7 命中定位到同一 id");
         Check(hit_count == 1, "SP-7 取引用前的计数被如实报告");
-        Check(manager.GetRefCount(id) == 2, "SP-7 命中后引用计数为 2");
+        Check(manager.GetRefCountByKey(id) == 2, "SP-7 命中后引用计数为 2");
 
         // 第一个归还者：计数降到 1，实例不得销毁。
-        Check(manager.Release(id, true) == 1, "SP-7 归还一次后剩余引用为 1");
-        Check(manager.Find(id) == program, "SP-7 仍有他人持有时实例不得销毁");
+        Check(manager.ReleaseReferenceByKey(id, true) == 1, "SP-7 归还一次后剩余引用为 1");
+        Check(manager.FindObjectPointerByKey(id) == program, "SP-7 仍有他人持有时实例不得销毁");
 
         // 最后一个归还者：归零即销毁并注销。
-        Check(manager.Release(id, true) == 0, "SP-7 最后一个归还者使计数归零");
-        Check(manager.Find(id) == nullptr, "SP-7 归零后旧 id 不再解析");
-        Check(manager.GetKeyByValue(program, nullptr, nullptr, false) == false,
+        Check(manager.ReleaseReferenceByKey(id, true) == 0, "SP-7 最后一个归还者使计数归零");
+        Check(manager.FindObjectPointerByKey(id) == nullptr, "SP-7 归零后旧 id 不再解析");
+        Check(manager.TryGetKeyAndRefCountByValuePointer(program, nullptr, nullptr, false) == false,
               "SP-7 归零后未登记指针不再可定位");
     }
 

@@ -336,7 +336,7 @@ namespace hgl::vulkan
         block->capacity = block_bytes;
         block->physical_identity = identity;
         block->physical_coverage = true;
-        if (!block->allocator.Init(block_bytes, alignment))
+        if (!block->allocator.Initialize(block_bytes, alignment))
         {
             gpu->Unmap();
             ForgetIdentity(device, identity);
@@ -414,7 +414,7 @@ namespace hgl::vulkan
         hgl::RangeAllocation chosen_allocation;
         for (int i = 0; i < blocks.GetCount(); ++i)
         {
-            if (blocks[i] && blocks[i]->allocator.Acquire(reserved_bytes, chosen_allocation))
+            if (blocks[i] && blocks[i]->allocator.AcquireRange(reserved_bytes, chosen_allocation))
             {
                 chosen_block = i;
                 break;
@@ -430,7 +430,7 @@ namespace hgl::vulkan
             }
 
             Block *new_block = blocks[blocks.GetCount() - 1];
-            if (!new_block || !new_block->allocator.Acquire(reserved_bytes, chosen_allocation))
+            if (!new_block || !new_block->allocator.AcquireRange(reserved_bytes, chosen_allocation))
             {
                 ++stats.allocation_failures;
                 return false;
@@ -591,7 +591,7 @@ namespace hgl::vulkan
             return;
 
         if (entry.block_index < static_cast<uint32_t>(blocks.GetCount()) && blocks[entry.block_index])
-            blocks[entry.block_index]->allocator.Release(entry.allocation);
+            blocks[entry.block_index]->allocator.ReleaseRange(entry.allocation);
         entry = Entry();
     }
 
@@ -615,7 +615,7 @@ namespace hgl::vulkan
         else if (!entry.published)
         {
             if (entry.block_index < static_cast<uint32_t>(blocks.GetCount()) && blocks[entry.block_index])
-                blocks[entry.block_index]->allocator.Release(entry.allocation);
+                blocks[entry.block_index]->allocator.ReleaseRange(entry.allocation);
             entry = Entry();
         }
     }
@@ -730,7 +730,7 @@ namespace hgl::vulkan
         }
 
         if (entry.block_index < static_cast<uint32_t>(blocks.GetCount()) && blocks[entry.block_index])
-            blocks[entry.block_index]->allocator.Release(entry.allocation);
+            blocks[entry.block_index]->allocator.ReleaseRange(entry.allocation);
 
         if (recycle_count)
         {
@@ -859,7 +859,7 @@ namespace hgl::vulkan
         {
             if (!blocks[i])
                 continue;
-            const hgl::RangeAllocatorStats a = blocks[i]->allocator.GetStats();
+            const hgl::RangeAllocatorStats a = blocks[i]->allocator.GetAllocatorStats();
             stats.allocated_bytes += a.allocated;
             stats.free_bytes += a.free_units;
         }

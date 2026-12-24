@@ -45,7 +45,7 @@ namespace hgl::scene
 
     GeometryBufferPool::~GeometryBufferPool()
     {
-        LogVerbose(OS_TEXT("GeometryBufferPool destroying: vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
+        LogVerbose(OS_TEXT("GeometryBufferPool destroying: vab_allocated=") + OSString::numberOf(vbo_data_chain.GetAllocatorStats().allocated) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetAllocatorStats().allocated));
 
         // L3-3b：池即将销毁，挂起的子范围已不存在「被新几何复用」的风险；
         // 在这里一次性交回，保持 allocator 账目完整（不把挂起项带进析构后）。
@@ -162,7 +162,7 @@ namespace hgl::scene
             LogVerbose(OS_TEXT("VAB[") + OSString::numberOf(i) + OS_TEXT("] created."));
         }
 
-        vbo_data_chain.Init(vab_max_size,4);
+        vbo_data_chain.Initialize(vab_max_size,4);
         LogVerbose(OS_TEXT("vbo_data_chain initialized with size=") + OSString::numberOf(vab_max_size));
 
         if(ibo_size>0)
@@ -199,7 +199,7 @@ namespace hgl::scene
                 return(false);
             }
 
-            ibo_data_chain.Init(ibo_size,4);
+            ibo_data_chain.Initialize(ibo_size,4);
             MLogInfo(GeometryBufferPool, OS_TEXT("IBO created and ibo_data_chain initialized with size=") + OSString::numberOf(ibo_size));
         }
 
@@ -226,13 +226,13 @@ namespace hgl::scene
         RangeAllocation allocation;
         const VkDeviceSize aligned_count=hgl::align_to<VkDeviceSize>(count,4);
 
-        if(!ibo_data_chain.Acquire(aligned_count,allocation))
+        if(!ibo_data_chain.AcquireRange(aligned_count,allocation))
         {
             LogError(OS_TEXT("AcquireIB failed: no space for count=") + OSString::numberOf(count));
             return(RangeAllocation());
         }
 
-        LogVerbose(OS_TEXT("AcquireIB success: allocated=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
+        LogVerbose(OS_TEXT("AcquireIB success: allocated=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetAllocatorStats().allocated));
 
         return(allocation);
     }
@@ -245,13 +245,13 @@ namespace hgl::scene
             return(false);
         }
 
-        if(!ibo_data_chain.Release(allocation))
+        if(!ibo_data_chain.ReleaseRange(allocation))
         {
             LogError(OS_TEXT("ReleaseIB failed: allocation is not active or has been released."));
             return(false);
         }
 
-        LogVerbose(OS_TEXT("ReleaseIB success: released=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
+        LogVerbose(OS_TEXT("ReleaseIB success: released=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetAllocatorStats().allocated));
         return(true);
     }
 
@@ -272,13 +272,13 @@ namespace hgl::scene
         RangeAllocation allocation;
         const VkDeviceSize aligned_count=hgl::align_to<VkDeviceSize>(count,4);
 
-        if(!vbo_data_chain.Acquire(aligned_count,allocation))
+        if(!vbo_data_chain.AcquireRange(aligned_count,allocation))
         {
             LogError(OS_TEXT("AcquireVAB failed: no space for count=") + OSString::numberOf(count));
             return(RangeAllocation());
         }
 
-        LogVerbose(OS_TEXT("AcquireVAB success: allocated=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated));
+        LogVerbose(OS_TEXT("AcquireVAB success: allocated=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", vab_allocated=") + OSString::numberOf(vbo_data_chain.GetAllocatorStats().allocated));
 
         return(allocation);
     }
@@ -291,13 +291,13 @@ namespace hgl::scene
             return(false);
         }
 
-        if(!vbo_data_chain.Release(allocation))
+        if(!vbo_data_chain.ReleaseRange(allocation))
         {
             LogError(OS_TEXT("ReleaseVAB failed: allocation is not active or has been released."));
             return(false);
         }
 
-        LogVerbose(OS_TEXT("ReleaseVAB success: released=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated));
+        LogVerbose(OS_TEXT("ReleaseVAB success: released=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", vab_allocated=") + OSString::numberOf(vbo_data_chain.GetAllocatorStats().allocated));
         return(true);
     }
 

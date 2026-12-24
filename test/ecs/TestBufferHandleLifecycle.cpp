@@ -4332,15 +4332,15 @@ void TestGeometryBufferPoolSuballocationAccountingContract()
           CountOccurrences(pool_cpp, "vab_cur_size") == 0 &&
           CountOccurrences(pool_cpp, "ibo_cur_size") == 0,
           "L3-3a 通用区间层统一统计占用，DM 不再维护重复计数器");
-    Check(SegmentContains(range_cpp, "bool RangeAllocator::Release(const RangeAllocation &allocation)",
-                          "bool RangeAllocator::Release(const uint64 offset",
+    Check(SegmentContains(range_cpp, "bool RangeAllocator::ReleaseRange(const RangeAllocation &allocation)",
+                          "bool RangeAllocator::ReleaseRange(const uint64 offset",
                           "active_allocations_.Delete(active_index, 1)") &&
-          SegmentContains(range_cpp, "bool RangeAllocator::Release(const RangeAllocation &allocation)",
-                          "bool RangeAllocator::Release(const uint64 offset",
+          SegmentContains(range_cpp, "bool RangeAllocator::ReleaseRange(const RangeAllocation &allocation)",
+                          "bool RangeAllocator::ReleaseRange(const uint64 offset",
                           "active.offset_ == target.offset_"),
           "L3-3a 下层归还必须校验活跃身份并恰好删除一项");
-    Check(SegmentContains(range_cpp, "bool RangeAllocator::Release(const RangeAllocation &allocation)",
-                          "bool RangeAllocator::Release(const uint64 offset",
+    Check(SegmentContains(range_cpp, "bool RangeAllocator::ReleaseRange(const RangeAllocation &allocation)",
+                          "bool RangeAllocator::ReleaseRange(const uint64 offset",
                           "allocated_ -= target.size_"),
           "L3-3a 占用只在真实释放后扣减");
 

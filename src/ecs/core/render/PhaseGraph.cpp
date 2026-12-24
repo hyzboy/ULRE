@@ -58,7 +58,7 @@ namespace hgl
                     break;
 
                 sorted_element_types.Add(*first);
-                element_types.Delete(*first);
+                element_types.DeleteElementsByValue(*first);
             }
 
             size_t added = 0;

@@ -23,11 +23,11 @@ namespace hgl::scene
         tile_max_count=tile_rows*tile_cols;
         tile_count=0;
 
-        to_pool.CreateIdle(tile_max_count);
+        to_pool.CreateIdleIDs(tile_max_count);
         {
             int col=0,row=0;
             TileObject to;
-            auto to_idle_ids=to_pool.GetIdleView();
+            auto to_idle_ids=to_pool.GetIdleIDSnapshot();
 
             for(int idle_id:to_idle_ids)
             {
@@ -41,7 +41,7 @@ namespace hgl::scene
                                 0,
                                 0);
 
-                to_pool.WriteData(to,idle_id);
+                to_pool.WriteValueByID(to,idle_id);
 
                 ++col;
 
@@ -144,7 +144,7 @@ namespace hgl::scene
         if(!data||!bytes||ctw<=0||cth<=0)
             return(nullptr);
 
-        TileObject *to=to_pool.GetIdle();
+        TileObject *to=to_pool.GetIdleValuePointer();
 
         if(!to)
             return(nullptr);
@@ -160,7 +160,7 @@ namespace hgl::scene
         */
     TileObject *TileData::Acquire()
     {
-        return to_pool.GetIdle();
+        return to_pool.GetIdleValuePointer();
     }
 
     /**
@@ -176,7 +176,7 @@ namespace hgl::scene
         if(commit_list.GetCount()>=(int)tile_max_count)     //理论上不可能
             return(nullptr);
 
-        TileObject *to=to_pool.GetIdle();
+        TileObject *to=to_pool.GetIdleValuePointer();
 
         if(!to)
             return(nullptr);
@@ -214,7 +214,7 @@ namespace hgl::scene
     {
         if(!obj)return(false);
 
-        return to_pool.Release(&(obj->id))>0;
+        return to_pool.ReleaseIDs(&(obj->id))>0;
     }
 
     /**
@@ -232,7 +232,7 @@ namespace hgl::scene
         if(!obj||!data||!bytes||ctw<=0||cth<=0)
             return(false);
 
-        if(!to_pool.IsActive(obj->id))
+        if(!to_pool.IsIDActive(obj->id))
             return(false);
 
         return CommitTile(obj,data,bytes,ctw,cth);
@@ -243,6 +243,6 @@ namespace hgl::scene
     */
     void TileData::Clear()
     {
-        to_pool.ReleaseAllActive();
+        to_pool.ReleaseAllActiveIDs();
     }
 }//namespace hgl::scene

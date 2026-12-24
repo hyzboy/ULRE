@@ -73,7 +73,7 @@ namespace hgl::vulkan
         chunk->size = chunk_size;
         chunk->bucket = bucket;
 
-        if(!chunk->allocator.Init(static_cast<uint64>(block_count),1))
+        if(!chunk->allocator.Initialize(static_cast<uint64>(block_count),1))
         {
             delete chunk;
             return nullptr;
@@ -246,7 +246,7 @@ namespace hgl::vulkan
                     continue;
 
                 hgl::RangeAllocation allocation;
-                if(!chunk->allocator.Acquire(static_cast<uint64>(blocks),allocation))
+                if(!chunk->allocator.AcquireRange(static_cast<uint64>(blocks),allocation))
                     continue;
 
                 const VkDeviceSize chunk_offset = static_cast<VkDeviceSize>(allocation.GetOffset()) * kBlockSize;
@@ -254,7 +254,7 @@ namespace hgl::vulkan
 
                 if(bind_offset + req.size > chunk->size)
                 {
-                    chunk->allocator.Release(allocation);
+                    chunk->allocator.ReleaseRange(allocation);
                     continue;
                 }
 
@@ -287,7 +287,7 @@ namespace hgl::vulkan
                 if(chunk)
                 {
                     hgl::RangeAllocation allocation;
-                    if(chunk->allocator.Acquire(static_cast<uint64>(blocks),allocation))
+                    if(chunk->allocator.AcquireRange(static_cast<uint64>(blocks),allocation))
                     {
                         const VkDeviceSize chunk_offset = static_cast<VkDeviceSize>(allocation.GetOffset()) * kBlockSize;
                         const VkDeviceSize bind_offset = hgl_align(chunk_offset,align);
@@ -318,7 +318,7 @@ namespace hgl::vulkan
                         }
                         else
                         {
-                            chunk->allocator.Release(allocation);
+                            chunk->allocator.ReleaseRange(allocation);
                         }
                     }
 
@@ -354,7 +354,7 @@ namespace hgl::vulkan
 
         MutexLock lock(&mutex);
 
-        if(!chunk->allocator.Release(allocation))
+        if(!chunk->allocator.ReleaseRange(allocation))
             return;
 
         if(chunk->live_allocations > 0)
@@ -366,8 +366,8 @@ namespace hgl::vulkan
         ++stats.sub_release_count;
 
         if(chunk->live_allocations == 0
-           && chunk->allocator.GetStats().active_ranges == 0
-           && chunk->allocator.GetStats().free_units == chunk->allocator.GetStats().capacity)
+           && chunk->allocator.GetAllocatorStats().active_ranges == 0
+           && chunk->allocator.GetAllocatorStats().free_units == chunk->allocator.GetAllocatorStats().capacity)
         {
             Bucket *bucket = static_cast<Bucket *>(chunk->bucket);
             if(bucket)
