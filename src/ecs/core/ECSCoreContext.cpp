@@ -60,7 +60,7 @@ namespace hgl::ecs
 
     bool ECSCoreContext::AddComponentMountObserver(ComponentMountObserver *observer)
     {
-        if (!observer || component_mount_observers_.Find(observer) >= 0)
+        if (!observer || component_mount_observers_.FindPositionByValue(observer) >= 0)
             return false;
         component_mount_observers_.Add(observer);
         return true;
@@ -68,7 +68,7 @@ namespace hgl::ecs
 
     bool ECSCoreContext::RemoveComponentMountObserver(ComponentMountObserver *observer)
     {
-        const int index = component_mount_observers_.Find(observer);
+        const int index = component_mount_observers_.FindPositionByValue(observer);
         if (index < 0)
             return false;
         component_mount_observers_[index] = nullptr;

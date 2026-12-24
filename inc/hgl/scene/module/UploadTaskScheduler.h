@@ -98,7 +98,7 @@ namespace hgl::scene
 
             for (size_t p = 0; p < kPriorityCount; ++p)
             {
-                const int index = queued_tasks_[p].Find(task);
+                const int index = queued_tasks_[p].FindPositionByValue(task);
                 if (index >= 0)
                 {
                     queued_tasks_[p].Delete(index);
@@ -143,7 +143,7 @@ namespace hgl::scene
             if (!task)
                 return false;
 
-            const int index = in_flight_tasks.Find(task);
+            const int index = in_flight_tasks.FindPositionByValue(task);
             if (index < 0)
                 return false;
 
