@@ -215,6 +215,8 @@ namespace hgl::ecs
         /// 资源池可用状态改变后允许重试最近一次可重试失败；输入不变时不会自行忙等重试。
         void NotifyGeometryResourceStateChanged();
         bool GetPresentationFacts(uint32_t id, presentation::FamilyPresentationFacts &out) const;
+        bool GetPresentationFacts(const ComponentRow::Identity &identity,
+                                  presentation::FamilyPresentationFacts &out) const;
         void CollectPresentationFacts(ValueArray<presentation::FamilyPresentationFacts> &out) const;
         void GetPipelineStats(DynamicMeshPipelineStats &out) const;
         DynamicMeshFrameTelemetry GetFrameTelemetry() const { return frame_telemetry_; }

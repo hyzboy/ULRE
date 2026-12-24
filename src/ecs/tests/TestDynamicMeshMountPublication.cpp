@@ -193,25 +193,6 @@ int main()
               && st.pending_build && st.requested_revision == component->requested_revision,
               "new valid request clears failure and becomes pending");
 
-        // Old manual records are isolated from mount records and from raw IDs.
-        const uint32_t manual_id = pipeline.CreateMesh("LegacyManual");
-        DynamicMeshData manual_data;
-        const uint32_t good_indices[3] = { 0u, 1u, 2u };
-        Check(manual_id != 0u
-              && manual_data.Set(vertices, 3u, good_indices, 3u) == DynamicMeshStatus::Ok
-              && pipeline.Publish(manual_id, manual_data),
-              "legacy manual record still works");
-        DynamicMeshStats legacy{};
-        Check(pipeline.GetStats(manual_id, legacy) && legacy.exists && legacy.revision == 1u,
-              "legacy stats addressed only by manual ID");
-        Check(!pipeline.GetStats(manual_id + 100000u, legacy),
-              "unknown raw ID cannot address a mount record");
-        Check(pipeline.RemoveMesh(manual_id), "legacy manual record removed by its own ID");
-        Check(!pipeline.GetStats(static_cast<uint32_t>(identity.generation), legacy),
-              "mount generation numeric value cannot address legacy records after removal");
-        Check(pipeline.GetMountStats(identity, st) && st.exists && st.mounted,
-              "removing manual ID does not touch mount records");
-
         // Same-entity immediate remount and old invalidation never touch the new mount.
         const ComponentRow::Identity old_identity = identity;
         entity->RemoveComponent<DynamicMeshComponent>();

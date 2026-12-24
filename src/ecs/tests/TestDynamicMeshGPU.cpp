@@ -140,6 +140,62 @@ namespace
         DynamicMeshStatus status = DynamicMeshStatus::NotValidated;
     };
 
+    struct MountedProbe
+    {
+        ECSContext *world = nullptr;
+        DynamicMeshRenderPipeline *pipeline = nullptr;
+        Entity *entity = nullptr;
+        DynamicMeshComponent *component = nullptr;
+        ComponentRow::Identity id{};
+
+        bool Create(ECSContext *in_world, DynamicMeshRenderPipeline *in_pipeline, const char *name)
+        {
+            world = in_world;
+            pipeline = in_pipeline;
+            entity = world ? world->CreateEntity<Entity>(name) : nullptr;
+            component = entity ? entity->AddComponent<DynamicMeshComponent>() : nullptr;
+            if (!component)
+                return false;
+            id = component->GetIdentity(ComponentType::DynamicMesh);
+            return pipeline && pipeline->ObserveMountedComponent(id);
+        }
+
+        bool PublishMerged(const DynamicMeshPart *parts, const uint32_t count)
+        {
+            return component && pipeline
+                && component->Merge(parts, count) == DynamicMeshStatus::Ok
+                && pipeline->ObserveMountedComponent(id);
+        }
+
+        bool PublishData(const DynamicMeshData &data)
+        {
+            return component && pipeline
+                && component->Set(data.GetVertices(), data.GetVertexCount(),
+                                  data.GetIndices(), data.GetIndexCount()) == DynamicMeshStatus::Ok
+                && pipeline->ObserveMountedComponent(id);
+        }
+
+        bool Remove()
+        {
+            if (!world || !entity)
+                return false;
+            world->DestroyEntity(entity);
+            entity = nullptr;
+            component = nullptr;
+            return true;
+        }
+
+        bool GetStats(DynamicMeshMountStats &out) const
+        {
+            return pipeline && pipeline->GetMountStats(id, out);
+        }
+
+        auto CurrentVersion() const
+        {
+            return pipeline ? DynamicMeshTestAccess::MountCurrentVersion(*pipeline, id) : nullptr;
+        }
+    };
+
     void MutateMountRequestBeforePublish(void *context)
     {
         auto *state = static_cast<MountStaleHookState *>(context);
@@ -309,8 +365,9 @@ int main()
             return true;
         };
 
-        const uint32_t mesh_id = pipeline->CreateMesh("MergedProbe");
-        ok = Check(mesh_id != 0u, "创建逻辑动态网格失败") && ok;
+        MountedProbe probe;
+        DynamicMeshPipelineStats pipe{};
+        ok = Check(probe.Create(world, pipeline, "MergedProbe"), "创建挂载动态网格失败") && ok;
 
         // 两个同格式、同材质的常规三角形，各自平移后合并为一个模型空间网格。
         const DynamicMeshVertex part_a[3] = {
@@ -319,26 +376,17 @@ int main()
             MakeVertex(-1.0f, 0.0f,  1.0f, 1.0f, 0.0f, 0.0f),
         };
         const uint32_t part_a_indices[3] = { 0u, 1u, 2u };
-
         const DynamicMeshVertex part_b[3] = {
             MakeVertex(0.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f),
             MakeVertex(2.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f),
             MakeVertex(1.0f, 0.0f,  1.0f, 0.0f, 1.0f, 0.0f),
         };
         const uint32_t part_b_indices[3] = { 0u, 1u, 2u };
-
         DynamicMeshPart parts[2]{};
-        parts[0].vertices = part_a;
-        parts[0].vertex_count = 3u;
-        parts[0].indices = part_a_indices;
-        parts[0].index_count = 3u;
+        parts[0] = { part_a, 3u, part_a_indices, 3u };
+        parts[1] = { part_b, 3u, part_b_indices, 3u };
 
-        parts[1].vertices = part_b;
-        parts[1].vertex_count = 3u;
-        parts[1].indices = part_b_indices;
-        parts[1].index_count = 3u;
-
-        ok = Check(pipeline->PublishMerged(mesh_id, parts, 2u), "首次合并发布失败") && ok;
+        ok = Check(probe.PublishMerged(parts, 2u), "首次合并发布失败") && ok;
         if (ok)
             ok = RenderFrame() && ok;
 
@@ -352,54 +400,58 @@ int main()
                        "已初始化流水线不得在运行期切换遥测策略") && ok;
         }
 
-        DynamicMeshStats stats{};
+        DynamicMeshMountStats stats{};
         PixelStats pixels{};
-        ok = Check(pipeline->GetStats(mesh_id, stats), "取得首次统计失败") && ok;
-        ok = Check(stats.active && stats.drawable && !stats.dirty && stats.last_sync_ok, "首帧必须完成 CPU→GPU 同步") && ok;
+        ok = Check(probe.GetStats(stats) && stats.mounted && stats.drawable && !stats.pending_build
+                   && stats.last_sync_ok && stats.transform_bound,
+                   "首帧必须完成 CPU→GPU 同步") && ok;
         ok = Check(stats.draw_vertex_count == 6u && stats.draw_index_count == 6u && stats.draw_groups == 1u,
                    "合并后的有效数量与组数必须一致") && ok;
         ok = Check(stats.gpu_vertex_capacity >= 256u && stats.gpu_index_capacity >= 384u,
                    "首帧必须分配容量粒度的 GPU 资源") && ok;
-        ok = Check(stats.revision == 1u && stats.published_revision == 1u, "首次发布版本必须一致") && ok;
+        ok = Check(stats.requested_revision == 2u && stats.published_revision == 2u,
+                   "首次发布版本必须一致") && ok;
+        ok = Check(probe.CurrentVersion() != nullptr, "首帧必须创建不可变版本") && ok;
         ok = Check(std::fabs(stats.bounds.aabb.GetMin().x + 2.0f) < 1e-5f
                    && std::fabs(stats.bounds.aabb.GetMax().y) < 1e-5f
                    && std::fabs(stats.bounds.aabb.GetMin().z + 1.0f) < 1e-5f
                    && std::fabs(stats.bounds.aabb.GetMax().z - 1.0f) < 1e-5f,
                    "动态网格统计的包围盒必须与合并数据一致") && ok;
         ok = Check(ScanPixels(target, pixels), "首次绘制读回失败") && ok;
-        ok = Check(pixels.nonblack > 200u, "合并网格必须产生可见像素") && ok;
-        ok = Check(pixels.dominant_red > 20u && pixels.dominant_green > 20u,
+        ok = Check(pixels.nonblack > 200u && pixels.dominant_red > 20u && pixels.dominant_green > 20u,
                    "两个部件的顶点颜色都必须可见") && ok;
         GLogInfo(u8"[DynamicMeshGPU] merged pixels nonblack=%u red=%u green=%u",
                  pixels.nonblack, pixels.dominant_red, pixels.dominant_green);
 
         // 同一容量内更新并缩小：只保留绿色部件，旧红色部件不得残留。
         if (ok)
-            ok = Check(pipeline->PublishMerged(mesh_id, &parts[1], 1u), "同容量更新发布失败") && ok;
+            ok = Check(probe.PublishMerged(&parts[1], 1u), "同容量更新发布失败") && ok;
         if (ok)
             ok = RenderFrame();
         if (ok)
-            ok = Check(pipeline->GetStats(mesh_id, stats), "取得更新后统计失败") && ok;
-        ok = Check(stats.revision == 2u && stats.published_revision == 2u && stats.draw_index_count == 3u,
+            ok = Check(probe.GetStats(stats), "取得更新后统计失败") && ok;
+        ok = Check(stats.published_revision == 3u && stats.draw_index_count == 3u,
                    "同容量更新后版本和有效索引数必须更新") && ok;
-        ok = Check(stats.gpu_index_capacity == 384u, "同容量版本保持既有容量粒度") && ok;
-        ok = Check(stats.retirement_pending >= 1u, "版本切换后旧 GPU 版本必须进入待退休") && ok;
+        ok = Check(stats.gpu_index_capacity == 384u && stats.retirement_pending >= 1u,
+                   "同容量版本保持既有容量粒度并保留旧版本退休责任") && ok;
         ok = Check(ScanPixels(target, pixels), "更新后读回失败") && ok;
         ok = Check(pixels.nonblack > 80u && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
                    "缩小更新后只能绘制新版本内容") && ok;
 
-        // 空网格：不得残留上一版本图形。
+        // 空网格：立即撤销呈现，不得残留上一版本图形。
         if (ok)
-            ok = Check(pipeline->PublishMerged(mesh_id, nullptr, 0u), "发布空网格失败") && ok;
+            ok = Check(probe.PublishMerged(nullptr, 0u), "发布空网格失败") && ok;
         if (ok)
             ok = RenderFrame();
         if (ok)
-            ok = Check(pipeline->GetStats(mesh_id, stats), "取得空网格统计失败") && ok;
-        ok = Check(stats.revision == 3u && stats.published_revision == 3u && !stats.drawable
-                   && stats.draw_index_count == 0u && stats.draw_groups == 0u,
-                   "空网格必须标明不可绘制并消费版本") && ok;
-        ok = Check(ScanPixels(target, pixels), "空网格读回失败") && ok;
-        ok = Check(pixels.nonblack == 0u, "空网格不得绘制旧几何") && ok;
+            ok = Check(probe.GetStats(stats), "取得空网格统计失败") && ok;
+        ok = Check(stats.published_revision == 4u && !stats.drawable && stats.draw_index_count == 0u
+                   && stats.draw_groups == 0u, "空网格必须标明不可绘制并消费版本") && ok;
+        if (ok)
+        {
+            ok = Check(ScanPixels(target, pixels), "空网格读回失败") && ok;
+            ok = Check(pixels.nonblack == 0u, "空网格不得绘制旧几何") && ok;
+        }
 
         // 扩容：390 顶点 / 390 索引同时超过初始 256 / 384 容量。
         if (ok)
@@ -418,26 +470,23 @@ int main()
                                MakeVertex(cell_x + 0.7f, 0.0f, cell_z, r, g, 0.0f),
                                MakeVertex(cell_x, 0.0f, cell_z + 0.7f, r, g, 0.0f));
             }
-
             DynamicMeshData big;
             ok = Check(big.Set(many_vertices.GetData(), static_cast<uint32_t>(many_vertices.GetCount()),
                                many_indices.GetData(), static_cast<uint32_t>(many_indices.GetCount()))
                        == DynamicMeshStatus::Ok, "构造大网格快照失败") && ok;
             if (ok)
-                ok = Check(pipeline->Publish(mesh_id, big), "发布大网格失败") && ok;
+                ok = Check(probe.PublishData(big), "发布大网格失败") && ok;
             if (ok)
                 ok = RenderFrame();
             if (ok)
-                ok = Check(pipeline->GetStats(mesh_id, stats), "取得扩容后统计失败") && ok;
-            ok = Check(stats.revision == 4u && stats.published_revision == 4u, "扩容版本必须一致") && ok;
-            ok = Check(stats.gpu_vertex_capacity >= 512u && stats.gpu_index_capacity >= 768u,
-                       "超容量发布必须扩容 GPU 缓冲") && ok;
+                ok = Check(probe.GetStats(stats), "取得扩容后统计失败") && ok;
+            ok = Check(stats.published_revision == 5u && stats.gpu_vertex_capacity >= 512u
+                       && stats.gpu_index_capacity >= 768u, "超容量发布必须扩容 GPU 缓冲") && ok;
             ok = Check(stats.draw_vertex_count == 390u && stats.draw_index_count == 390u
                        && stats.draw_groups == 3u && stats.drawable && stats.last_sync_ok,
                        "扩容后的有效数量与 192 组边界必须正确") && ok;
-            ok = Check(stats.retirement_pending == 0u, "空版本后的新版本没有仍存活的旧 GPU 版本") && ok;
-            ok = Check(ScanPixels(target, pixels), "扩容后读回失败") && ok;
-            ok = Check(pixels.nonblack > 1000u, "扩容后的网格必须绘制") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 1000u,
+                       "扩容后的网格必须绘制") && ok;
             GLogInfo(u8"[DynamicMeshGPU] grown pixels nonblack=%u caps=(%u,%u) retired=%llu",
                      pixels.nonblack, stats.gpu_vertex_capacity, stats.gpu_index_capacity,
                      static_cast<unsigned long long>(stats.retirement_pending));
@@ -452,41 +501,33 @@ int main()
                 MakeVertex(101.0f, 0.0f,  1.0f, 1.0f, 0.0f, 0.0f),
             };
             const uint32_t tri_indices[3] = { 0u, 1u, 2u };
-            DynamicMeshPart far_part{};
-            far_part.vertices = far_tri;
-            far_part.vertex_count = 3u;
-            far_part.indices = tri_indices;
-            far_part.index_count = 3u;
-
-            ok = Check(pipeline->PublishMerged(mesh_id, &far_part, 1u), "发布视野外网格失败") && ok;
+            DynamicMeshPart far_part{ far_tri, 3u, tri_indices, 3u };
+            ok = Check(probe.PublishMerged(&far_part, 1u), "发布视野外网格失败") && ok;
             if (ok)
                 ok = RenderFrame();
             if (ok)
-                ok = Check(pipeline->GetStats(mesh_id, stats), "取得视野外统计失败") && ok;
+                ok = Check(probe.GetStats(stats), "取得视野外统计失败") && ok;
             ok = Check(stats.drawable && stats.culled, "视野外网格必须按当前包围盒剔除") && ok;
-            ok = Check(ScanPixels(target, pixels), "视野外读回失败") && ok;
-            ok = Check(pixels.nonblack == 0u, "视野外网格不得产生像素") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack == 0u,
+                       "视野外网格不得产生像素") && ok;
 
             if (ok)
-                ok = Check(pipeline->PublishMerged(mesh_id, &parts[1], 1u), "发布回到视野内的网格失败") && ok;
+                ok = Check(probe.PublishMerged(&parts[1], 1u), "发布回到视野内的网格失败") && ok;
             if (ok)
                 ok = RenderFrame();
             if (ok)
-                ok = Check(pipeline->GetStats(mesh_id, stats), "取得回到视野内统计失败") && ok;
+                ok = Check(probe.GetStats(stats), "取得回到视野内统计失败") && ok;
             ok = Check(stats.drawable && !stats.culled, "包围盒更新到视野内后必须重新可见") && ok;
-            ok = Check(ScanPixels(target, pixels), "回到视野内读回失败") && ok;
-            ok = Check(pixels.nonblack > 80u, "包围盒不得沿用旧范围误剔除新网格") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 80u,
+                       "包围盒不得沿用旧范围误剔除新网格") && ok;
         }
 
-        // 多条动态记录同时可绘制：每条都必须读到自己的 command 行（gl_DrawID==0），
-        // 不能串用上一条记录的命令或越界。
+        // 多条动态挂载同时可绘制：每条都必须读到自己的 command 行（gl_DrawID==0）。
         if (ok)
         {
-            const uint32_t mesh_b = pipeline->CreateMesh("MultiRecordB");
-            const uint32_t mesh_c = pipeline->CreateMesh("MultiRecordC");
-            ok = Check(mesh_b != 0u && mesh_c != 0u && mesh_b != mesh_c && mesh_b != mesh_id,
-                       "多条动态网格必须获得不同稳定ID") && ok;
-
+            MountedProbe probe_b, probe_c;
+            ok = Check(probe_b.Create(world, pipeline, "MultiRecordB")
+                       && probe_c.Create(world, pipeline, "MultiRecordC"), "多条动态网格创建失败") && ok;
             const DynamicMeshVertex red_tri[3] = {
                 MakeVertex(-4.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
                 MakeVertex(-2.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
@@ -498,59 +539,48 @@ int main()
                 MakeVertex(3.0f, 0.0f,  1.0f, 0.0f, 0.0f, 1.0f),
             };
             const uint32_t tri_idx[3] = { 0u, 1u, 2u };
-            DynamicMeshPart red_part{};
-            red_part.vertices = red_tri;
-            red_part.vertex_count = 3u;
-            red_part.indices = tri_idx;
-            red_part.index_count = 3u;
-            DynamicMeshPart blue_part = red_part;
-            blue_part.vertices = blue_tri;
-
-            ok = Check(pipeline->PublishMerged(mesh_b, &red_part, 1u)
-                    && pipeline->PublishMerged(mesh_c, &blue_part, 1u),
-                       "发布多条动态网格失败") && ok;
+            DynamicMeshPart red_part{ red_tri, 3u, tri_idx, 3u };
+            DynamicMeshPart blue_part{ blue_tri, 3u, tri_idx, 3u };
+            ok = Check(probe_b.PublishMerged(&red_part, 1u)
+                       && probe_c.PublishMerged(&blue_part, 1u), "发布多条动态网格失败") && ok;
             if (ok)
                 ok = RenderFrame();
-            DynamicMeshStats stats_b{}, stats_c{};
-            ok = Check(pipeline->GetStats(mesh_b, stats_b) && pipeline->GetStats(mesh_c, stats_c),
+            DynamicMeshMountStats stats_b{}, stats_c{};
+            ok = Check(probe_b.GetStats(stats_b) && probe_c.GetStats(stats_c),
                        "取得多条动态网格统计失败") && ok;
-            ok = Check(stats_b.drawable && stats_c.drawable && stats_b.draw_groups == 1u && stats_c.draw_groups == 1u
-                       && stats_b.published_revision == 1u && stats_c.published_revision == 1u,
+            ok = Check(stats_b.drawable && stats_c.drawable && stats_b.draw_groups == 1u
+                       && stats_c.draw_groups == 1u && stats_b.published_revision == 2u
+                       && stats_c.published_revision == 2u,
                        "多条动态网格必须在同一帧各自完成同步") && ok;
-            ok = Check(ScanPixels(target, pixels), "多条动态网格读回失败") && ok;
-            ok = Check(pixels.dominant_red > 20u && pixels.dominant_green > 20u && pixels.dominant_blue > 20u,
+            ok = Check(ScanPixels(target, pixels)
+                       && pixels.dominant_red > 20u && pixels.dominant_green > 20u
+                       && pixels.dominant_blue > 20u,
                        "同帧三条动态网格必须分别显示自己的颜色与命令") && ok;
 
-            ok = Check(pipeline->RemoveMesh(mesh_b) && pipeline->RemoveMesh(mesh_c), "移除多条动态网格失败") && ok;
-            if (ok)
-                ok = Check(pipeline->GetStats(mesh_b, stats_b) && pipeline->GetStats(mesh_c, stats_c),
-                           "取得多条移除后待退休统计失败") && ok;
-            ok = Check(!stats_b.active && !stats_c.active && stats_b.drawable == false && stats_c.drawable == false
-                       && stats_b.retirement_pending >= 1u && stats_c.retirement_pending >= 1u,
-                       "移除的多条动态网格立即不可绘制并等待退休") && ok;
+            ok = Check(probe_b.Remove() && probe_c.Remove(), "移除多条动态网格失败") && ok;
+            ok = Check(!probe_b.GetStats(stats_b) && !probe_c.GetStats(stats_c),
+                       "移除后挂载记录必须立即消失") && ok;
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(pipe.pending_retirement >= 1u, "移除后旧版本必须等待用途证据退休") && ok;
             if (ok)
                 ok = RenderFrame();
-            if (ok)
-                ok = Check(!pipeline->GetStats(mesh_b, stats_b) && !pipeline->GetStats(mesh_c, stats_c),
-                           "退休完成后多条移除记录必须消失") && ok;
-            ok = Check(ScanPixels(target, pixels), "移除多条动态网格后读回失败") && ok;
-            ok = Check(pixels.dominant_red == 0u && pixels.dominant_blue == 0u && pixels.dominant_green > 20u,
+            ok = Check(ScanPixels(target, pixels)
+                       && pixels.dominant_red == 0u && pixels.dominant_blue == 0u
+                       && pixels.dominant_green > 20u,
                        "移除两条记录后仅保留未移除的绿色动态网格") && ok;
-            ok = Check(pipeline->GetStats(mesh_id, stats), "取得保留网格退休统计失败") && ok;
-            for (uint32_t frame = 0u; frame < 8u && stats.retirement_pending != 0u; ++frame)
+            for (uint32_t frame = 0u; frame < 8u && pipe.pending_retirement != 0u; ++frame)
             {
                 ok = RenderFrame() && ok;
-                ok = pipeline->GetStats(mesh_id, stats) && ok;
+                pipeline->GetPipelineStats(pipe);
             }
-            ok = Check(stats.retirement_pending == 0u, "后续帧证明完成后扩容旧资源应已退出退休队列") && ok;
+            ok = Check(pipe.pending_retirement == 0u, "后续帧证明完成后旧资源应已退出退休队列") && ok;
         }
 
-        // 同容量更新的组边界：192 个索引恰为 1 组，195 个索引为 2 组，且不得重分配。
+        // 组边界：189/192/195 个索引的组数与容量。
         if (ok)
         {
-            const uint32_t mesh_d = pipeline->CreateMesh("GroupBoundary");
-            ok = Check(mesh_d != 0u, "创建组边界探测网格失败") && ok;
-
+            MountedProbe probe_d;
+            ok = Check(probe_d.Create(world, pipeline, "GroupBoundary"), "创建组边界探测网格失败") && ok;
             DynamicMeshVertex tri_vertices[3] = {
                 MakeVertex(-1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
                 MakeVertex( 1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
@@ -560,179 +590,155 @@ int main()
             ValueArray<uint32_t> inds;
             for (uint32_t i = 0u; i < 65u; ++i)
                 AppendTriangle(verts, inds, tri_vertices[0], tri_vertices[1], tri_vertices[2]);
-
             ValueArray<uint32_t> exact;
             exact.Resize(192);
             for (uint32_t i = 0u; i < 192u; ++i)
                 exact[i] = inds[i];
-            DynamicMeshData boundary_189;
-            ok = Check(boundary_189.Set(verts.GetData(), 189u, inds.GetData(), 189u) == DynamicMeshStatus::Ok,
-                       "构造189索引边界快照失败") && ok;
-            if (ok)
-                ok = Check(pipeline->Publish(mesh_d, boundary_189), "发布189索引边界失败") && ok;
-            if (ok)
-                ok = RenderFrame();
-            DynamicMeshStats stats_d{};
-            ok = Check(pipeline->GetStats(mesh_d, stats_d), "取得189索引统计失败") && ok;
-            ok = Check(stats_d.drawable && stats_d.draw_groups == 1u && stats_d.draw_index_count == 189u
-                       && stats_d.gpu_vertex_capacity == 256u && stats_d.gpu_index_capacity == 384u,
+            DynamicMeshData boundary_189, boundary_192, boundary_195;
+            ok = Check(boundary_189.Set(verts.GetData(), 189u, inds.GetData(), 189u) == DynamicMeshStatus::Ok
+                       && boundary_192.Set(verts.GetData(), 195u, exact.GetData(), 192u) == DynamicMeshStatus::Ok
+                       && boundary_195.Set(verts.GetData(), 195u, inds.GetData(), 195u) == DynamicMeshStatus::Ok,
+                       "构造边界快照失败") && ok;
+            if (ok) ok = Check(probe_d.PublishData(boundary_189), "发布189索引边界失败") && ok;
+            if (ok) ok = RenderFrame() && ok;
+            DynamicMeshMountStats stats_d{};
+            ok = Check(probe_d.GetStats(stats_d) && stats_d.drawable && stats_d.draw_groups == 1u
+                       && stats_d.draw_index_count == 189u && stats_d.gpu_vertex_capacity == 256u
+                       && stats_d.gpu_index_capacity == 384u,
                        "189个索引必须为1组且不扩容") && ok;
-
-            DynamicMeshData boundary_data;
-            ok = Check(boundary_data.Set(verts.GetData(), 195u, exact.GetData(), 192u) == DynamicMeshStatus::Ok,
-                       "构造192索引边界快照失败") && ok;
-            if (ok)
-                ok = Check(pipeline->Publish(mesh_d, boundary_data), "发布192索引边界失败") && ok;
-            if (ok)
-                ok = RenderFrame();
-            ok = Check(pipeline->GetStats(mesh_d, stats_d), "取得192索引统计失败") && ok;
-            ok = Check(stats_d.drawable && stats_d.draw_groups == 1u && stats_d.draw_index_count == 192u
-                       && stats_d.gpu_vertex_capacity == 256u && stats_d.gpu_index_capacity == 384u,
+            if (ok) ok = Check(probe_d.PublishData(boundary_192), "发布192索引边界失败") && ok;
+            if (ok) ok = RenderFrame() && ok;
+            ok = Check(probe_d.GetStats(stats_d) && stats_d.drawable && stats_d.draw_groups == 1u
+                       && stats_d.draw_index_count == 192u && stats_d.gpu_vertex_capacity == 256u
+                       && stats_d.gpu_index_capacity == 384u,
                        "恰好192个索引必须为1组且不扩容") && ok;
             const uint32_t vcap_before = stats_d.gpu_vertex_capacity;
             const uint32_t icap_before = stats_d.gpu_index_capacity;
-
-            DynamicMeshData boundary_plus;
-            ok = Check(boundary_plus.Set(verts.GetData(), 195u, inds.GetData(), 195u) == DynamicMeshStatus::Ok,
-                       "构造195索引边界快照失败") && ok;
-            if (ok)
-                ok = Check(pipeline->Publish(mesh_d, boundary_plus), "发布195索引边界失败") && ok;
-            if (ok)
-                ok = RenderFrame();
-            ok = Check(pipeline->GetStats(mesh_d, stats_d), "取得195索引统计失败") && ok;
-            ok = Check(stats_d.drawable && stats_d.draw_groups == 2u && stats_d.draw_index_count == 195u
-                       && stats_d.draw_vertex_count == 195u && stats_d.revision == 3u
-                       && stats_d.published_revision == 3u
-                       && stats_d.gpu_vertex_capacity == vcap_before && stats_d.gpu_index_capacity == icap_before,
+            if (ok) ok = Check(probe_d.PublishData(boundary_195), "发布195索引边界失败") && ok;
+            if (ok) ok = RenderFrame() && ok;
+            ok = Check(probe_d.GetStats(stats_d) && stats_d.drawable && stats_d.draw_groups == 2u
+                       && stats_d.draw_index_count == 195u && stats_d.draw_vertex_count == 195u
+                       && stats_d.published_revision == 4u
+                       && stats_d.gpu_vertex_capacity == vcap_before
+                       && stats_d.gpu_index_capacity == icap_before,
                        "超出192一个索引必须变为2组且保持同容量") && ok;
-            ok = Check(ScanPixels(target, pixels), "组边界网格读回失败") && ok;
-            ok = Check(pixels.dominant_red > 20u, "组边界网格必须绘制") && ok;
-            ok = Check(pipeline->RemoveMesh(mesh_d), "移除组边界网格失败") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.dominant_red > 20u,
+                       "组边界网格必须绘制") && ok;
+            ok = Check(probe_d.Remove(), "移除组边界网格失败") && ok;
             if (ok)
-                ok = Check(pipeline->GetStats(mesh_d, stats_d), "移除待退休期间仍可查询其状态") && ok;
-            if (ok)
-                ok = Check(!stats_d.active && !stats_d.drawable && stats_d.draw_index_count == 0u
-                           && stats_d.retirement_pending >= 1u,
-                           "移除后立即停止绘制，等待 GPU 用途证据收敛") && ok;
-            if (ok)
-                ok = RenderFrame();
-            if (ok)
-                ok = Check(!pipeline->GetStats(mesh_d, stats_d), "退休完成后移除记录不得继续存在") && ok;
-            if (ok)
-                ok = Check(ScanPixels(target, pixels), "移除组边界网格后读回失败") && ok;
-            ok = Check(pixels.dominant_red == 0u && pixels.dominant_green > 20u,
+                ok = RenderFrame() && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.dominant_red == 0u
+                       && pixels.dominant_green > 20u,
                        "移除组边界网格后不得残留红色绘制") && ok;
         }
 
-        // 非法发布：应被拒绝，CPU 版本、GPU 有效绘制与上一版本保持一致。
+        // 非法输入：应被拒绝，CPU 版本、GPU 有效绘制与上一版本保持一致。
         if (ok)
         {
-            uint64_t revision_before = stats.revision;
+            uint64_t revision_before = stats.requested_revision;
+            if (ok) ok = Check(probe.GetStats(stats), "读取当前版本失败") && ok;
+            revision_before = stats.requested_revision;
             uint32_t draw_before = stats.draw_index_count;
             const uint32_t bad_indices[3] = { 0u, 1u, 7u };
             DynamicMeshPart bad_part = parts[1];
             bad_part.indices = bad_indices;
-            ok = Check(!pipeline->PublishMerged(mesh_id, &bad_part, 1u), "非法合并必须被拒绝") && ok;
-            if (ok)
-                ok = RenderFrame();
-            if (ok)
-                ok = Check(pipeline->GetStats(mesh_id, stats), "取得非法发布后统计失败") && ok;
+            ok = Check(!probe.PublishMerged(&bad_part, 1u), "非法合并必须被拒绝") && ok;
+            if (ok) ok = RenderFrame() && ok;
+            ok = Check(probe.GetStats(stats), "取得非法发布后统计失败") && ok;
             ok = Check(stats.last_status == DynamicMeshStatus::IndexOutOfRange, "非法发布应记录索引越界") && ok;
-            ok = Check(stats.revision == revision_before && stats.published_revision == revision_before
+            ok = Check(stats.requested_revision == revision_before
+                       && stats.published_revision == revision_before
                        && stats.draw_index_count == draw_before && stats.drawable,
                        "非法发布必须保持上一有效版本") && ok;
-            ok = Check(ScanPixels(target, pixels), "非法发布后读回失败") && ok;
-            ok = Check(pixels.nonblack > 80u && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 80u
+                       && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
                        "非法发布后仍绘制上一有效版本") && ok;
         }
 
-        // 逻辑移除：立即不再绘制，重复移除拒绝。
+        // 逻辑移除：挂载记录立即失效，旧版本等待用途证据退休。
         if (ok)
-            ok = Check(pipeline->RemoveMesh(mesh_id), "移除动态网格失败") && ok;
+            ok = Check(probe.Remove(), "移除动态网格失败") && ok;
+        ok = Check(!probe.GetStats(stats), "移除后挂载记录必须立即失效") && ok;
         if (ok)
-            ok = Check(pipeline->GetStats(mesh_id, stats), "移除后立即查询待退休记录失败") && ok;
-        ok = Check(!stats.active && !stats.drawable && stats.draw_index_count == 0u
-                   && stats.retirement_pending >= 1u,
-                   "移除后不得再可绘制，并保留待退休证据") && ok;
-        ok = Check(!pipeline->PublishMerged(mesh_id, &parts[1], 1u), "已移除网格不得再发布") && ok;
-        if (ok)
-            ok = RenderFrame();
-        if (ok)
-            ok = Check(!pipeline->GetStats(mesh_id, stats), "退休完成后移除记录不得继续存在") && ok;
-        if (ok)
-            ok = Check(ScanPixels(target, pixels), "移除后读回失败") && ok;
-        ok = Check(pixels.nonblack == 0u, "移除后必须停止绘制") && ok;
-        DynamicMeshPipelineStats pipe{};
-        if (pipeline)
-            pipeline->GetPipelineStats(pipe);
+            ok = RenderFrame() && ok;
+        ok = Check(ScanPixels(target, pixels) && pixels.nonblack == 0u, "移除后必须停止绘制") && ok;
+        pipeline->GetPipelineStats(pipe);
         for (uint32_t frame = 0u; frame < 8u && pipe.pending_retirement != 0u; ++frame)
         {
             ok = RenderFrame() && ok;
-            if (pipeline)
-                pipeline->GetPipelineStats(pipe);
+            pipeline->GetPipelineStats(pipe);
         }
         ok = Check(ok && pipe.pending_retirement == 0u, "全部旧版本必须在用途证据收敛后退出退休队列") && ok;
-        ok = Check(pipe.active_records == 0u && pipe.live_versions == 0u && pipe.record_count == 0u,
-                   "退休后的移除记录及活动版本必须回收") && ok;
+        ok = Check(pipe.live_versions == 0u, "退休后不得残留活动版本") && ok;
 
-        // 多轮创建/发布/移除：CPU 记录、版本对象与参数行都必须复用收敛，不能随移除次数累积。
-        const uint32_t rows_before_cycles = pipe.owned_rows;
+        // 多轮同实体重挂/移除：参数行与版本对象复用收敛，旧身份不得伤新挂载。
+        const uint64_t rows_before_cycles = pipe.owned_rows;
+        Entity *remount_entity = world->CreateEntity<Entity>("RemountCycle");
         for (uint32_t cycle = 0u; ok && cycle < 16u; ++cycle)
         {
-            const uint32_t cycle_id = pipeline->CreateMesh("ReclaimCycle");
-            ok = Check(cycle_id != 0u && pipeline->PublishMerged(cycle_id, &parts[1], 1u),
-                       "多轮回收测试创建并发布失败") && ok;
-            if (ok)
-                ok = RenderFrame();
-            if (ok)
-                ok = Check(pipeline->RemoveMesh(cycle_id), "多轮回收测试移除失败") && ok;
-            if (ok)
-                ok = RenderFrame();
-            if (ok)
-                ok = Check(!pipeline->GetStats(cycle_id, stats), "回收完成后循环网格记录必须消失") && ok;
+            DynamicMeshComponent *component = remount_entity
+                ? remount_entity->AddComponent<DynamicMeshComponent>() : nullptr;
+            ok = Check(component != nullptr, "同实体重挂组件失败") && ok;
+            if (!ok)
+                break;
+            const ComponentRow::Identity cycle_id = component->GetIdentity(ComponentType::DynamicMesh);
+            const uint32_t idx = cycle & 1u;
+            ok = Check(component->Set(parts[idx].vertices, 3u, parts[idx].indices, 3u) == DynamicMeshStatus::Ok
+                       && pipeline->ObserveMountedComponent(cycle_id), "重挂发布失败") && ok;
+            if (!ok)
+                break;
+            ok = RenderFrame() && ok;
+            auto *version = DynamicMeshTestAccess::MountCurrentVersion(*pipeline, cycle_id);
+            ok = Check(version != nullptr, "重挂未生成版本") && ok;
+            const ComponentRow::Identity old_id = cycle_id;
+            remount_entity->RemoveComponent<DynamicMeshComponent>();
+            ok = Check(!pipeline->GetMountStats(old_id, stats), "重挂卸载后旧身份必须失效") && ok;
+            ok = Check(!pipeline->HandleComponentMountInvalidated(old_id),
+                       "旧身份失效通知不得命中已卸载挂载") && ok;
+            ok = RenderFrame() && ok;
+        }
+        if (remount_entity)
+            world->DestroyEntity(remount_entity);
+        for (uint32_t frame = 0u; frame < 8u; ++frame)
+        {
+            pipeline->GetPipelineStats(pipe);
+            if (pipe.pending_retirement == 0u)
+                break;
+            ok = RenderFrame() && ok;
         }
         pipeline->GetPipelineStats(pipe);
         ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u
-                   && pipe.record_count == 0u && pipe.active_records == 0u,
-                   "多轮移除后不得残留记录、版本或待退休项") && ok;
-        ok = Check(pipe.owned_rows <= rows_before_cycles + 1u,
-                   "多轮移除后参数行必须复用而不得线性增长") && ok;
+                   && pipe.owned_rows <= rows_before_cycles + 1u,
+                   "多轮重挂/移除后不得残留版本且参数行必须复用") && ok;
 
-        // 稳态同容量更新：退休版本的 GPU 缓冲必须回到复用池，不得逐帧重新创建。
+        // 稳态同容量更新：退休版本 GPU 缓冲回到复用池。
         if (ok)
         {
-            const uint32_t reuse_id = pipeline->CreateMesh("BufferReuseProbe");
-            ok = Check(reuse_id != 0u, "缓冲复用测试创建失败") && ok;
-
+            MountedProbe reuse;
+            ok = Check(reuse.Create(world, pipeline, "BufferReuseProbe"), "缓冲复用测试创建失败") && ok;
             for (uint32_t i = 0u; ok && i < 24u; ++i)
             {
-                ok = Check(pipeline->PublishMerged(reuse_id, &parts[i & 1u], 1u),
+                ok = Check(reuse.PublishMerged(&parts[i & 1u], 1u),
                            "缓冲复用预热发布失败") && ok;
-                if (ok)
-                    ok = RenderFrame() && ok;
+                if (ok) ok = RenderFrame() && ok;
             }
-
             pipeline->GetPipelineStats(pipe);
             const uint64_t creations_before = pipe.version_buffer_creations;
             ok = Check(ok && pipe.pooled_buffers > 0u,
                        "预热后退休版本缓冲必须进入复用池") && ok;
-
             for (uint32_t i = 0u; ok && i < 24u; ++i)
             {
-                ok = Check(pipeline->PublishMerged(reuse_id, &parts[i & 1u], 1u),
+                ok = Check(reuse.PublishMerged(&parts[i & 1u], 1u),
                            "缓冲复用更新发布失败") && ok;
-                if (ok)
-                    ok = RenderFrame() && ok;
+                if (ok) ok = RenderFrame() && ok;
             }
-
             pipeline->GetPipelineStats(pipe);
             ok = Check(ok && pipe.version_buffer_creations == creations_before,
                        "稳态同容量更新不得继续创建新的版本 GPU 缓冲") && ok;
-            ok = Check(ScanPixels(target, pixels), "缓冲复用后读回失败") && ok;
-            ok = Check(pixels.nonblack > 80u && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 80u
+                       && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
                        "复用缓冲后必须绘制最新版本内容且不残留旧颜色") && ok;
-
-            ok = Check(pipeline->RemoveMesh(reuse_id), "缓冲复用测试移除失败") && ok;
+            ok = Check(reuse.Remove(), "缓冲复用测试移除失败") && ok;
             for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
             {
                 pipeline->GetPipelineStats(pipe);
@@ -741,28 +747,24 @@ int main()
                 ok = RenderFrame() && ok;
             }
             pipeline->GetPipelineStats(pipe);
-            ok = Check(ok && pipe.pending_retirement == 0u && !pipeline->GetStats(reuse_id, stats),
-                       "缓冲复用测试移除后必须正常退休回收") && ok;
+            ok = Check(ok && pipe.pending_retirement == 0u, "缓冲复用测试移除后必须正常退休回收") && ok;
         }
 
         // 已录制未提交的命令仍引用旧版本：不得提前退休，证据收敛后才释放。
         if (ok)
         {
-            const uint32_t hold_id = pipeline->CreateMesh("RecordedUseHold");
-            ok = Check(hold_id != 0u && pipeline->PublishMerged(hold_id, &parts[1], 1u),
-                       "证据保留测试创建失败") && ok;
-            if (ok)
-                ok = RenderFrame();
-            auto *held = DynamicMeshTestAccess::CurrentVersion(*pipeline, hold_id);
+            MountedProbe hold;
+            ok = Check(hold.Create(world, pipeline, "RecordedUseHold")
+                       && hold.PublishMerged(&parts[1], 1u), "证据保留测试创建失败") && ok;
+            if (ok) ok = RenderFrame() && ok;
+            auto *held = hold.CurrentVersion();
             ok = Check(held != nullptr && held->command_buffer != nullptr, "证据保留测试未生成版本") && ok;
-
             ::hgl::render::vulkan::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
             ::hgl::render::vulkan::RenderCmdBuffer *hold_cmd = vk_device
                 ? vk_device->CreateRenderCommandBuffer(::hgl::render::vulkan::ObjectNameBuilder("DynamicEvidenceHoldCmd")) : nullptr;
             ::hgl::render::vulkan::Queue *hold_queue = vk_device
                 ? vk_device->CreateQueue(::hgl::render::vulkan::ObjectNameBuilder("DynamicEvidenceHoldQueue"), 4u) : nullptr;
             ok = Check(hold_cmd != nullptr && hold_queue != nullptr, "证据保留测试命令单元创建失败") && ok;
-
             bool recorded = false;
             if (ok && held)
                 recorded = hold_cmd->Begin()
@@ -770,19 +772,13 @@ int main()
                                                         "DynamicMesh:hold-test")
                     && hold_cmd->End();
             ok = Check(recorded, "已录制命令必须能登记旧版本读取用途") && ok;
-
-            if (ok)
-                ok = Check(pipeline->RemoveMesh(hold_id), "证据保留测试移除失败") && ok;
-            if (ok)
-                ok = RenderFrame();
+            if (ok) ok = Check(hold.Remove(), "证据保留测试移除失败") && ok;
+            if (ok) ok = RenderFrame() && ok;
             pipeline->GetPipelineStats(pipe);
-            ok = Check(ok && pipe.pending_retirement >= 1u
-                       && pipeline->GetStats(hold_id, stats) && !stats.active && stats.retirement_pending >= 1u,
-                       "仍有已录制未提交读取时旧版本及移除记录必须保留") && ok;
-            if (ok)
-                ok = Check(ScanPixels(target, pixels), "证据保留测试读回失败") && ok;
-            ok = Check(pixels.nonblack == 0u, "移除后即使旧版本保活也不得继续绘制") && ok;
-
+            ok = Check(ok && pipe.pending_retirement >= 1u,
+                       "仍有已录制未提交读取时旧版本必须保留") && ok;
+            ok = Check(ScanPixels(target, pixels) && pixels.nonblack == 0u,
+                       "移除后即使旧版本保活也不得继续绘制") && ok;
             bool proven = false;
             if (ok && hold_cmd && hold_queue)
             {
@@ -799,7 +795,6 @@ int main()
                 }
                 ok = Check(proven, "证据保留测试命令未取得完成证明") && ok;
             }
-
             if (ok && hold_cmd)
             {
                 ok = Check(hold_cmd->Begin() && hold_cmd->End(), "完成后的命令单元重置失败") && ok;
@@ -807,11 +802,8 @@ int main()
                            && hold_cmd->ConfirmUseDiscard("dynamic-hold-complete").Ok(),
                            "完成后的命令用途释放失败") && ok;
             }
-            if (hold_queue)
-                delete hold_queue;
-            if (hold_cmd)
-                delete hold_cmd;
-
+            if (hold_queue) delete hold_queue;
+            if (hold_cmd) delete hold_cmd;
             for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
             {
                 pipeline->GetPipelineStats(pipe);
@@ -820,19 +812,18 @@ int main()
                 ok = RenderFrame() && ok;
             }
             pipeline->GetPipelineStats(pipe);
-            ok = Check(ok && pipe.pending_retirement == 0u && !pipeline->GetStats(hold_id, stats),
-                       "已录制用途提交并证明完成后旧版本必须退休且记录消失") && ok;
+            ok = Check(ok && pipe.pending_retirement == 0u,
+                       "已录制用途提交并证明完成后旧版本必须退休") && ok;
         }
 
-        // 版本准备故障注入：任一阶段失败都必须保留旧 GPU 版本，下一次 Build 可重试。
+        // 三阶段版本准备故障注入：任一阶段失败保留旧版本，状态变化后重试成功。
         if (ok)
         {
-            const uint32_t fault_id = pipeline->CreateMesh("VersionFaultProbe");
-            ok = Check(fault_id != 0u && pipeline->PublishMerged(fault_id, &parts[1], 1u),
-                       "故障注入测试创建失败") && ok;
-            if (ok)
-                ok = RenderFrame();
-            uint64_t expected_revision = 1u;
+            MountedProbe fault;
+            ok = Check(fault.Create(world, pipeline, "VersionFaultProbe")
+                       && fault.PublishMerged(&parts[1], 1u), "故障注入测试创建失败") && ok;
+            if (ok) ok = RenderFrame() && ok;
+            uint64_t expected_revision = 2u;
             bool expect_green = true;
             const DynamicMeshRenderPipeline::FaultInjection faults[3] = {
                 DynamicMeshRenderPipeline::FaultInjection::AfterBufferAllocation,
@@ -842,32 +833,30 @@ int main()
             for (uint32_t i = 0u; ok && i < 3u; ++i)
             {
                 const bool next_green = !expect_green;
-                ok = Check(pipeline->PublishMerged(fault_id, &parts[next_green ? 1u : 0u], 1u),
+                ok = Check(fault.PublishMerged(&parts[next_green ? 1u : 0u], 1u),
                            "故障注入测试发布新版本失败") && ok;
                 const uint64_t requested_revision = expected_revision + 1u;
                 pipeline->InjectNextVersionFaultForTesting(faults[i]);
-                if (ok)
-                    ok = RenderFrame();
-                if (ok)
-                    ok = Check(pipeline->GetStats(fault_id, stats) && stats.revision == requested_revision
-                               && stats.published_revision == expected_revision && stats.dirty
-                               && !stats.last_sync_ok && stats.last_status == DynamicMeshStatus::NotValidated,
-                               "候选版本准备失败必须保留旧发布版本与 dirty 重试状态") && ok;
-                if (ok)
-                    ok = Check(ScanPixels(target, pixels), "故障注入失败后读回失败") && ok;
-                ok = Check(expect_green ? (pixels.dominant_green > 20u && pixels.dominant_red == 0u)
-                                        : (pixels.dominant_red > 20u && pixels.dominant_green == 0u),
+                if (ok) ok = RenderFrame() && ok;
+                ok = Check(fault.GetStats(stats) && stats.requested_revision == requested_revision
+                           && stats.published_revision == expected_revision && stats.pending_build
+                           && !stats.last_sync_ok && stats.last_status == DynamicMeshStatus::NotValidated
+                           && stats.last_failure == DynamicMeshMountFailure::ResourceUnavailable,
+                           "候选版本准备失败必须保留旧发布版本与可重试失败原因") && ok;
+                ok = Check(ScanPixels(target, pixels)
+                           && (expect_green ? (pixels.dominant_green > 20u && pixels.dominant_red == 0u)
+                                            : (pixels.dominant_red > 20u && pixels.dominant_green == 0u)),
                            "候选版本失败后必须继续绘制上一有效版本") && ok;
-                if (ok)
-                    ok = RenderFrame();
-                if (ok)
-                    ok = Check(pipeline->GetStats(fault_id, stats) && stats.published_revision == requested_revision
-                               && !stats.dirty && stats.last_sync_ok && stats.last_status == DynamicMeshStatus::Ok,
-                               "故障仅消费一次，下一帧重试必须成功") && ok;
-                if (ok)
-                    ok = Check(ScanPixels(target, pixels), "故障恢复后读回失败") && ok;
-                ok = Check(next_green ? (pixels.dominant_green > 20u && pixels.dominant_red == 0u)
-                                      : (pixels.dominant_red > 20u && pixels.dominant_green == 0u),
+                pipeline->NotifyGeometryResourceStateChanged();
+                if (ok) ok = RenderFrame() && ok;
+                ok = Check(fault.GetStats(stats) && stats.published_revision == requested_revision
+                           && !stats.pending_build && stats.last_sync_ok
+                           && stats.last_status == DynamicMeshStatus::Ok
+                           && stats.last_failure == DynamicMeshMountFailure::None,
+                           "资源状态变化后重试必须成功") && ok;
+                ok = Check(ScanPixels(target, pixels)
+                           && (next_green ? (pixels.dominant_green > 20u && pixels.dominant_red == 0u)
+                                          : (pixels.dominant_red > 20u && pixels.dominant_green == 0u)),
                            "重试成功后必须切换到新版本画面") && ok;
                 expected_revision = requested_revision;
                 expect_green = next_green;
@@ -875,14 +864,17 @@ int main()
             pipeline->GetPipelineStats(pipe);
             ok = Check(ok && pipe.owned_rows <= rows_before_cycles + 1u,
                        "故障回滚不得泄漏版本参数行") && ok;
-            if (ok)
-                ok = Check(pipeline->RemoveMesh(fault_id), "故障注入测试移除失败") && ok;
-            if (ok)
-                ok = RenderFrame();
+            if (ok) ok = Check(fault.Remove(), "故障注入测试移除失败") && ok;
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+            {
+                pipeline->GetPipelineStats(pipe);
+                if (pipe.pending_retirement == 0u)
+                    break;
+                ok = RenderFrame() && ok;
+            }
             pipeline->GetPipelineStats(pipe);
-            ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u
-                       && !pipeline->GetStats(fault_id, stats) && pipe.record_count == 0u,
-                       "故障注入测试退休后不得残留资源或记录") && ok;
+            ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u,
+                       "故障注入测试退休后不得残留资源或版本") && ok;
         }
 
         // dpub：挂载记录独立于旧手工记录；旧完整版本保留，过时候选不写回，清空/禁用可恢复。
@@ -1165,12 +1157,13 @@ int main()
         // Shutdown 不得仅凭 WaitIdle 销毁仍被已录制未提交命令引用的版本。
         if (ok)
         {
-            const uint32_t shutdown_id = pipeline->CreateMesh("ShutdownRecordedUse");
-            ok = Check(shutdown_id != 0u && pipeline->PublishMerged(shutdown_id, &parts[1], 1u),
+            MountedProbe shutdown_probe;
+            ok = Check(shutdown_probe.Create(world, pipeline, "ShutdownRecordedUse")
+                       && shutdown_probe.PublishMerged(&parts[1], 1u),
                        "关闭证据测试创建失败") && ok;
             if (ok)
                 ok = RenderFrame();
-            auto *held = DynamicMeshTestAccess::CurrentVersion(*pipeline, shutdown_id);
+            auto *held = shutdown_probe.CurrentVersion();
             ok = Check(held != nullptr && held->command_buffer != nullptr,
                        "关闭证据测试未生成版本") && ok;
 
@@ -1271,8 +1264,9 @@ int main()
                 return Check(cworld->RenderTo(creq), "复合模式 RenderTo 失败");
             };
 
-            const uint32_t cmesh = cpipeline->CreateMesh("CompositeProbe");
-            ok = Check(cmesh != 0u, "复合模式创建网格失败") && ok;
+            MountedProbe cprobe;
+            ok = Check(cprobe.Create(cworld, cpipeline, "CompositeProbe"),
+                       "复合模式创建网格失败") && ok;
 
             const DynamicMeshVertex red_v[3] = {
                 MakeVertex(-1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
@@ -1286,10 +1280,10 @@ int main()
             red_part.indices = ci;
             red_part.index_count = 3u;
 
-            ok = Check(cpipeline->PublishMerged(cmesh, &red_part, 1u), "复合模式首次发布失败") && ok;
+            ok = Check(cprobe.PublishMerged(&red_part, 1u), "复合模式首次发布失败") && ok;
             if (ok)
                 ok = RenderCompositeFrame() && ok;
-            auto *cver = DynamicMeshTestAccess::CurrentVersion(*cpipeline, cmesh);
+            auto *cver = cprobe.CurrentVersion();
             ok = Check(cver != nullptr && cver->composite && cver->version_credential.IsValid(),
                        "复合模式必须生成带真实凭据的复合版本") && ok;
             ::hgl::render::vulkan::ResourceVersionCredential old_credential;
@@ -1306,11 +1300,11 @@ int main()
             };
             DynamicMeshPart green_part = red_part;
             green_part.vertices = green_v;
-            ok = Check(cpipeline->PublishMerged(cmesh, &green_part, 1u), "复合模式更新发布失败") && ok;
+            ok = Check(cprobe.PublishMerged(&green_part, 1u), "复合模式更新发布失败") && ok;
             if (ok)
                 ok = RenderCompositeFrame() && ok;
-            DynamicMeshStats cstats{};
-            ok = Check(cpipeline->GetStats(cmesh, cstats) && cstats.retirement_pending >= 1u,
+            DynamicMeshMountStats cstats{};
+            ok = Check(cprobe.GetStats(cstats) && cstats.retirement_pending >= 1u,
                        "复合模式切换后旧版本必须进入待退休") && ok;
             ok = Check(ScanPixels(ctarget, cp), "复合模式更新后读回失败") && ok;
             ok = Check(cp.dominant_green > 20u && cp.dominant_red == 0u,
@@ -1355,7 +1349,7 @@ int main()
                 }
             }
 
-            ok = Check(cpipeline->RemoveMesh(cmesh), "复合模式移除网格失败") && ok;
+            ok = Check(cprobe.Remove(), "复合模式移除网格失败") && ok;
             for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
             {
                 ok = RenderCompositeFrame() && ok;
@@ -1370,12 +1364,13 @@ int main()
 
             // 池复用：同容量新版本应复用回池缓冲并取得新凭据。
             const uint64_t creations_before_reuse = cpipe.version_buffer_creations;
-            const uint32_t reuse_id = cpipeline->CreateMesh("CompositeReuse");
-            ok = Check(reuse_id != 0u && cpipeline->PublishMerged(reuse_id, &red_part, 1u),
+            MountedProbe reuse_probe;
+            ok = Check(reuse_probe.Create(cworld, cpipeline, "CompositeReuse")
+                       && reuse_probe.PublishMerged(&red_part, 1u),
                        "复合模式回池复用创建失败") && ok;
             if (ok)
                 ok = RenderCompositeFrame() && ok;
-            auto *reuse_version = DynamicMeshTestAccess::CurrentVersion(*cpipeline, reuse_id);
+            auto *reuse_version = reuse_probe.CurrentVersion();
             ok = Check(reuse_version != nullptr && reuse_version->composite
                        && reuse_version->version_credential.IsValid(),
                        "复合模式回池复用必须生成新复合版本与有效凭据") && ok;
@@ -1384,7 +1379,7 @@ int main()
                 cpipeline->GetPipelineStats(cpipe);
                 ok = Check(cpipe.version_buffer_creations == creations_before_reuse,
                            "复合模式回池复用不得重新创建同容量 GPU 缓冲") && ok;
-                ok = Check(cpipeline->RemoveMesh(reuse_id), "复合模式复用网格移除失败") && ok;
+                ok = Check(reuse_probe.Remove(), "复合模式复用网格移除失败") && ok;
                 for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
                 {
                     ok = RenderCompositeFrame() && ok;

@@ -587,6 +587,28 @@ namespace hgl::ecs
         return true;
     }
 
+    bool DynamicMeshRenderPipeline::GetPresentationFacts(
+        const ComponentRow::Identity &identity,
+        presentation::FamilyPresentationFacts &out) const
+    {
+        const MountRecord *record = FindMountRecord(identity);
+        if(!record || !record->mounted)
+            return false;
+
+        out = presentation::FamilyPresentationFacts{};
+        out.family = presentation::PresentationFamily::DynamicMesh;
+        out.stable_id = record->identity.generation;
+        out.pass_slot = RenderPassSlot::Main;
+        out.pass_route = RenderPassRoute::Color;
+        out.sort_depth = record->identity.generation;
+        out.revision = record->requested_revision;
+        out.item_count = (record->enabled && record->visible && record->current)
+            ? record->draw_groups : 0u;
+        out.visible = record->mounted && record->enabled && record->visible;
+        out.drawable = out.visible && record->current && record->drawable && record->transform_bound;
+        return true;
+    }
+
     void DynamicMeshRenderPipeline::CollectPresentationFacts(
         ValueArray<presentation::FamilyPresentationFacts> &out) const
     {
@@ -599,6 +621,16 @@ namespace hgl::ecs
 
             presentation::FamilyPresentationFacts fact{};
             if(GetPresentationFacts(record->id, fact))
+                out.Add(fact);
+        }
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
+        {
+            const MountRecord *record = mount_records_[i];
+            if(!record)
+                continue;
+
+            presentation::FamilyPresentationFacts fact{};
+            if(GetPresentationFacts(record->identity, fact))
                 out.Add(fact);
         }
     }

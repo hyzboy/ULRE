@@ -1,4 +1,7 @@
 #include<hgl/scene/render/DynamicMesh.h>
+#include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/components/DynamicMeshComponent.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
@@ -239,30 +242,39 @@ int main()
     TestValidationAndAtomicSet();
     TestMergeAndOverflow();
 
-    hgl::ecs::DynamicMeshRenderPipeline pipeline(nullptr);
-    const uint32_t mesh_id = pipeline.CreateMesh("Facts");
-    DynamicMeshData data;
+    hgl::ecs::ECSContext world("DynamicMeshFacts");
+    hgl::ecs::DynamicMeshRenderPipeline pipeline(&world);
+    hgl::ecs::Entity *entity = world.CreateEntity<hgl::ecs::Entity>("Facts");
+    hgl::ecs::DynamicMeshComponent *component = entity
+        ? entity->AddComponent<hgl::ecs::DynamicMeshComponent>() : nullptr;
     const DynamicMeshVertex vertices[3] = {
         MakeVertex(0.0f, 0.0f, 0.0f),
         MakeVertex(1.0f, 0.0f, 0.0f),
         MakeVertex(0.0f, 1.0f, 0.0f),
     };
     const uint32_t indices[3] = { 0u, 1u, 2u };
-    Check(mesh_id != 0u && data.Set(vertices, 3u, indices, 3u) == DynamicMeshStatus::Ok
-          && pipeline.Publish(mesh_id, data),
-          "动态网格可发布 CPU 版本以导出公共事实");
+    Check(component != nullptr
+          && component->Set(vertices, 3u, indices, 3u) == DynamicMeshStatus::Ok,
+          "动态网格挂载组件可提交 CPU 版本");
+    const hgl::ecs::ComponentRow::Identity identity = component
+        ? component->GetIdentity(hgl::ecs::ComponentType::DynamicMesh)
+        : hgl::ecs::ComponentRow::Identity{};
+    Check(identity.IsValid() && pipeline.ObserveMountedComponent(identity),
+          "动态网格挂载记录可观测");
     hgl::ecs::presentation::FamilyPresentationFacts fact{};
-    Check(pipeline.GetPresentationFacts(mesh_id, fact)
+    Check(pipeline.GetPresentationFacts(identity, fact)
           && fact.family == hgl::ecs::presentation::PresentationFamily::DynamicMesh
-          && fact.stable_id == mesh_id && fact.revision == 1u
+          && fact.stable_id == identity.generation && fact.revision == 2u
           && fact.visible && !fact.drawable,
-          "未同步 GPU 的动态网格只发布可见不可绘制事实");
-    const bool removed = pipeline.RemoveMesh(mesh_id);
+          "未同步 GPU 的挂载动态网格只发布可见不可绘制事实");
+    if (entity)
+        entity->RemoveComponent<hgl::ecs::DynamicMeshComponent>();
     hgl::ecs::presentation::FamilyPresentationFacts removed_fact{};
-    const bool removed_exists = pipeline.GetPresentationFacts(mesh_id, removed_fact);
-    Check(removed && (!removed_exists
-          || (!removed_fact.visible && !removed_fact.drawable)),
-          "移除动态网格后公共事实不再发布为可绘制");
+    Check(!pipeline.GetPresentationFacts(identity, removed_fact),
+          "移除挂载动态网格后公共事实不再发布");
+    ValueArray<hgl::ecs::presentation::FamilyPresentationFacts> facts;
+    pipeline.CollectPresentationFacts(facts);
+    Check(facts.IsEmpty(), "移除后不收集任何动态网格事实");
     ValueArray<hgl::ecs::presentation::FamilyPresentationFacts> candidates;
     hgl::ecs::presentation::BuildFamilyPresentationCandidates(
         ValueArray<hgl::ecs::presentation::FamilyPresentationFacts>{}, candidates);
