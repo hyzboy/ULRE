@@ -140,12 +140,8 @@ private:
             return false;
         const uint32_t buckets = cull->GetBatchCount();
         const uint32_t *counts = cull->MapCurrentBatchCounters(0u);
-        auto *buffer = cull->GetMtlOutBuffer();
-        if (!counts || !buffer || !buffer->GetGPUBuffer())
-        {
-            if (counts) cull->UnmapCurrentBatchCounters();
+        if (!counts)
             return false;
-        }
         bool ok = buckets > 0 && counts[buckets] == 0;
         for (uint32_t bucket = 0; bucket < buckets && ok; ++bucket)
         {
@@ -157,10 +153,11 @@ private:
                 break;
             }
             if (!count) continue;
-            const auto *rows = static_cast<const hgl::mtl::MaterialInstanceAddresses *>(
-                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(hgl::mtl::MaterialInstanceAddresses),
-                                            uint64_t(count) * sizeof(hgl::mtl::MaterialInstanceAddresses)));
-            if (!rows)
+            hgl::ValueArray<hgl::mtl::MaterialInstanceAddresses> rows;
+            rows.Resize(static_cast<int>(count));
+            uint32_t row_count = 0u;
+            if (!cull->ReadbackBatchMaterialRows(0u, bucket, rows.GetData(), count, row_count)
+                || row_count != count)
             {
                 ok = false;
                 break;
@@ -168,7 +165,6 @@ private:
             for (uint32_t i = 0; i < count; ++i)
                 if (gizmo_rows.Contains(rows[i].payload_index) && !seen_rows.Contains(rows[i].payload_index))
                     seen_rows.Add(rows[i].payload_index);
-            buffer->GetGPUBuffer()->Unmap();
         }
         cull->UnmapCurrentBatchCounters();
         GLogInfo(u8"[GIZMO] GPU buckets=%u authored_colors=%d visible_colors=%d",

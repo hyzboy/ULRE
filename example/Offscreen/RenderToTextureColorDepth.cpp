@@ -10,6 +10,7 @@
 //   RTTCD_DUMP=<tag>    就绪后第 8 帧帧内回读主场景颜色靶落原始字节后退出
 //                       （`rttcddump_<tag>_WxH_fmt.raw`）
 //   RTTCD_CAPTURE_ON_REQUEST=1  抓取请求时提交离屏帧，供集成测试
+//   （DebugCaptureQueue 的缓冲捕获夹具已移至 Diagnostics/BufferCaptureFixture）
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
@@ -21,12 +22,9 @@
 #endif
 #endif
 #include<hgl/render/vulkan/Device.h>
-#include<hgl/render/vulkan/VKSubmissionTracker.h>
-#include<hgl/type/Smart.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/scene/module/GeometryManager.h>
-#include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 
@@ -452,15 +450,6 @@ private:
 
     /// [0] = 贴离屏颜色纹理，[1] = 贴离屏深度纹理
     DisplayCube cubes[2];
-#if ULRE_ENABLE_DEBUG_BRIDGE
-    ::hgl::render::vulkan::Buffer *capture_buffer = nullptr;              // 归 BufferManager 持有
-    ::hgl::render::vulkan::Buffer *unavailable_capture_buffer = nullptr;  // 归 BufferManager 持有
-    ::hgl::BufferHandle capture_buffer_handle;
-    ::hgl::BufferHandle unavailable_capture_buffer_handle;
-    uint64_t capture_buffer_id=0;
-    uint64_t unavailable_capture_buffer_id=0;
-    uint64_t capture_buffer_frame=0;
-#endif
 
     float cube_theta = 0.0f;
 
@@ -468,102 +457,6 @@ private:
     static constexpr float kCubeSpacing = 1.4f;
 
 private:
-#if ULRE_ENABLE_DEBUG_BRIDGE
-    bool InitCaptureBufferFixture()
-    {
-        if(!getenv("RTTCD_BUFFER_TEST"))
-            return true;
-        auto *device=ecs_context->Environment().GetGPUDevice();
-        if(!device)
-            return false;
-        uint32_t upload[16];
-        for(uint32_t &value:upload) value=0xa5a5a5a5u;
-        capture_buffer=device->CreateBuffer(
-            ::hgl::render::vulkan::ObjectNameBuilder("CaptureFixtureSSBO"),
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            sizeof(upload),sizeof(upload),upload,::hgl::render::vulkan::BufferAllocPolicy::GPUOnly,::hgl::render::vulkan::SharingMode::Exclusive);
-        if(!capture_buffer)
-            return false;
-
-        scene::BufferManager *buffers = GetManager<scene::BufferManager>();
-        capture_buffer_handle = buffers ? buffers->RegisterDeviceBuffer(capture_buffer) : ::hgl::BufferHandle();
-        if(!capture_buffer_handle.IsValid())
-            return false;
-
-        capture_buffer_id=::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(capture_buffer,"fixture_ssbo");
-        unavailable_capture_buffer=device->CreateBuffer(
-            ::hgl::render::vulkan::ObjectNameBuilder("UnavailableFixtureSSBO"),
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            sizeof(upload),sizeof(upload),nullptr,::hgl::render::vulkan::BufferAllocPolicy::GPUOnly,::hgl::render::vulkan::SharingMode::Exclusive);
-        if(!unavailable_capture_buffer)
-            return false;
-
-        unavailable_capture_buffer_handle =
-            buffers ? buffers->RegisterDeviceBuffer(unavailable_capture_buffer) : ::hgl::BufferHandle();
-        if(!unavailable_capture_buffer_handle.IsValid())
-            return false;
-
-        unavailable_capture_buffer_id=::hgl::render::vulkan::DebugCaptureQueue::RegisterBuffer(
-            unavailable_capture_buffer,"fixture_no_transfer_src");
-        return capture_buffer_id && unavailable_capture_buffer_id;
-    }
-
-    void ProcessCaptureBufferFixture()
-    {
-        if(!capture_buffer_id || !::hgl::render::vulkan::DebugCaptureQueue::HasQueued(capture_buffer_id))
-            return;
-        auto *device=ecs_context->Environment().GetGPUDevice();
-        if(getenv("RTTCD_BUFFER_DESTROY_TEST"))
-        {
-            capture_buffer_id=0;
-            capture_buffer=nullptr;
-            return;
-        }
-        if(getenv("RTTCD_BUFFER_FAIL_TEST"))
-        {
-            ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
-                                                     0,device->GetGraphicsQueue(),false);
-            return;
-        }
-        if(getenv("RTTCD_BUFFER_QUEUE_TEST"))
-        {
-            ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
-                                                     1,VK_NULL_HANDLE,true);
-            return;
-        }
-        const VkQueue graphics_queue=device->GetGraphicsQueue();
-        ::hgl::render::vulkan::SubmissionTracker *tracker=device->GetSubmissionTracker();
-        hgl::AutoDelete<::hgl::render::vulkan::TextureCmdBuffer> cmd(
-            device->CreateTextureCommandBuffer(::hgl::render::vulkan::ObjectNameBuilder("CaptureFixtureWrite")));
-        bool submitted=false;
-        if(cmd && cmd->Begin())
-        {
-            ++capture_buffer_frame;
-            vkCmdFillBuffer(*cmd,capture_buffer->GetBuffer(),0,VK_WHOLE_SIZE,
-                            0x12340000u+static_cast<uint32_t>(capture_buffer_frame));
-            if(cmd->End())
-            {
-                const VkCommandBuffer raw=*cmd;
-                VkSubmitInfo submit{};
-                submit.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO;
-                submit.commandBufferCount=1;
-                submit.pCommandBuffers=&raw;
-                // R1-4：示例侧的裸提交/排空不进 tracker 记录，但共用同一 VkQueue 同步域
-                submitted=::hgl::render::vulkan::RunRawQueueOp(tracker,graphics_queue,
-                    [graphics_queue,&submit](){ return vkQueueSubmit(graphics_queue,1,&submit,VK_NULL_HANDLE); })==VK_SUCCESS;
-            }
-        }
-        ::hgl::render::vulkan::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
-                                                 capture_buffer_frame,graphics_queue,submitted);
-        if(submitted && ::hgl::render::vulkan::RunRawQueueOp(tracker,graphics_queue,
-                [graphics_queue](){ return vkQueueWaitIdle(graphics_queue); })!=VK_SUCCESS)
-            GLogError(u8"[CaptureFixture] queue wait failed");
-    }
-#else
-    bool InitCaptureBufferFixture() { return true; }
-    void ProcessCaptureBufferFixture() {}
-#endif
-
     bool SetupMainCamera()
     {
         LogStage("App::SetupMainCamera", "begin");
@@ -725,53 +618,6 @@ public:
     /// 设备静默后、WorkObject 析构前显式拆离屏子世界（不依赖析构顺序）。
     bool ReleaseOwnedTrees(hgl::AnsiString &io_reason) override
     {
-#if ULRE_ENABLE_DEBUG_BRIDGE
-        if (capture_buffer_handle.IsValid() || unavailable_capture_buffer_handle.IsValid())
-        {
-            // 先注销捕获登记，再把缓冲交回管理器。
-            if (capture_buffer_id)
-            {
-                ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
-                capture_buffer_id = 0;
-            }
-            if (unavailable_capture_buffer_id)
-            {
-                ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
-                unavailable_capture_buffer_id = 0;
-            }
-
-            scene::BufferManager *buffers = GetManager<scene::BufferManager>();
-            if (!buffers)
-            {
-                io_reason = "BufferManager unavailable";
-                return false;
-            }
-
-            if (capture_buffer_handle.IsValid())
-            {
-                if (buffers->ReleaseDeviceBuffer(capture_buffer_handle) == scene::BufferReleaseStatus::Failed)
-                {
-                    io_reason = "capture buffer release rejected";
-                    return false;
-                }
-                capture_buffer_handle = ::hgl::BufferHandle();
-            }
-
-            if (unavailable_capture_buffer_handle.IsValid())
-            {
-                if (buffers->ReleaseDeviceBuffer(unavailable_capture_buffer_handle) == scene::BufferReleaseStatus::Failed)
-                {
-                    io_reason = "unavailable capture buffer release rejected";
-                    return false;
-                }
-                unavailable_capture_buffer_handle = ::hgl::BufferHandle();
-            }
-
-            capture_buffer            = nullptr;
-            unavailable_capture_buffer = nullptr;
-        }
-#endif
-
         if (offscreen && !offscreen->Release())
         {
             io_reason = "offscreen world dependents retained";
@@ -782,14 +628,6 @@ public:
 
     ~RenderToTextureColorDepthApp() override
     {
-#if ULRE_ENABLE_DEBUG_BRIDGE
-        if(capture_buffer_id)
-            ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
-        if(unavailable_capture_buffer_id)
-            ::hgl::render::vulkan::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
-        capture_buffer=nullptr;
-        unavailable_capture_buffer=nullptr;
-#endif
         // 离屏世界由 OffscreenPass 自身的作用域关闭（DestroyDependents）收尾，
         // offscreen 成员（unique_ptr）在此之后的成员析构阶段回收。
     }
@@ -822,9 +660,6 @@ public:
         if (!SetupMainCamera())
             return LogStageFail("App::Init", "SetupMainCamera failed");
 
-        if(!InitCaptureBufferFixture())
-            return LogStageFail("App::Init", "capture buffer fixture failed");
-
         LogStage("App::Init", "success");
         return true;
     }
@@ -849,8 +684,6 @@ public:
 
     void OnTick(double delta_time) override
     {
-        ProcessCaptureBufferFixture();
-
         // 离屏内容静态：驱动到内容就绪即可，之后停止（避免同一纹理跨 pass 每帧写/读抖动）。
         // 就绪前每帧都要驱动 —— 离屏世界内部的异步读盘由它自己的 TextureStreamingSystem
         // 推进，不调 Render() 就没有帧，资源也就永远不会到齐。

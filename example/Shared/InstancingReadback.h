@@ -47,7 +47,6 @@ namespace ulre_example
         bool seen_group[grid_size]{};
         uint32_t bucket_counts[grid_size]{};
         uint32_t total = 0;
-        auto *buffer = cull->GetMtlOutBuffer();
         for (uint32_t bucket = 0; bucket < buckets; ++bucket)
         {
             uint32_t base = 0, capacity = 0;
@@ -55,15 +54,16 @@ namespace ulre_example
             if (bucket < grid_size)
                 bucket_counts[bucket] = count;
             if (!cull->GetBatchLayout(0u, bucket, base, capacity) || count > capacity
-             || !count || !buffer || !buffer->GetGPUBuffer())
+             || !count)
             {
                 ok = false;
                 break;
             }
-            const auto *rows = static_cast<const hgl::mtl::MaterialInstanceAddresses *>(
-                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(hgl::mtl::MaterialInstanceAddresses),
-                                            uint64_t(count) * sizeof(hgl::mtl::MaterialInstanceAddresses)));
-            if (!rows)
+            hgl::ValueArray<hgl::mtl::MaterialInstanceAddresses> rows;
+            rows.Resize(static_cast<int>(count));
+            uint32_t copied_rows = 0u;
+            if (!cull->ReadbackBatchMaterialRows(0u, bucket, rows.GetData(), count, copied_rows)
+                || copied_rows != count)
             {
                 ok = false;
                 break;
@@ -89,7 +89,6 @@ namespace ulre_example
                     }
                 ok &= found;
             }
-            buffer->GetGPUBuffer()->Unmap();
             if (bucket_group >= 0)
             {
                 ok &= !seen_group[bucket_group];

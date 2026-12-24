@@ -4846,6 +4846,43 @@ namespace hgl::ecs
         }
     }
 
+    bool GPUCullSystem::ReadbackBatchMaterialRows(
+        const uint32_t pass_index, const uint32_t batch_index,
+        ::hgl::mtl::MaterialInstanceAddresses *out_rows,
+        const uint32_t capacity, uint32_t &out_count) const
+    {
+        out_count = 0u;
+        if (!context_ || !mtl_out_buffer_ || !batch_counter_cpu_)
+            return false;
+        if (counters_sync_frame_ != context_->Runner().GetFrameIndex())
+            return false;
+
+        uint32_t row_base = 0u;
+        uint32_t row_capacity = 0u;
+        if (!GetBatchLayout(pass_index, batch_index, row_base, row_capacity))
+            return false;
+
+        const uint32_t count = batch_counter_cpu_[batch_index];
+        if (count > row_capacity || count > capacity || (count != 0u && !out_rows))
+            return false;
+        if (count == 0u)
+            return true;
+
+        ::hgl::render::vulkan::GPUBuffer *gpu = mtl_out_buffer_->GetGPUBuffer();
+        if (!gpu)
+            return false;
+        const auto *rows = static_cast<const ::hgl::mtl::MaterialInstanceAddresses *>(
+            gpu->Map(VkDeviceSize(row_base) * sizeof(::hgl::mtl::MaterialInstanceAddresses),
+                     VkDeviceSize(count) * sizeof(::hgl::mtl::MaterialInstanceAddresses)));
+        if (!rows)
+            return false;
+        for (uint32_t i = 0u; i < count; ++i)
+            out_rows[i] = rows[i];
+        gpu->Unmap();
+        out_count = count;
+        return true;
+    }
+
     bool GPUCullSystem::SyncForParityReadback()
     {
         // The inline main cull completes with the render-target submission. Wait only

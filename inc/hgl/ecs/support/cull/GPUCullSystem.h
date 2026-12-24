@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/mtl/MtlIncludes.h>
+#include<hgl/mtl/ShaderBufferSources.h>
 
 #include <hgl/render/planning/RenderPassSlot.h>   // 跨模块单源：pass 槽位/遍数（T4c3a）
 #include <hgl/ecs/core/system/System.h>
@@ -322,6 +323,13 @@ namespace hgl::ecs
         /// 返回指针含 `kMaxBatches + 1` 项，末项 = overflow 计数。
         uint32_t *MapCurrentBatchCounters(uint32_t pass_index);
         void      UnmapCurrentBatchCounters();
+
+        /// 台架只读查询：拷贝指定批次当前幸存实例的材质地址行（payload/texture 索引等）。
+        /// 前置条件与 MapCurrentBatchCounters 相同：本帧已 SyncForParityReadback 且计数已映射；
+        /// 行内容为拷贝，调用方无需也不能 Unmap。越界、未同步、缓冲不可用或容量不足返回 false。
+        bool ReadbackBatchMaterialRows(uint32_t pass_index, uint32_t batch_index,
+                                       ::hgl::mtl::MaterialInstanceAddresses *out_rows,
+                                       uint32_t capacity, uint32_t &out_count) const;
 
         /// T3.1：**当前帧槽**的展开竞技场地址（`WorldAddresses.addr_model_expansion` 的取值）。
         /// 按槽偏移在内部算好 ⇒ 写表侧不需要知道槽步长；未建块 ⇒ 0（消费者判缺席）。

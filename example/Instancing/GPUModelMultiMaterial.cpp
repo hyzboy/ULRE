@@ -697,11 +697,11 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 topology_bucket_counts[b] = count;
             if (!count)
                 continue;
-            auto *buffer = cull->GetMtlOutBuffer();
-            const auto *rows = static_cast<const ::hgl::mtl::MaterialInstanceAddresses *>(
-                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(::hgl::mtl::MaterialInstanceAddresses),
-                            uint64_t(count) * sizeof(::hgl::mtl::MaterialInstanceAddresses)));
-            if (!rows)
+            hgl::ValueArray<::hgl::mtl::MaterialInstanceAddresses> rows;
+            rows.Resize(static_cast<int>(count));
+            uint32_t copied_rows = 0u;
+            if (!cull->ReadbackBatchMaterialRows(0u, b, rows.GetData(), count, copied_rows)
+                || copied_rows != count)
             {
                 ok = false;
                 break;
@@ -733,7 +733,6 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 ++line_bucket_count;
                 ok &= line_rows == 1u && count == 1u;
             }
-            buffer->GetGPUBuffer()->Unmap();
             total += count;
         }
         cull->UnmapCurrentBatchCounters();

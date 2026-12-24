@@ -254,7 +254,7 @@ private:
 
     // GPU 模板与自定义数据行号（Init 期注册，终身有效）
     uint32_t template_id  = 0;
-    uint32_t custom_light = 0;   ///< InstanceCustomDataPool 行号（≠0，行 0 是哨兵）
+    uint32_t custom_light = 0;   ///< 世界受管共享色行号（≠0，行 0 是哨兵）
     uint32_t custom_dark  = 0;
     uint32_t dice_rows[4] = { 0, 0, 0, 0 };
 
@@ -435,33 +435,38 @@ private:
             return false;
         }
 
-        // 逐实例自定义色：池 reserve_rows=1 ⇒ Acquire 不会碰到哨兵行 0
-        custom_light = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
-        custom_dark  = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
+        // 逐实例自定义色交由世界受管共享行持有（不再手工 Acquire/Write 裸池行）；
+        // 实体只引用解析后的行号，卸载/清理时由世界按提交凭据归还。
+        custom_light = ecs_context->RenderData().AcquireSharedCustomColor(kLightColor);
+        custom_dark  = ecs_context->RenderData().AcquireSharedCustomColor(kDarkColor);
 
         if (custom_light == 0 || custom_dark == 0)
         {
-            printf("[ERROR] RegisterBoardTemplate: 自定义数据行发号失败\n");
-            return false;
-        }
-
-        if (!ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, custom_light,
-                                  ssbo::InstanceCustomData(kLightColor))
-         || !ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, custom_dark,
-                                  ssbo::InstanceCustomData(kDarkColor)))
-        {
-            printf("[ERROR] RegisterBoardTemplate: 自定义数据行写入失败\n");
+            if (custom_light != 0)
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_light);
+            if (custom_dark != 0)
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_dark);
+            custom_light = 0;
+            custom_dark = 0;
+            printf("[ERROR] RegisterBoardTemplate: 共享自定义色行取得失败\n");
             return false;
         }
 
         for (uint32_t i = 0; i < 4; ++i)
         {
-            dice_rows[i] = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
-            if (dice_rows[i] == 0
-             || !ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, dice_rows[i],
-                                      ssbo::InstanceCustomData(kDiceColors[i])))
+            dice_rows[i] = ecs_context->RenderData().AcquireSharedCustomColor(kDiceColors[i]);
+            if (dice_rows[i] == 0)
             {
-                printf("[ERROR] RegisterBoardTemplate: 骰子自定义色行 %u 失败\n", i);
+                for (uint32_t j = 0; j < i; ++j)
+                {
+                    ecs_context->RenderData().ReleaseSharedCustomColor(dice_rows[j]);
+                    dice_rows[j] = 0;
+                }
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_light);
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_dark);
+                custom_light = 0;
+                custom_dark = 0;
+                printf("[ERROR] RegisterBoardTemplate: 骰子共享自定义色行 %u 取得失败\n", i);
                 return false;
             }
         }
@@ -1205,6 +1210,27 @@ public:
 
     ~ChessboardStressApp()
     {
+        if (ecs_context)
+        {
+            for (uint32_t i = 0; i < 4; ++i)
+            {
+                if (dice_rows[i] != 0)
+                {
+                    ecs_context->RenderData().ReleaseSharedCustomColor(dice_rows[i]);
+                    dice_rows[i] = 0;
+                }
+            }
+            if (custom_light != 0)
+            {
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_light);
+                custom_light = 0;
+            }
+            if (custom_dark != 0)
+            {
+                ecs_context->RenderData().ReleaseSharedCustomColor(custom_dark);
+                custom_dark = 0;
+            }
+        }
         // cube_geometry 由 GeometryAssetRegistry 持有，此处不再 delete。
     }
 
