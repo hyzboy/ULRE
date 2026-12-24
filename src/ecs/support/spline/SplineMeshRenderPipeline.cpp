@@ -337,6 +337,26 @@ namespace hgl::ecs
         return UseIsRetired(range.GetResourceIdentity());
     }
 
+    SplineCurveResidency *SplineMeshRenderPipeline::GetCurveResidency()
+    {
+        if(curve_residency_.IsReady())
+            return &curve_residency_;
+        if(!context_)
+            return nullptr;
+        GraphicsContext *gc = context_->Environment().GetGraphicsContext();
+        if(!gc)
+            return nullptr;
+        GlobalSSBOBufferRegistry *registry = gc->GetGlobalSSBOBufferRegistry();
+        if(!registry)
+            return nullptr;
+        if(!curve_residency_.Init(
+               gc->GetSharedRangeLeaseManager(),
+               registry->GetRangePool(GlobalSSBOType::SplineCurvePool),
+               registry->GetRangePool(GlobalSSBOType::SplineSectionPool)))
+            return nullptr;
+        return &curve_residency_;
+    }
+
     bool SplineMeshRenderPipeline::Initialize()
     {
         if(initialized_)

@@ -1,3 +1,4 @@
+#include <hgl/ecs/support/spline/SplineCurveResidency.h>
 #include <hgl/ecs/support/spline/SplineRenderCandidate.h>
 #include <hgl/scene/ssbo/SplineRows.h>
 #include <hgl/app/AppFramework.h>
@@ -154,8 +155,12 @@ int main()
               && candidate.header.range_start == 0.0f && candidate.header.range_end == 1.0f,
               "header carries batch mapping and instance count");
 
-        const uint64_t curve_first = candidate.curve_lease.first;
-        const uint64_t section_first = candidate.section_lease.first;
+        Check(candidate.residents.GetCount() == 3,
+              "candidate holds three resident curve references");
+        const uint64_t curve_first = candidate.residents.GetCount() == 3
+            ? (*candidate.residents[0])->CurveRow() : 0u;
+        const uint64_t section_first = candidate.residents.GetCount() == 3
+            ? (*candidate.residents[0])->SectionFirstRow() : 0u;
         Check(curve_first != 0u && section_first != 0u
               && curve_pool.GetActiveCount() == 3u && section_pool.GetActiveCount() == 96u,
               "both pools hold exact unique ranges");
@@ -170,11 +175,15 @@ int main()
               "curve rows point to contiguous unique section ranges");
 
         Check(candidate.instance_rows.GetCount() == 4
-              && candidate.instance_rows[0].curve_row == curve_first + 0u
+              && candidate.residents.GetCount() == 3
+              && candidate.instance_rows[0].curve_row == (*candidate.residents[0])->CurveRow()
+              && candidate.instance_rows[1].curve_row == (*candidate.residents[1])->CurveRow()
+              && candidate.instance_rows[2].curve_row == (*candidate.residents[0])->CurveRow()
+              && candidate.instance_rows[3].curve_row == (*candidate.residents[2])->CurveRow()
+              && candidate.instance_rows[0].curve_row == curve_first
               && candidate.instance_rows[1].curve_row == curve_first + 1u
-              && candidate.instance_rows[2].curve_row == curve_first + 0u
               && candidate.instance_rows[3].curve_row == curve_first + 2u,
-              "A/B/A/C instance rows share curve rows");
+              "A/B/A/C instance rows share resident curve rows");
         Check(candidate.instance_rows[2].local_to_batch[12] == 2.0f
               && candidate.instance_rows[3].local_to_batch[12] == 3.0f
               && candidate.instance_rows[2].flags == 0u,
@@ -197,9 +206,10 @@ int main()
                              candidate.instance_rows.GetData(),
                              static_cast<size_t>(4u) * sizeof(SplineBatchInstanceRow)) == 0,
               "batch byte table matches sc-sabi header+row layout");
-        Check(proof.QueryState(candidate.curve_lease.generation) == SharedRangeState::Published
-              && proof.QueryState(candidate.section_lease.generation) == SharedRangeState::Published,
-              "both leases published only after rows written");
+        Check(candidate.residents.GetCount() == 3
+              && proof.QueryState((*candidate.residents[0])->curve_lease.generation) == SharedRangeState::Published
+              && proof.QueryState((*candidate.residents[0])->section_lease.generation) == SharedRangeState::Published,
+              "both resident leases published only after rows written");
 
         const char *abort_reason = nullptr;
         Check(AbortSplineRenderCandidate(&manager, candidate, &abort_reason),
@@ -290,6 +300,134 @@ int main()
               && reason && std::strcmp(reason, "invalid-instance-transform") == 0
               && curve_pool.GetActiveCount() == 0u,
               "singular instance transform rejected");
+        manager.BeginClose();
+        manager.Finalize(false);
+    }
+
+    // Scenario 4: world-scoped residency shares curves across batches and views of
+    // one world, isolates a second world, uploads only delta curves on revision
+    // changes, and reclaims ranges after the last logical holder exits.
+    {
+        SharedRangeProofConfig proof_cfg;
+        proof_cfg.max_ranges = 64u;
+        SharedRangeProofRegistry proof;
+        Check(proof.Init(device, proof_cfg, "SplineResidencyProof"), "residency proof init");
+        ArenaRangePool curve_pool;
+        ArenaRangePool section_pool;
+        Check(curve_pool.Create(device, "SplineResidencyCurvePool", 16u, 32u, 9021u, 1u),
+              "residency curve pool create");
+        Check(section_pool.Create(device, "SplineResidencySectionPool", 128u, 512u, 9022u, 1u),
+              "residency section pool create");
+        SharedRangeLeaseManager manager;
+        Check(manager.Init(device, &proof), "residency manager init");
+        Check(manager.RegisterPool(&curve_pool, "SplineResidencyCurvePool")
+              && manager.RegisterPool(&section_pool, "SplineResidencySectionPool"),
+              "residency pools register");
+
+        SplineCurveResidency world1;
+        SplineCurveResidency world2;
+        Check(world1.Init(&manager, &curve_pool, &section_pool)
+              && world2.Init(&manager, &curve_pool, &section_pool),
+              "two world residency tables init on shared device pools");
+
+        SplineLocalCurveSnapshot a, b, c;
+        SplineLocalCacheSnapshot abac;
+        MakeABAC(abac, a, b, c);
+        SplineRenderCandidate instanced;
+        const char *reason = nullptr;
+        Check(BuildSplineRenderCandidate(world1, abac, instanced, &reason)
+              && instanced.valid && instanced.unique_curve_count == 3u
+              && instanced.total_section_count == 96u
+              && curve_pool.GetActiveCount() == 3u && section_pool.GetActiveCount() == 96u
+              && manager.GetStats().publishes == 6u,
+              "world1 A/B/A/C uploads three curves once");
+
+        SplineLocalCacheSnapshot single_snapshot;
+        single_snapshot.valid = true;
+        single_snapshot.drawable = true;
+        single_snapshot.section_count = 16u;
+        single_snapshot.instance_count = 1u;
+        single_snapshot.bindings.Add(MakeBinding(&a, 5.0f));
+        SplineRenderCandidate single;
+        Check(BuildSplineRenderCandidate(world1, single_snapshot, single, &reason)
+              && single.valid && single.residents.GetCount() == 1
+              && instanced.residents.GetCount() > 0
+              && *single.residents[0] == *instanced.residents[0]
+              && curve_pool.GetActiveCount() == 3u && section_pool.GetActiveCount() == 96u
+              && manager.GetStats().publishes == 6u && manager.GetStats().acquisitions == 6u,
+              "single and instanced holders in world1 share curve A without upload");
+
+        SplineRenderCandidate second_view;
+        Check(BuildSplineRenderCandidate(world1, abac, second_view, &reason)
+              && second_view.valid && second_view.residents.GetCount() == 3
+              && *second_view.residents[0] == *instanced.residents[0]
+              && *second_view.residents[1] == *instanced.residents[1]
+              && *second_view.residents[2] == *instanced.residents[2]
+              && curve_pool.GetActiveCount() == 3u && section_pool.GetActiveCount() == 96u
+              && manager.GetStats().publishes == 6u,
+              "second view in world1 reuses all resident curves");
+
+        SplineRenderCandidate world2_candidate;
+        Check(BuildSplineRenderCandidate(world2, abac, world2_candidate, &reason)
+              && world2_candidate.valid && world2_candidate.residents.GetCount() == 3
+              && *world2_candidate.residents[0] != *instanced.residents[0]
+              && *world2_candidate.residents[1] != *instanced.residents[1]
+              && *world2_candidate.residents[2] != *instanced.residents[2]
+              && curve_pool.GetActiveCount() == 6u && section_pool.GetActiveCount() == 192u
+              && manager.GetStats().publishes == 12u,
+              "second world has separate logical residency though device pools are shared");
+
+        world2_candidate = SplineRenderCandidate{};
+        proof.Collect();
+        Check(manager.ReclaimConverged() == 99u
+              && curve_pool.GetActiveCount() == 3u && section_pool.GetActiveCount() == 96u,
+              "dropping second world candidate reclaims only its rows");
+        world2.PruneExpired();
+        Check(world2.GetLiveEntryCount() == 0u && world2.GetTrackedEntryCount() == 0u
+              && world1.GetLiveEntryCount() == 3u,
+              "second world table releases expired weak entries without touching world1");
+
+        SplineLocalCurveSnapshot a2;
+        FillCurve(a2, 4.0f, 16u);
+        SplineLocalCacheSnapshot delta_snapshot;
+        delta_snapshot.valid = true;
+        delta_snapshot.drawable = true;
+        delta_snapshot.section_count = 16u;
+        delta_snapshot.instance_count = 4u;
+        delta_snapshot.bindings.Add(MakeBinding(&a2, 0.0f));
+        delta_snapshot.bindings.Add(MakeBinding(&b, 1.0f));
+        delta_snapshot.bindings.Add(MakeBinding(&a2, 2.0f));
+        delta_snapshot.bindings.Add(MakeBinding(&c, 3.0f));
+        SplineRenderCandidate delta_candidate;
+        const uint32_t publishes_before_delta = manager.GetStats().publishes;
+        Check(BuildSplineRenderCandidate(world1, delta_snapshot, delta_candidate, &reason)
+              && delta_candidate.valid && delta_candidate.unique_curve_count == 3u
+              && delta_candidate.total_section_count == 96u
+              && delta_candidate.residents.GetCount() == 3
+              && *delta_candidate.residents[0] != *instanced.residents[0]
+              && *delta_candidate.residents[1] == *instanced.residents[1]
+              && *delta_candidate.residents[2] == *instanced.residents[2]
+              && manager.GetStats().publishes == publishes_before_delta + 2u
+              && curve_pool.GetActiveCount() == 4u && section_pool.GetActiveCount() == 112u,
+              "one changed curve uploads only its delta rows while B and C stay resident");
+
+        instanced = SplineRenderCandidate{};
+        second_view = SplineRenderCandidate{};
+        proof.Collect();
+        Check(manager.ReclaimConverged() == 0u
+              && curve_pool.GetActiveCount() == 4u && section_pool.GetActiveCount() == 112u
+              && world1.GetLiveEntryCount() == 4u,
+              "other holders pin shared curves after one candidate exits");
+        single = SplineRenderCandidate{};
+        delta_candidate = SplineRenderCandidate{};
+        proof.Collect();
+        Check(manager.ReclaimConverged() == 116u
+              && curve_pool.GetActiveCount() == 0u && section_pool.GetActiveCount() == 0u,
+              "last holder release lets all resident rows reclaim");
+        world1.PruneExpired();
+        Check(world1.GetLiveEntryCount() == 0u && world1.GetTrackedEntryCount() == 0u
+              && manager.GetOutstandingCount() == 0u,
+              "world residency table converges with no tracked weak entries");
         manager.BeginClose();
         manager.Finalize(false);
     }

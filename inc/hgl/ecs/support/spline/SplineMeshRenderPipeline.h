@@ -4,6 +4,7 @@
 #include<hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include<hgl/scene/render/DynamicMesh.h>
 #include<hgl/curve/CurvePath.h>
+#include<hgl/ecs/support/spline/SplineCurveResidency.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
@@ -79,6 +80,9 @@ namespace hgl::ecs
         /// 返回由 EntityID 驱动的活动记录 ID（0 = 无）。
         uint32_t GetComponentRecordId(EntityID entity) const;
 
+        /// World-scoped residency table on the device-shared double pools.
+        SplineCurveResidency *GetCurveResidency();
+
     private:
         struct SourceMesh
         {
@@ -150,6 +154,7 @@ namespace hgl::ecs
         hgl::ValueArray<::hgl::render::vulkan::Buffer *> free_command_buffers_;
         hgl::ValueArray<::hgl::render::vulkan::Buffer *> free_task_buffers_;
         ::hgl::render::vulkan::BufferRangePool range_pool_;
+        SplineCurveResidency curve_residency_;
         bool material_instance_rows_in_use_[kMaxMaterialInstanceRows] {};
 
         ManagedArray<SourceMesh> sources_;

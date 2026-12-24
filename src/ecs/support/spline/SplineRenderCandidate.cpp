@@ -30,27 +30,6 @@ namespace hgl::ecs
                 && IsFinite(s.start_width) && IsFinite(s.end_width);
         }
 
-        void PackSectionRow(const hgl::curve::SplineMeshSection &src,
-                            hgl::scene::ssbo::SplineSectionRow &dst)
-        {
-            dst = hgl::scene::ssbo::SplineSectionRow{};
-            for (int i = 0; i < 3; ++i)
-            {
-                dst.start_position[i] = (&src.start_position.x)[i];
-                dst.end_position[i] = (&src.end_position.x)[i];
-                dst.start_tangent[i] = (&src.start_tangent.x)[i];
-                dst.end_tangent[i] = (&src.end_tangent.x)[i];
-                dst.start_normal[i] = (&src.start_normal.x)[i];
-                dst.end_normal[i] = (&src.end_normal.x)[i];
-                dst.start_binormal[i] = (&src.start_binormal.x)[i];
-                dst.end_binormal[i] = (&src.end_binormal.x)[i];
-                dst.start_scale[i] = (&src.start_scale.x)[i];
-                dst.end_scale[i] = (&src.end_scale.x)[i];
-            }
-            dst.start_width = src.start_width;
-            dst.end_width = src.end_width;
-        }
-
         bool MappingHeaderMatches(const SplineMappingBinding &a, const SplineMappingBinding &b)
         {
             return a.forward_axis == b.forward_axis
@@ -59,9 +38,7 @@ namespace hgl::ecs
         }
     }
 
-    bool BuildSplineRenderCandidate(hgl::render::vulkan::SharedRangeLeaseManager *leases,
-                                    hgl::render::vulkan::ArenaRangePool *curve_pool,
-                                    hgl::render::vulkan::ArenaRangePool *section_pool,
+    bool BuildSplineRenderCandidate(SplineCurveResidency &residency,
                                     const SplineLocalCacheSnapshot &snapshot,
                                     SplineRenderCandidate &out,
                                     const char **out_reason)
@@ -77,17 +54,8 @@ namespace hgl::ecs
         if(out_reason) *out_reason = "ok";
         out = SplineRenderCandidate{};
 
-        if(!leases || !curve_pool || !section_pool || !leases->IsReady()
-           || !curve_pool->IsReady() || !section_pool->IsReady())
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::NullInput, "lease-or-pool-not-ready");
-        if(!curve_pool->MatchesRowSize<hgl::scene::ssbo::SplineCurveRow>()
-           || !section_pool->MatchesRowSize<hgl::scene::ssbo::SplineSectionRow>())
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::NullInput, "pool-row-size-mismatch");
-        if(curve_pool->GetRowCapacity() > hgl::scene::ssbo::kSplineCurvePoolCapacity
-           || section_pool->GetRowCapacity() > hgl::scene::ssbo::kSplineSectionPoolCapacity
-           || curve_pool->GetReservedRowCount() == 0u
-           || section_pool->GetReservedRowCount() == 0u)
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::NullInput, "pool-capacity-contract-violated");
+        if(!residency.IsReady())
+            return fail(hgl::scene::ssbo::SplineBatchLayoutError::NullInput, "residency-not-ready");
 
         if(!snapshot.valid || !snapshot.drawable || snapshot.bindings.IsEmpty())
             return fail(hgl::scene::ssbo::SplineBatchLayoutError::InvalidInstanceCount,
@@ -191,82 +159,62 @@ namespace hgl::ecs
             return fail(hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow,
                         "section-count-capacity-exceeded");
         const uint32_t total_sections = static_cast<uint32_t>(total_sections64);
-        const uint32_t curve_available = curve_pool->GetRowCapacity() - curve_pool->GetReservedRowCount();
-        const uint32_t section_available = section_pool->GetRowCapacity() - section_pool->GetReservedRowCount();
-        if(unique_curve_count > curve_available)
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow,
-                        "curve-pool-capacity-exceeded");
-        if(total_sections > section_available)
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow,
-                        "section-pool-capacity-exceeded");
 
-        // Acquire both leases first; any acquisition failure rolls back the other.
-        hgl::render::vulkan::SharedRangeLease curve_lease =
-            leases->Acquire(curve_pool, unique_curve_count, "SplineCandidateCurves");
-        if(!curve_lease.IsValid())
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::InvalidCurveRow,
-                        "curve-pool-acquire-failed");
-        hgl::render::vulkan::SharedRangeLease section_lease =
-            leases->Acquire(section_pool, total_sections, "SplineCandidateSections");
-        if(!section_lease.IsValid())
-        {
-            leases->Abort(curve_lease);
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow,
-                        "section-pool-acquire-failed");
-        }
-        if(curve_lease.first == 0u || section_lease.first == 0u)
-        {
-            leases->Abort(section_lease);
-            leases->Abort(curve_lease);
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::InvalidCurveRow,
-                        "pool-returned-sentinel-row");
-        }
-
-        // Write curve rows and contiguous section rows.
-        uint32_t section_cursor = 0u;
+        auto &residents = out.residents;
+        uint32_t missing_curves = 0u;
+        uint32_t missing_sections = 0u;
         for(uint32_t c = 0u; c < unique_curve_count; ++c)
         {
             const SplineLocalCurveSnapshot *curve = unique_curves[static_cast<int>(c)];
-            auto *curve_row = static_cast<hgl::scene::ssbo::SplineCurveRow *>(
-                curve_pool->RowCPU(curve_lease.first + c));
-            if(!curve_row)
-            {
-                leases->Abort(section_lease);
-                leases->Abort(curve_lease);
+            hgl::SharedPtr<SplineCurveResident> *slot = residents.Create();
+            if(!slot)
                 return fail(hgl::scene::ssbo::SplineBatchLayoutError::InvalidCurveRow,
-                            "curve-row-cpu-unavailable");
-            }
-            curve_row->section_offset = section_lease.first + section_cursor;
-            curve_row->section_count = curve->section_count;
-            curve_row->flags = 0u;
-            curve_row->reserved = 0u;
-            unique_curve_row_index[static_cast<int>(c)] = curve_lease.first + c;
-
-            for(uint32_t s = 0u; s < curve->section_count; ++s)
+                            "resident-list-allocation-failed");
+            *slot = residency.FindExisting(*curve);
+            if(!*slot)
             {
-                auto *section_row = static_cast<hgl::scene::ssbo::SplineSectionRow *>(
-                    section_pool->RowCPU(section_lease.first + section_cursor + s));
-                if(!section_row)
-                {
-                    leases->Abort(section_lease);
-                    leases->Abort(curve_lease);
-                    return fail(hgl::scene::ssbo::SplineBatchLayoutError::InvalidCurveRow,
-                                "section-row-cpu-unavailable");
-                }
-                PackSectionRow(curve->sections[static_cast<int>(s)], *section_row);
+                ++missing_curves;
+                missing_sections += curve->section_count;
             }
-            section_cursor += curve->section_count;
+        }
+        const char *capacity_reason = nullptr;
+        if(!residency.CheckCapacity(missing_curves, missing_sections, &capacity_reason))
+            return fail(hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow,
+                        capacity_reason);
+
+        for(uint32_t c = 0u; c < unique_curve_count; ++c)
+        {
+            const SplineLocalCurveSnapshot *curve = unique_curves[static_cast<int>(c)];
+            hgl::SharedPtr<SplineCurveResident> *slot = residents[static_cast<int>(c)];
+            if(!slot || !*slot)
+            {
+                const char *acquire_reason = nullptr;
+                if(!slot || !residency.Acquire(*curve, *slot, nullptr, &acquire_reason))
+                {
+                    const bool overflow = acquire_reason
+                        && (std::strcmp(acquire_reason, "curve-pool-acquire-failed") == 0
+                         || std::strcmp(acquire_reason, "section-pool-acquire-failed") == 0
+                         || std::strcmp(acquire_reason, "curve-pool-capacity-exceeded") == 0
+                         || std::strcmp(acquire_reason, "section-pool-capacity-exceeded") == 0);
+                    return fail(overflow
+                                    ? hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow
+                                    : hgl::scene::ssbo::SplineBatchLayoutError::InvalidCurveRow,
+                                acquire_reason ? acquire_reason : "resident-acquire-failed");
+                }
+            }
+            if(!slot || !*slot || !(*slot)->IsValid()
+                || (*slot)->curve != curve
+                || (*slot)->section_count != curve->section_count)
+                return fail(hgl::scene::ssbo::SplineBatchLayoutError::InvalidCurveRow,
+                            "resident-curve-invalid");
+            unique_curve_row_index[static_cast<int>(c)] = (*slot)->CurveRow();
         }
 
         // Build the batch header + instance rows exactly as sc-sabi lays them out.
         hgl::ValueArray<hgl::scene::ssbo::SplineBatchInstanceRow> instance_rows;
         if(!instance_rows.Resize(count_int))
-        {
-            leases->Abort(section_lease);
-            leases->Abort(curve_lease);
             return fail(hgl::scene::ssbo::SplineBatchLayoutError::InvalidInstanceRow,
                         "instance-table-allocation-failed");
-        }
         for(int i = 0; i < count_int; ++i)
         {
             const SplineInstanceBinding &binding = snapshot.bindings[i];
@@ -280,48 +228,21 @@ namespace hgl::ecs
             const hgl::scene::ssbo::SplineBatchLayoutError row_error =
                 hgl::scene::ssbo::ValidateSplineBatchInstanceRow(row, header.instance_count);
             if(row_error != hgl::scene::ssbo::SplineBatchLayoutError::Ok)
-            {
-                leases->Abort(section_lease);
-                leases->Abort(curve_lease);
                 return fail(row_error, "instance-row-invalid");
-            }
             instance_rows[i] = row;
         }
 
         uint64_t batch_bytes_size = 0u;
         if(!hgl::scene::ssbo::GetSplineBatchBytes(header.instance_count, batch_bytes_size))
-        {
-            leases->Abort(section_lease);
-            leases->Abort(curve_lease);
             return fail(hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow,
                         "batch-bytes-overflow");
-        }
         hgl::ValueArray<uint8_t> batch_bytes;
         if(!batch_bytes.Resize(static_cast<int>(batch_bytes_size)))
-        {
-            leases->Abort(section_lease);
-            leases->Abort(curve_lease);
             return fail(hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow,
                         "batch-bytes-allocation-failed");
-        }
         std::memcpy(batch_bytes.GetData(), &header, sizeof(header));
         std::memcpy(batch_bytes.GetData() + hgl::scene::ssbo::kSplineBatchInstanceTableOffset,
                     instance_rows.GetData(), static_cast<size_t>(count_int) * sizeof(instance_rows[0]));
-
-        // Publish only after every row and byte has been built successfully.
-        if(!leases->Publish(curve_lease))
-        {
-            leases->Abort(section_lease);
-            leases->Abort(curve_lease);
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::InvalidCurveRow,
-                        "curve-lease-publish-failed");
-        }
-        if(!leases->Publish(section_lease))
-        {
-            leases->Retire(curve_lease);
-            return fail(hgl::scene::ssbo::SplineBatchLayoutError::InstanceTableOverflow,
-                        "section-lease-publish-failed");
-        }
 
         out.valid = true;
         out.error = hgl::scene::ssbo::SplineBatchLayoutError::Ok;
@@ -331,10 +252,26 @@ namespace hgl::ecs
         out.header = header;
         out.instance_rows = instance_rows;
         out.batch_bytes = batch_bytes;
-        out.curve_lease = curve_lease;
-        out.section_lease = section_lease;
         if(out_reason) *out_reason = "ok";
         return true;
+    }
+
+    bool BuildSplineRenderCandidate(hgl::render::vulkan::SharedRangeLeaseManager *leases,
+                                    hgl::render::vulkan::ArenaRangePool *curve_pool,
+                                    hgl::render::vulkan::ArenaRangePool *section_pool,
+                                    const SplineLocalCacheSnapshot &snapshot,
+                                    SplineRenderCandidate &out,
+                                    const char **out_reason)
+    {
+        SplineCurveResidency residency;
+        if(!residency.Init(leases, curve_pool, section_pool))
+        {
+            out = SplineRenderCandidate{};
+            out.error = hgl::scene::ssbo::SplineBatchLayoutError::NullInput;
+            if(out_reason) *out_reason = "lease-or-pool-not-ready";
+            return false;
+        }
+        return BuildSplineRenderCandidate(residency, snapshot, out, out_reason);
     }
 
     bool BuildSplineRenderCandidate(hgl::scene::GraphicsContext *graphics,
@@ -358,26 +295,17 @@ namespace hgl::ecs
                                     SplineRenderCandidate &candidate,
                                     const char **out_reason)
     {
+        (void)leases;
         if(out_reason) *out_reason = "ok";
-        if(!leases || !candidate.valid)
+        if(!candidate.valid)
         {
             candidate = SplineRenderCandidate{};
             if(out_reason && !leases) *out_reason = "leases-missing";
             return false;
         }
-        bool ok = true;
-        if(candidate.section_lease.IsValid())
-        {
-            if(!leases->Abort(candidate.section_lease))
-                ok = leases->Retire(candidate.section_lease) && ok;
-        }
-        if(candidate.curve_lease.IsValid())
-        {
-            if(!leases->Abort(candidate.curve_lease))
-                ok = leases->Retire(candidate.curve_lease) && ok;
-        }
+        // Only this candidate's strong references are released. Resident entries
+        // shared with other holders remain alive; the last holder closes admission.
         candidate = SplineRenderCandidate{};
-        if(out_reason && !ok) *out_reason = "lease-abort-or-retire-rejected";
-        return ok;
+        return true;
     }
 }
