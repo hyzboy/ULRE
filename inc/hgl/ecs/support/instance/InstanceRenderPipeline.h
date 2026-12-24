@@ -11,6 +11,7 @@
 #include<hgl/scene/render/InstanceBatch.h>
 #include<hgl/scene/render/InstanceStaticHierarchy.h>
 #include<hgl/scene/render/CardShadowProxyContract.h>
+#include<hgl/ecs/support/instance/InstanceWorldPolicy.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/mtl/PipelineConfig.h>
@@ -101,13 +102,7 @@ namespace hgl::ecs
             AlphaBlend = 3
         };
 
-        struct SmallObjectCullingConfig
-        {
-            bool color_enabled = false;
-            float color_min_projected_pixels = 0.0f;
-            bool shadow_enabled = false;
-            float shadow_min_shadow_pixels = 0.0f;
-        };
+        using SmallObjectCullingConfig = InstanceSmallObjectCullingConfig;
 
         struct ShadowCasterSnapshot
         {
@@ -260,19 +255,7 @@ namespace hgl::ecs
             BatchShadowState *shadow_state = nullptr;
         };
 
-        struct CullingStats
-        {
-            uint64_t color_passes = 0u;
-            uint64_t shadow_passes = 0u;
-            uint64_t nodes_visited = 0u;
-            uint64_t leaf_instance_tests = 0u;
-            uint64_t linear_instance_tests = 0u;
-            uint64_t instances_submitted = 0u;
-            uint64_t instances_culled = 0u;
-            uint64_t hierarchy_builds = 0u;
-            uint64_t hierarchy_rebuilds = 0u;
-            uint64_t hierarchy_fallbacks = 0u;
-        };
+        using CullingStats = InstanceCullingStats;
 
     private:
 
@@ -368,9 +351,6 @@ namespace hgl::ecs
         ::hgl::render::vulkan::Texture2D *card_layer_input_owner_texture_ = nullptr; // read-use evidence for Layer2 sampling
         bool card_shadow_partition_enabled_ = false; // Internal CSM partition routing (legacy default false).
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
-        SmallObjectCullingConfig small_object_culling_{};
-        bool hism_enabled_ = true;
-        CullingStats culling_stats_{};
         ValueArray<scene::ssbo::InstanceTransformRow> compact_rows_;
         ValueArray<scene::render::ShadowOwnerId> compact_owner_ids_;
         ValueArray<::hgl::mtl::MaterialInstanceAddresses> material_rows_;
@@ -624,16 +604,14 @@ namespace hgl::ecs
         /// Supported shadow-caster subset for the current opaque World baseline.
         static bool SupportsShadowCasting(const scene::ssbo::InstanceTransformBatchConfig &config) noexcept
         {
-            return config.orientation == scene::ssbo::InstanceOrientationMode::World
-                && config.size == scene::ssbo::InstanceSizeMode::World;
+            return InstanceWorldPolicy::SupportsShadowCasting(config);
         }
 
         /// View-dependent, World-size body casters need explicit opt-in and a
         /// valid reference observation camera. FixedPixelSize never qualifies.
         static bool SupportsReferenceViewShadowCasting(const scene::ssbo::InstanceTransformBatchConfig &config) noexcept
         {
-            return config.orientation != scene::ssbo::InstanceOrientationMode::World
-                && config.size == scene::ssbo::InstanceSizeMode::World;
+            return InstanceWorldPolicy::SupportsReferenceViewShadowCasting(config);
         }
 
         /// Publishes a revision when a Static shadow-capable batch's drawable state,
@@ -645,14 +623,14 @@ namespace hgl::ecs
         /// Color and shadow small-object thresholds are independent and disabled
         /// by default. Enabled thresholds must be finite and strictly positive.
         bool SetSmallObjectCulling(const SmallObjectCullingConfig &config);
-        const SmallObjectCullingConfig &GetSmallObjectCulling() const { return small_object_culling_; }
+        const SmallObjectCullingConfig &GetSmallObjectCulling() const;
 
         /// Static-batch acceleration toggle. Dynamic/stale/failed hierarchies
-        /// always fall back to the linear reference path.
-        void SetHISMEnabled(bool enabled) { hism_enabled_ = enabled; }
-        bool IsHISMEnabled() const { return hism_enabled_; }
-        const CullingStats &GetCullingStats() const { return culling_stats_; }
-        void ResetCullingStats() { culling_stats_ = CullingStats{}; }
+        /// always fall back to the linear reference path. Delegates to world policy.
+        void SetHISMEnabled(bool enabled);
+        bool IsHISMEnabled() const;
+        const CullingStats &GetCullingStats() const;
+        void ResetCullingStats();
     };
 }//namespace hgl::ecs
 

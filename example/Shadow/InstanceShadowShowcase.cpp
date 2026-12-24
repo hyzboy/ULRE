@@ -682,15 +682,16 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         config.color_min_projected_pixels = kColorCullPixels;
         config.shadow_enabled = shadow_cull_enabled;
         config.shadow_min_shadow_pixels = kShadowCullPixels;
-        if (!pipeline->SetSmallObjectCulling(config))
+        InstanceWorldPolicy &policy = ecs_context->RenderData().InstancePolicy();
+        if (!policy.SetSmallObjectCulling(config))
         {
             GLogError(u8"[ISS] 小物体剔除配置被拒绝");
             return;
         }
-        pipeline->ResetCullingStats();
+        policy.ResetCullingStats();
         ++stats_serial;
         GLogInfo(u8"[ISS] HISM=%s colorCull=%s(%.1fpx) shadowCull=%s(%.1fpx)",
-                 pipeline->IsHISMEnabled() ? "on" : "off",
+                 policy.IsHISMEnabled() ? "on" : "off",
                  color_cull_enabled ? "on" : "off", kColorCullPixels,
                  shadow_cull_enabled ? "on" : "off", kShadowCullPixels);
     }
@@ -731,9 +732,10 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
 
         if (Edge(input->IsKeyDown(io::KeyboardButton::H), prev_h))
         {
-            pipeline->SetHISMEnabled(!pipeline->IsHISMEnabled());
-            pipeline->ResetCullingStats();
-            GLogInfo(u8"[ISS] HISM=%s", pipeline->IsHISMEnabled() ? "on" : "off");
+            InstanceWorldPolicy &policy = ecs_context->RenderData().InstancePolicy();
+            policy.SetHISMEnabled(!policy.IsHISMEnabled());
+            policy.ResetCullingStats();
+            GLogInfo(u8"[ISS] HISM=%s", policy.IsHISMEnabled() ? "on" : "off");
         }
         if (Edge(input->IsKeyDown(io::KeyboardButton::C), prev_c))
         {
@@ -786,7 +788,7 @@ public:
     void ParseShowcaseEnv()
     {
         if (const char *value = getenv("ISS_HISM"))
-            pipeline->SetHISMEnabled(atoi(value) != 0);
+            ecs_context->RenderData().InstancePolicy().SetHISMEnabled(atoi(value) != 0);
         if (const char *value = getenv("ISS_COLORCULL"))
             color_cull_enabled = atoi(value) != 0;
         if (const char *value = getenv("ISS_SHADOWCULL"))
@@ -851,11 +853,11 @@ public:
         switch (example_frame_seen)
         {
         case 3u:
-            pipeline->SetHISMEnabled(false);
+            ecs_context->RenderData().InstancePolicy().SetHISMEnabled(false);
             GLogInfo(u8"[ISS][AUTO] HISM=off (linear traversal)");
             break;
         case 5u:
-            pipeline->SetHISMEnabled(true);
+            ecs_context->RenderData().InstancePolicy().SetHISMEnabled(true);
             GLogInfo(u8"[ISS][AUTO] HISM=on (static BVH)");
             break;
         case 7u:
@@ -928,7 +930,7 @@ public:
         (void)delta_time;
         if (pipeline && example_frame_seen % 120u == 0u)
         {
-            const auto &stats = pipeline->GetCullingStats();
+            const auto &stats = ecs_context->RenderData().InstancePolicy().GetCullingStats();
             GLogInfo(u8"[ISS] frame=%u serialize=%u shadow_passes=%llu nodes=%llu leaf_tests=%llu "
                      u8"linear_tests=%llu culled=%llu submitted=%llu builds=%llu rebuilds=%llu fallbacks=%llu",
                      example_frame_seen, stats_serial,

@@ -1933,14 +1933,42 @@ namespace hgl::ecs
 
     bool InstanceRenderPipeline::SetSmallObjectCulling(const SmallObjectCullingConfig &config)
     {
-        auto valid_threshold = [](bool enabled, float value) {
-            return !enabled || (std::isfinite(value) && value > 0.0f);
-        };
-        if (!valid_threshold(config.color_enabled, config.color_min_projected_pixels)
-         || !valid_threshold(config.shadow_enabled, config.shadow_min_shadow_pixels))
-            return false;
-        small_object_culling_ = config;
-        return true;
+        return context_
+            && context_->RenderData().InstancePolicy().SetSmallObjectCulling(config);
+    }
+
+    const InstanceRenderPipeline::SmallObjectCullingConfig &
+    InstanceRenderPipeline::GetSmallObjectCulling() const
+    {
+        static const SmallObjectCullingConfig kDefault{};
+        return context_
+            ? context_->RenderData().InstancePolicy().GetSmallObjectCulling()
+            : kDefault;
+    }
+
+    void InstanceRenderPipeline::SetHISMEnabled(const bool enabled)
+    {
+        if (context_)
+            context_->RenderData().InstancePolicy().SetHISMEnabled(enabled);
+    }
+
+    bool InstanceRenderPipeline::IsHISMEnabled() const
+    {
+        return !context_ || context_->RenderData().InstancePolicy().IsHISMEnabled();
+    }
+
+    const InstanceRenderPipeline::CullingStats &InstanceRenderPipeline::GetCullingStats() const
+    {
+        static const CullingStats kEmpty{};
+        return context_
+            ? context_->RenderData().InstancePolicy().GetCullingStats()
+            : kEmpty;
+    }
+
+    void InstanceRenderPipeline::ResetCullingStats()
+    {
+        if (context_)
+            context_->RenderData().InstancePolicy().ResetCullingStats();
     }
 
     void InstanceRenderPipeline::QueryCardShadowCasters(int mobility_filter,
@@ -2099,9 +2127,12 @@ namespace hgl::ecs
                         ? InstanceCoverageMode::AlphaTest : record->coverage_mode;
                     current.texture = card_shadow
                         ? ReadShadowState(*record).card_shadow_proxy.texture : record->texture_array;
-                    current.shadow_culling_enabled = !card_shadow && small_object_culling_.shadow_enabled;
+                    const auto &culling_config =
+                        context_->RenderData().InstancePolicy().GetSmallObjectCulling();
+                    current.shadow_culling_enabled =
+                        !card_shadow && culling_config.shadow_enabled;
                     current.shadow_min_pixels = current.shadow_culling_enabled
-                        ? small_object_culling_.shadow_min_shadow_pixels : 0.0f;
+                        ? culling_config.shadow_min_shadow_pixels : 0.0f;
                     current.reference_camera_signature = view_dependent_caster
                         ? reference_camera_signature : 0u;
 
@@ -3293,12 +3324,15 @@ namespace hgl::ecs
         ::hgl::render::vulkan::BindlessTextureManager *bindless = gc->GetBindlessTextureManager();
         const auto *camera_info = context_->GetActiveCameraInfo();
         const auto *viewport = rt ? rt->GetViewportInfo() : nullptr;
+        InstanceWorldPolicy &world_policy = context_->RenderData().InstancePolicy();
+        const auto &culling_config = world_policy.GetSmallObjectCulling();
+        auto &culling_stats = world_policy.MutableCullingStats();
         const bool cull_enabled = shadow_pass
-            ? small_object_culling_.shadow_enabled
-            : (card_layer_pass ? false : small_object_culling_.color_enabled);
+            ? culling_config.shadow_enabled
+            : (card_layer_pass ? false : culling_config.color_enabled);
         const float min_pixels = shadow_pass
-            ? small_object_culling_.shadow_min_shadow_pixels
-            : small_object_culling_.color_min_projected_pixels;
+            ? culling_config.shadow_min_shadow_pixels
+            : culling_config.color_min_projected_pixels;
 
         bool any_visible = false;
         for (uint32_t i = 0; i < batch_slots; ++i)
@@ -3625,12 +3659,16 @@ namespace hgl::ecs
                 card_shadow = true;
             }
 
-            if (!card_shadow && !alpha_blend && cull_enabled && SupportsShadowCasting(cfg) && camera_info && viewport)
+            if (!card_shadow && !alpha_blend && cull_enabled
+             && InstanceWorldPolicy::SupportsProjectionCulling(cfg)
+             && (shadow_pass ? InstanceWorldPolicy::SupportsShadowCasting(cfg)
+                             : cfg.orientation == scene::ssbo::InstanceOrientationMode::World)
+             && camera_info && viewport)
             {
                 if (shadow_pass)
-                    ++culling_stats_.shadow_passes;
+                    ++culling_stats.shadow_passes;
                 else
-                    ++culling_stats_.color_passes;
+                    ++culling_stats.color_passes;
 
                 glm::vec3 local_min, local_max;
                 GetPrimitiveLocalBounds(record.primitive, local_min, local_max);
@@ -3650,7 +3688,9 @@ namespace hgl::ecs
                 };
 
                 bool hierarchy_ready = false;
-                if (hism_enabled_ && cfg.mobility == scene::ssbo::InstanceBatchMobility::Static)
+                if (world_policy.IsHISMEnabled()
+                 && cfg.size == scene::ssbo::InstanceSizeMode::World
+                 && cfg.mobility == scene::ssbo::InstanceBatchMobility::Static)
                 {
                     const bool need_attempt = !EnsureHierarchyState(record).hierarchy_attempted
                         || EnsureHierarchyState(record).hierarchy_attempt_revision != batch.GetDataRevision()
@@ -3665,9 +3705,9 @@ namespace hgl::ecs
                         EnsureHierarchyState(record).hierarchy_attempt_primitive = static_cast<uint32_t>(record.primitive);
                         if (EnsureHierarchyState(record).hierarchy.Build(rows, source_count, local_min, local_max))
                         {
-                            ++culling_stats_.hierarchy_builds;
+                            ++culling_stats.hierarchy_builds;
                             if (had_hierarchy)
-                                ++culling_stats_.hierarchy_rebuilds;
+                                ++culling_stats.hierarchy_rebuilds;
                         }
                         else
                         {
@@ -3677,7 +3717,7 @@ namespace hgl::ecs
                     hierarchy_ready = EnsureHierarchyState(record).hierarchy.IsBuilt()
                         && EnsureHierarchyState(record).hierarchy.GetItemCount() == source_count;
                     if (!hierarchy_ready)
-                        ++culling_stats_.hierarchy_fallbacks;
+                        ++culling_stats.hierarchy_fallbacks;
                 }
 
                 if (hierarchy_ready)
@@ -3694,10 +3734,10 @@ namespace hgl::ecs
                         if (node_index >= static_cast<uint32_t>(nodes.GetCount()))
                             continue;
                         const auto &node = nodes[node_index];
-                        ++culling_stats_.nodes_visited;
+                        ++culling_stats.nodes_visited;
                         if (below_threshold(node.bounds))
                         {
-                            culling_stats_.instances_culled += node.subtree_count;
+                            culling_stats.instances_culled += node.subtree_count;
                             continue;
                         }
                         if (node.leaf)
@@ -3705,10 +3745,10 @@ namespace hgl::ecs
                             for (uint32_t k = 0u; k < node.count; ++k)
                             {
                                 const uint32_t src = indices[node.first + k];
-                                ++culling_stats_.leaf_instance_tests;
+                                ++culling_stats.leaf_instance_tests;
                                 if (below_threshold(item_bounds[src]))
                                 {
-                                    ++culling_stats_.instances_culled;
+                                    ++culling_stats.instances_culled;
                                     continue;
                                 }
                                 compact_rows_.Add(rows[src]);
@@ -3728,17 +3768,17 @@ namespace hgl::ecs
                     {
                         const scene::render::InstanceWorldBounds bounds =
                             scene::render::ComputeWorldBounds(local_min, local_max, rows[src]);
-                        ++culling_stats_.linear_instance_tests;
+                        ++culling_stats.linear_instance_tests;
                         if (below_threshold(bounds))
                         {
-                            ++culling_stats_.instances_culled;
+                            ++culling_stats.instances_culled;
                             continue;
                         }
                         compact_rows_.Add(rows[src]);
                         compact_owner_ids_.Add(batch.GetInstanceShadowOwner(src));
                     }
                 }
-                culling_stats_.instances_submitted += static_cast<uint64_t>(compact_rows_.GetCount());
+                culling_stats.instances_submitted += static_cast<uint64_t>(compact_rows_.GetCount());
                 if (compact_rows_.IsEmpty())
                     continue;
 

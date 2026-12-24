@@ -11,6 +11,7 @@
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/ecs/support/render/MaterialBindingAdapter.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
+#include <hgl/ecs/support/instance/InstanceWorldPolicy.h>
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/math/VectorTypes.h>
 #include <hgl/render/vulkan/VkFwd.h>
@@ -83,6 +84,9 @@ namespace hgl::ecs
 
         /// 常驻 fallback 相机
         std::shared_ptr<CameraComponent> fallback_camera;
+
+        /// 世界级实例 HISM / 小物体剔除策略与统计（跨实例管线替换保持）
+        InstanceWorldPolicy instance_policy;
 
     public:
         explicit WorldRenderData(WorldRenderEnvironment *environment = nullptr,
@@ -157,6 +161,10 @@ namespace hgl::ecs
         /// 有界退休的回收泵只认它；0 = 没有凭据（此时不得回收任何延迟行）。
         uint64_t GetProvenCompletedSerial() const;
         const void *GetWorldIdentity() const { return world_identity; }
+
+        // ── 世界级实例策略 ──
+        InstanceWorldPolicy &InstancePolicy() { return instance_policy; }
+        const InstanceWorldPolicy &InstancePolicy() const { return instance_policy; }
 
         // ── 实体自定义数据行（InstanceCustomDataPool，rh7-custom-retire）──
 

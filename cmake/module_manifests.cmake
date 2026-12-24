@@ -371,6 +371,7 @@ set(ULRE_ECS_RENDER_VULKAN_HEADERS
     "inc/hgl/ecs/support/impostor/ImpostorLod.h"
     "inc/hgl/ecs/support/instance/InstanceRenderPipeline.h"
     "inc/hgl/ecs/support/instance/InstanceRenderSystem.h"
+    "inc/hgl/ecs/support/instance/InstanceWorldPolicy.h"
     "inc/hgl/ecs/support/instance/ModelBatchSystem.h"
     "inc/hgl/ecs/support/lifecycle/PipelineUseGate.h"
     "inc/hgl/ecs/support/line/DebugLineShapeManager.h"
