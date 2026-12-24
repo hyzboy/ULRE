@@ -1,4 +1,6 @@
 #include <hgl/ecs/support/material/ManagedModelTemplate.h>
+#include <hgl/ecs/support/material/ManagedMaterialRuntime.h>
+#include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
@@ -232,6 +234,47 @@ int main()
               && !table->HasBinding(board_template_id),
           "instance-material template retires through managed release");
     const uint32_t active_after_board_release = template_pool->GetActiveCount();
+
+    ::hgl::mtl::MaterialRecipe material_recipe{};
+    material_recipe.recipe_name = "TestManagedMaterialRuntime";
+    material_recipe.domain = ::hgl::mtl::MaterialDomain::UnlitSolid;
+    ManagedMaterialInput material_input{};
+    material_input.recipe = &material_recipe;
+    material_input.vertex_format = &format;
+    material_input.primitive_type = PrimitiveType::Triangles;
+    ManagedMaterialRuntime material_a;
+    const uint32_t entities_before_material = CountEntities(world);
+    Check(PrepareManagedMaterial(world, material_input, material_a)
+              == ManagedMaterialStatus::Ready && material_a.IsReady()
+              && runtime->Get(material_a.row) != nullptr
+              && runtime->Get(material_a.row)->data_index_row == 0u
+              && runtime->Get(material_a.row)->cached_effective_recipe.recipe_name
+                     == material_recipe.recipe_name
+              && CountEntities(world) == entities_before_material,
+          "managed material prepares a shared runtime row without a seed entity");
+    ManagedMaterialRuntime material_b;
+    Check(PrepareManagedMaterial(world, material_input, material_b)
+              == ManagedMaterialStatus::Ready && material_b.row == material_a.row
+              && runtime->GetRefCount(material_a.row) == 2u,
+          "managed material reuses the same runtime row and retains its own reference");
+    const uint32_t material_row = material_a.row;
+    ECSContext material_other_world("ManagedMaterialOtherWorld");
+    Check(!ReleaseManagedMaterial(&material_other_world, material_a)
+              && material_a.IsReady() && runtime->Get(material_row) != nullptr,
+          "managed material wrong-world release is rejected");
+    Check(ReleaseManagedMaterial(world, material_a)
+              && ReleaseManagedMaterial(world, material_b)
+              && !material_a.IsReady() && !material_b.IsReady()
+              && runtime->Get(material_row) == nullptr,
+          "managed material release returns the runtime row after the last reference");
+    ManagedMaterialInput invalid_material = material_input;
+    invalid_material.recipe = nullptr;
+    ManagedMaterialRuntime material_failed;
+    Check(PrepareManagedMaterial(world, invalid_material, material_failed)
+              == ManagedMaterialStatus::Failed && !material_failed.IsReady()
+              && CountEntities(world) == entities_before_material,
+          "invalid managed material input fails without allocation");
+
     ManagedModelPartInput invalid[2]{ parts[0], parts[1] };
     invalid[0].material.runtime_row = 0x7FFFFFFFu;
     ManagedModelTemplate failed_prepare;

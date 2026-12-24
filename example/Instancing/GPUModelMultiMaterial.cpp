@@ -17,7 +17,11 @@
 #include <hgl/ecs/support/debug/ProfOverlaySystem.h>
 #endif
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
+#include <hgl/ecs/support/material/ManagedModelTemplate.h>
+#include <hgl/ecs/support/material/ManagedMaterialRuntime.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
+#include <hgl/scene/vulkan/assets/GeometryAsset.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/ecs/support/storage/MainFrameTopologySnapshot.h>
 #include <hgl/ecs/support/storage/EntityRenderIDTable.h>
 #include <hgl/ecs/support/storage/EntityGPUTable.h>
@@ -73,19 +77,18 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     ECSContext *world = nullptr;
     GlobalSSBOBufferRegistry *registry = nullptr;
     Entity *camera_entity = nullptr;
-    Entity *seeds[3]{};
     Entity *models[3]{};
     Entity *probe = nullptr;
     Entity *line_probe = nullptr;
     Entity *ground = nullptr;
-    Entity *lit_seeds[2]{};
     Geometry *cube = nullptr;
     Geometry *sphere = nullptr;
+    GeometryHandle cube_handle{};
+    GeometryVertexFormat vertex_format;
     ::hgl::mtl::MaterialRecipe recipes[3];
     PrimitiveAsset assets[3];
     PrimitiveAsset sphere_asset;
     PrimitiveAsset line_asset;
-    PrimitiveAsset lit_assets[2];
     PrimitiveAsset ground_asset;
     ::hgl::mtl::MaterialRecipe lit_recipes[2];
     ::hgl::mtl::MaterialRecipe ground_recipe;
@@ -101,7 +104,13 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     }
 
     GlobalSSBOBinding data[3]{};
+    GlobalSSBOBinding lit_data{};
     ModelTemplatePartInput parts[3];
+    ManagedModelPartInput managed_parts[3];
+    ManagedMaterialRuntime base_materials[3];
+    ManagedMaterialRuntime lit_materials[2];
+    ManagedModelTemplate template_model;
+    ManagedModelTemplate lit_models[2];
     uint32_t template_id = 0;
     uint32_t legacy_template_id = 0, legacy_part_id = 0, legacy_texture_id = 0;
     uint32_t frame = 0;
@@ -157,9 +166,79 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         hgl::app::RequestAppExit(1);
     }
 
-    MaterialRuntimeRowID SeedRow(uint32_t index) const
+    MaterialRuntimeRowID BaseRow(uint32_t index) const
     {
-        return EntityRow(seeds[index]);
+        return base_materials[index].IsReady()
+            ? base_materials[index].row : INVALID_MATERIAL_RUNTIME_ROW_ID;
+    }
+
+    MaterialRuntimeRowID LitRow(uint32_t index) const
+    {
+        return lit_materials[index].IsReady()
+            ? lit_materials[index].row : INVALID_MATERIAL_RUNTIME_ROW_ID;
+    }
+
+    bool PrepareManagedMaterialRow(ManagedMaterialRuntime &slot,
+                                   const ::hgl::mtl::MaterialRecipe &recipe,
+                                   const GlobalSSBOBinding &binding)
+    {
+        if (slot.IsReady())
+            return true;
+        ManagedMaterialInput input{};
+        input.recipe = &recipe;
+        input.material_binding = binding;
+        input.vertex_format = &vertex_format;
+        input.primitive_type = PrimitiveType::Triangles;
+        const ManagedMaterialStatus status =
+            PrepareManagedMaterial(world, input, slot);
+        if (status == ManagedMaterialStatus::Failed)
+        {
+            Fail("managed material preparation failed");
+            return false;
+        }
+        return status == ManagedMaterialStatus::Ready;
+    }
+
+    bool EnsureManagedMaterials()
+    {
+        bool all_ready = true;
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            if (!PrepareManagedMaterialRow(base_materials[i], recipes[i], data[i]))
+            {
+                if (gmm_result.failed)
+                    return false;
+                all_ready = false;
+            }
+        }
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            if (!PrepareManagedMaterialRow(lit_materials[i], lit_recipes[i], lit_data))
+            {
+                if (gmm_result.failed)
+                    return false;
+                all_ready = false;
+            }
+        }
+        return all_ready;
+    }
+
+    bool ReleaseManagedMaterials()
+    {
+        bool released = true;
+        for (auto &material : base_materials)
+            if (material.IsReady() && !ReleaseManagedMaterial(world, material))
+            {
+                LatchFailure("managed base material release rejected");
+                released = false;
+            }
+        for (auto &material : lit_materials)
+            if (material.IsReady() && !ReleaseManagedMaterial(world, material))
+            {
+                LatchFailure("managed lit material release rejected");
+                released = false;
+            }
+        return released;
     }
 
     Entity *CreatePrimitive(const char *name, const math::Vector3f &position, PrimitiveAsset *asset)
@@ -177,18 +256,25 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         for (uint32_t p = 0; p < 3; ++p)
         {
             const uint32_t material = p == 1 ? 1u : 0u;
-            parts[p].material.runtime_row = SeedRow(material);
+            const MaterialRuntimeRowID row = BaseRow(material);
+            if (row == INVALID_MATERIAL_RUNTIME_ROW_ID)
+            {
+                Fail("base material row unavailable");
+                return false;
+            }
+            parts[p].material.runtime_row = row;
+            managed_parts[p].material.runtime_row = row;
         }
-        ModelTemplateBuildStatus status;
-        const uint32_t built = BuildMultiMaterialModelTemplate(registry, world, parts, 3u, &status);
+        const ModelTemplateBuildStatus status = PrepareManagedModelTemplate(
+            world, managed_parts, 3u, template_model);
         if (status == ModelTemplateBuildStatus::Failed)
         {
             Fail("template build failed");
             return false;
         }
-        if (!built)
+        if (status != ModelTemplateBuildStatus::Ready || !template_model.IsReady())
             return false;
-        template_id = built;
+        template_id = template_model.template_id;
         const auto *binding = world->RenderData().TemplateMaterials()->FindBinding(template_id);
         if (!binding || binding->groups.GetCount() != 2)
         {
@@ -198,7 +284,6 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         for (uint32_t n = 0; n < 3; ++n)
         {
             const uint32_t i = reverse_creation ? 2u - n : n;
-            world->Spatial().SetEntityVisible(seeds[i]->GetEntityID(), false);
             models[i] = world->CreateEntity<Entity>("MultiMaterialModel");
             auto transform = world->Spatial().GetTransform(world->Spatial().CreateTransform(models[i]->GetEntityID(), Mobility::Static));
             transform.SetLocalPosition({ModelX(i), 0.0f, 0.5f});
@@ -210,16 +295,14 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 return false;
             }
         }
-        for (auto *seed : lit_seeds)
-            world->Spatial().SetEntityVisible(seed->GetEntityID(), false);
         if (phase == 0u && selfcheck && !core_only)
         {
             ReplaceWithLit(0u);
             if (gmm_result.failed)
                 return false;
             models[2]->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(template_id);
-            const auto *row = world->RenderData().RuntimeMaterials()->Get(EntityRow(lit_seeds[0]));
-            placeholder_hash = row->material_texture_configuration_hash;
+            const auto *row = world->RenderData().RuntimeMaterials()->Get(LitRow(0));
+            placeholder_hash = row ? row->material_texture_configuration_hash : 0u;
             if (const TextureAsset *rec0 = BorrowRecipeTexture(lit_recipes[0], 0))
             {
                 if (rec0->IsReady())
@@ -233,8 +316,10 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 Fail("streaming fixture recipe texture handle is invalid");
                 return false;
             }
-            GLogInfo(u8"[GMM] TEXTURE placeholder template=%u row=%u", lit_templates[0], EntityRow(lit_seeds[0]));
+            GLogInfo(u8"[GMM] TEXTURE placeholder template=%u row=%u", lit_templates[0], LitRow(0));
         }
+        if (selfcheck)
+            warmup = 2u;
         return true;
     }
 
@@ -248,20 +333,21 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             world->MarkTopologyChanged(TopologyChange::ModelTemplate);
             return;
         }
-        ModelTemplatePartInput replacement[3];
+        ManagedModelPartInput replacement[3];
         for (uint32_t p = 0; p < 3; ++p)
         {
-            replacement[p] = parts[p];
-            replacement[p].material.runtime_row = EntityRow(lit_seeds[index]);
+            replacement[p] = managed_parts[p];
+            replacement[p].material.runtime_row = LitRow(index);
             replacement[p].material.can_cast_shadow = true;
         }
-        ModelTemplateBuildStatus status;
-        const auto built = BuildMultiMaterialModelTemplate(registry, world, replacement, 3u, &status);
-        if (!built || status != ModelTemplateBuildStatus::Ready)
+        const ModelTemplateBuildStatus status = PrepareManagedModelTemplate(
+            world, replacement, 3u, lit_models[index]);
+        if (status != ModelTemplateBuildStatus::Ready || !lit_models[index].IsReady())
         {
             Fail("ready replacement did not publish");
             return;
         }
+        const uint32_t built = lit_models[index].template_id;
         lit_templates[index] = built;
         models[2]->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(built);
         world->MarkTopologyChanged(TopologyChange::ModelTemplate);
@@ -308,8 +394,9 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         const auto template_count = templates->GetActiveCount();
         const auto part_count = part_pool->GetActiveCount();
         const auto *binding = world->RenderData().TemplateMaterials()->FindBinding(template_id);
-        const auto refs = world->RenderData().RuntimeMaterials()->GetRefCount(SeedRow(0));
-        if (DestroyMultiMaterialModelTemplate(registry, world, template_id)
+        const auto refs = world->RenderData().RuntimeMaterials()->GetRefCount(BaseRow(0));
+        if (ReleaseManagedModelTemplate(world, template_model)
+         || !template_model.IsReady() || template_id == 0u
          || templates->IsPendingRelease(template_id)
          || world->RenderData().TemplateMaterials()->FindBinding(template_id) != binding)
         {
@@ -345,7 +432,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             return;
         if (failed || status != ModelTemplateBuildStatus::Failed
          || templates->GetActiveCount() != template_count || part_pool->GetActiveCount() != part_count
-         || world->RenderData().RuntimeMaterials()->GetRefCount(SeedRow(0)) != refs
+         || world->RenderData().RuntimeMaterials()->GetRefCount(BaseRow(0)) != refs
          || world->RenderData().TemplateMaterials()->FindBinding(template_id) != binding
          || models[2]->GetComponent<GPUModelRefComponent>()->GetTemplateID() != template_id)
         {
@@ -361,7 +448,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         const auto *source_part = source ? registry->GetTypedRow<ssbo::ModelPartRow>(
             ::hgl::scene::GlobalSSBOType::ModelPartPool, source->part_offset) : nullptr;
-        const auto *lit_row = world->RenderData().RuntimeMaterials()->Get(EntityRow(lit_seeds[0]));
+        const auto *lit_row = world->RenderData().RuntimeMaterials()->Get(LitRow(0));
         if (!source || !source_part || !lit_row || !lit_row->material_texture_configuration.IsValid())
         {
             Fail("legacy material fixture source unavailable");
@@ -429,16 +516,17 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             Fail("template retirement source row unavailable");
             return;
         }
-        retired_id = template_id;
+        const uint32_t retiring_id = template_id;
+        retired_id = retiring_id;
         retired_first = row->part_offset;
         for (auto *&model : models)
         {
             world->DestroyEntity(model->GetEntityID());
             model = nullptr;
         }
-        if (!DestroyMultiMaterialModelTemplate(registry, world, template_id)
-         || world->RenderData().TemplateMaterials()->FindBinding(template_id)
-         || !registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool)->IsPendingRelease(template_id))
+        if (!ReleaseManagedModelTemplate(world, template_model)
+         || world->RenderData().TemplateMaterials()->FindBinding(retiring_id)
+         || !registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool)->IsPendingRelease(retiring_id))
         {
             Fail("template retirement did not detach and defer GPU rows");
             return;
@@ -471,7 +559,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         baseline_templates = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool)->GetActiveCount() - 1u;
         baseline_parts = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool)->GetActiveCount() - 3u;
         for (uint32_t i = 0; i < 3; ++i)
-            baseline_refs[i] = world->RenderData().RuntimeMaterials()->GetRefCount(SeedRow(i)) - (i < 2u ? 1u : 0u);
+            baseline_refs[i] = world->RenderData().RuntimeMaterials()->GetRefCount(BaseRow(i)) - (i < 2u ? 1u : 0u);
         phase = 17u;
         RetireInstances();
     }
@@ -498,7 +586,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             return;
         }
         for (uint32_t i = 0; i < 3; ++i)
-            if (world->RenderData().RuntimeMaterials()->GetRefCount(SeedRow(i)) != baseline_refs[i])
+            if (world->RenderData().RuntimeMaterials()->GetRefCount(BaseRow(i)) != baseline_refs[i])
             {
                 Fail("shared runtime material references leaked");
                 return;
@@ -594,7 +682,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         uint32_t legacy_pair_count = 0;
         uint32_t line_bucket_count = 0;
         uint32_t topology_bucket_counts[4]{};
-        const auto lit_row_id = phase == 12u ? EntityRow(lit_seeds[1]) : EntityRow(lit_seeds[0]);
+        const auto lit_row_id = phase == 12u ? LitRow(1) : LitRow(0);
         const auto *lit_row = world->RenderData().RuntimeMaterials()->Get(lit_row_id);
         for (uint32_t b = 0; b < batches; ++b)
         {
@@ -686,14 +774,14 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             const auto *binding = world->RenderData().TemplateMaterials()->FindBinding(legacy_template_id);
             const auto *row = world->RenderData().RuntimeMaterials()->Get(EntityRow(probe));
             const auto *line_ref = line_probe ? line_probe->GetComponent<GPUModelRefComponent>() : nullptr;
-            const auto *seed_ref = seeds[0]->GetComponent<GPUModelRefComponent>();
+            const auto *probe_ref = probe ? probe->GetComponent<GPUModelRefComponent>() : nullptr;
             const auto *line_binding = line_ref
                 ? world->RenderData().TemplateMaterials()->FindBinding(line_ref->GetTemplateID()) : nullptr;
             ok &= binding && !binding->owns_gpu_rows && !binding->uses_instance_material
                && row && row->data_index_row == data[0].data_index
                && legacy_texture_id != 0u && legacy_pair_count == 1u
                && batches == 4u && line_bucket_count == 1u
-               && line_ref && seed_ref && line_ref->GetTemplateID() != seed_ref->GetTemplateID()
+               && line_ref && probe_ref && line_ref->GetTemplateID() != probe_ref->GetTemplateID()
                && line_binding && line_binding->groups.GetCount() == 1
                && line_binding->groups[0].primitive_type == PrimitiveType::Lines;
         }
@@ -1010,14 +1098,15 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         {
             c->SetTemplateBinding(template_id);
             world->Spatial().SetEntityVisible(ground->GetEntityID(), false);
-            for (auto &id : lit_templates)
+            for (uint32_t i = 0u; i < 2u; ++i)
             {
-                if (!DestroyMultiMaterialModelTemplate(registry, world, id))
+                if (lit_models[i].IsReady()
+                 && !ReleaseManagedModelTemplate(world, lit_models[i]))
                 {
                     Fail("replacement template retirement rejected");
                     return;
                 }
-                id = 0u;
+                lit_templates[i] = 0u;
             }
             InstallLegacyPartMaterialFixture();
             if (gmm_result.failed)
@@ -1053,11 +1142,12 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (phase == 17)
         {
             c->SetTemplateBinding(template_id);
-            if (!DestroyMultiMaterialModelTemplate(registry, world, lit_templates[0]))
+            if (!ReleaseManagedModelTemplate(world, lit_models[0]))
             {
                 Fail("shadow template retirement rejected");
                 return;
             }
+            lit_templates[0] = 0u;
             world->Spatial().SetEntityVisible(ground->GetEntityID(), false);
             BeginLifecycle();
             if (gmm_result.failed)
@@ -1178,11 +1268,16 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         shadow_config.c0_dynamic_overlay = false;
         shadow_config.bias_world = 0.01f;
         if (!shadows->EnableMainLightShadow(shadow_config, 512u)) return false;
-        GeometryVertexFormat format{{VertexSemantic::Position, VF_V3F}, {VertexSemantic::Normal, VF_V3F},
-                                    {VertexSemantic::TexCoord, VF_V2F}};
-        cube = GetGeometry("geo:builtin:cube", &format);
-        sphere = GetGeometry("geo:builtin:sphere_64", &format);
-        if (!cube || !sphere) return false;
+        vertex_format = GeometryVertexFormat{{VertexSemantic::Position, VF_V3F}, {VertexSemantic::Normal, VF_V3F},
+                                              {VertexSemantic::TexCoord, VF_V2F}};
+        const GeometryAsset *cube_asset = GetGeometryAsset("geo:builtin:cube", &vertex_format);
+        const GeometryAsset *sphere_geo_asset = GetGeometryAsset("geo:builtin:sphere_64", &vertex_format);
+        GeometryAssetRegistry *geometry_registry = GetGeometryAssetRegistry();
+        if (!cube_asset || !sphere_geo_asset || !geometry_registry) return false;
+        cube = cube_asset->GetGeometry();
+        sphere = sphere_geo_asset->GetGeometry();
+        cube_handle = geometry_registry->HandleOf(cube_asset);
+        if (!cube || !sphere || !cube_handle.IsValid()) return false;
         cube->EnsureMeshDrawParams(registry, GetDevice());
         sphere->EnsureMeshDrawParams(registry, GetDevice());
         const auto *solid = GetRecipe("rcp:pack(res):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.Solid");
@@ -1194,21 +1289,24 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 return false;
             recipes[i] = i == 1 ? *double_sided : *solid;
             assets[i] = PrimitiveAsset(cube, &recipes[i], PrimitiveType::Triangles);
-            seeds[i] = CreatePrimitive("MaterialPreparation", {1000.0f + float(i) * 2.0f, 0.0f, 0.0f}, &assets[i]);
-            if (!world->RenderData().GetOrCreateMaterialData(seeds[i])->SetDataResource(data[i]))
-                return false;
             parts[i].geometry = cube;
             parts[i].material.can_cast_shadow = false;
             parts[i].local_bounds = cube->GetBoundingVolumes().aabb;
             parts[i].local_matrix = glm::translate(math::Matrix4f(1.0f), math::Vector3f(PartX(i), 0.0f, 0.0f))
                                   * glm::scale(math::Matrix4f(1.0f), math::Vector3f(0.65f, 0.55f, 0.8f));
+
+            managed_parts[i].geometry_handle = cube_handle;
+            managed_parts[i].local_matrix = parts[i].local_matrix;
+            managed_parts[i].local_bounds = parts[i].local_bounds;
+            managed_parts[i].material.can_cast_shadow = false;
+            managed_parts[i].material.is_opaque = true;
+            managed_parts[i].primitive_type = PrimitiveType::Triangles;
         }
         sphere_asset = PrimitiveAsset(sphere, &recipes[2], PrimitiveType::Triangles);
         line_asset = PrimitiveAsset(cube, &recipes[0], PrimitiveType::Lines);
         probe = CreatePrimitive("DynamicPrimitive", {0.0f, 0.0f, 2.2f}, &assets[0]);
         if (!world->RenderData().GetOrCreateMaterialData(probe)->SetDataResource(data[0]))
             return false;
-        GlobalSSBOBinding lit_data;
         if (!GetMaterialDataBinding("mtldata:pack(ShaderLibrary):asset/material_data/dual_world_shadows", 0u, lit_data))
             return false;
         const char *lit_uris[]{
@@ -1222,10 +1320,6 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             if (selfcheck && !core_only)
                 if (TextureAsset *texture = BorrowRecipeTexture(lit_recipes[i], 0))
                     texture->FailAsyncLoad("GMM expected placeholder retry fixture");
-            lit_assets[i] = PrimitiveAsset(cube, &lit_recipes[i], PrimitiveType::Triangles);
-            lit_seeds[i] = CreatePrimitive("LitPreparation", {1100.0f + float(i) * 2.0f, 0.0f, 0.0f}, &lit_assets[i]);
-            if (!world->RenderData().GetOrCreateMaterialData(lit_seeds[i])->SetDataResource(lit_data))
-                return false;
         }
         const auto *ground_source = GetRecipe("rcp:pack(res):asset/recipe/Examples/Shadow/DualWorldShadows.Lit");
         if (!ground_source) return false;
@@ -1296,6 +1390,12 @@ public:
         {
             LatchFailure("world close registry pools unavailable");
             io_reason = AnsiString("registry pools unavailable");
+            return false;
+        }
+
+        if (!ReleaseManagedMaterials())
+        {
+            io_reason = AnsiString("managed material release failed");
             return false;
         }
 
@@ -1372,17 +1472,18 @@ private:
                 ClearReadbackHook();
                 return;
             }
-            if (SeedRow(0) != INVALID_MATERIAL_RUNTIME_ROW_ID
-             && SeedRow(1) != INVALID_MATERIAL_RUNTIME_ROW_ID
-             && SeedRow(2) != INVALID_MATERIAL_RUNTIME_ROW_ID
-             && EntityRow(lit_seeds[0]) != INVALID_MATERIAL_RUNTIME_ROW_ID
-             && EntityRow(lit_seeds[1]) != INVALID_MATERIAL_RUNTIME_ROW_ID)
+            if (EnsureManagedMaterials())
             {
                 if (!Publish() && gmm_result.failed)
                 {
                     ClearReadbackHook();
                     return;
                 }
+            }
+            else if (gmm_result.failed)
+            {
+                ClearReadbackHook();
+                return;
             }
         }
         if (gmm_result.failed)
