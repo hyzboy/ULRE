@@ -49,6 +49,19 @@ int main(const int argc, char **argv)
 
         if (manifest_result.passed)
         {
+            GateResult variants_result = EmitReleaseCacheVariants(cache_root);
+            std::fprintf(variants_result.passed ? stdout : stderr,
+                         "[%s] %s\n",
+                         variants_result.passed ? "PASS" : "FAIL",
+                         variants_result.name.c_str());
+            for (const auto &diag : variants_result.diagnostics)
+                std::fprintf(stderr, "  - %s\n", diag.c_str());
+            if (!variants_result.passed)
+                return 1;
+        }
+
+        if (manifest_result.passed)
+        {
             hgl::OSString cache_dir;
             if (ResolveEmittedCacheDir(cache_root, cache_dir))
                 std::fprintf(stdout, "[INFO] release cache emitted to %s\n",

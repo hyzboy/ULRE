@@ -1765,13 +1765,24 @@ namespace gate
     ///
     /// 同时断言「查不到就硬失败」：`ambient_module_name` 一变，键就变，后端必须
     /// 返回 nullptr 而不是凑一份近似产物。
+    struct ReleaseManifestExpectationCase
+    {
+        std::string name;
+        std::string domain;
+        std::string orientation;
+        std::string geometry;
+        uint64 lookup_key = 0;
+        uint64 program_digest = 0;
+        bool requires_recipe_runtime_rows = false;
+        bool requires_recipe_payload_row = false;
+    };
+
     /// 把一次烘焙的「正确答案」写成文本，供另一进程（发行形态探针）对照。
     /// 放在清单同目录下，探针只认「含 program_manifest.pmf 的那个目录」这一个路径。
     /// 字段名与 RuntimeFormProbe.cpp 的 LoadExpectation() 严格对应，改一处必须同步另一处。
     static bool WriteManifestExpectation(
         const mtl::ShaderArtifactStore &store,
-        const mtl::ResolvedMaterial &definition,
-        const mtl::ShaderProgramManifestEntry &entry)
+        const std::vector<ReleaseManifestExpectationCase> &cases)
     {
         const hgl::OSString manifest_os =
             mtl::MakeShaderProgramManifestPath(store.GetRootPath());
@@ -1779,21 +1790,24 @@ namespace gate
 
         std::ofstream out(
             manifest_path.parent_path() / "expectation.txt", std::ios::binary);
-        if (!out)
+        if (!out || cases.empty())
             return false;
 
-        const mtl::ShaderProgramKey program_key = entry.program_link.BuildKey();
-        out << "domain=" << mtl::GetMaterialDomainName(definition.domain) << "\n"
-            << "program_digest=" << program_key.GetDigest() << "\n"
-            << "lookup_key=" << entry.lookup_key << "\n"
-            << "mesh_stage_digest=" << program_key.mesh_stage_digest << "\n"
-            << "fragment_stage_digest=" << program_key.fragment_stage_digest << "\n"
-            << "mesh_spv_bytes=" << sizeof(uint32_t) * 4 << "\n"
-            << "fragment_spv_bytes=" << sizeof(uint32_t) * 4 << "\n"
-            << "requires_recipe_runtime_rows="
-            << (entry.requires_recipe_runtime_rows ? 1 : 0) << "\n"
-            << "requires_recipe_payload_row="
-            << (entry.requires_recipe_payload_row ? 1 : 0) << "\n";
+        out << "count=" << cases.size() << "\n";
+        for (size_t i = 0; i < cases.size(); ++i)
+        {
+            const ReleaseManifestExpectationCase &c = cases[i];
+            out << i << ".name=" << c.name << "\n"
+                << i << ".domain=" << c.domain << "\n"
+                << i << ".orientation=" << c.orientation << "\n"
+                << i << ".geometry=" << c.geometry << "\n"
+                << i << ".lookup_key=" << c.lookup_key << "\n"
+                << i << ".program_digest=" << c.program_digest << "\n"
+                << i << ".requires_recipe_runtime_rows="
+                << (c.requires_recipe_runtime_rows ? 1 : 0) << "\n"
+                << i << ".requires_recipe_payload_row="
+                << (c.requires_recipe_payload_row ? 1 : 0) << "\n";
+        }
         return out.good();
     }
 
@@ -2662,6 +2676,8 @@ namespace gate
     GateResult RunProgramManifestLookupCase(
         const std::filesystem::path &store_root,
         const bool keep_artifacts = false);
+    GateResult EmitReleaseCacheVariants(
+        const std::filesystem::path &store_root);
     GateResult RunProviderResourceManifestCase();
     GateResult RunResolvedMaterialRenderStateCase();
     GateResult RunResolvedStageCacheIdentityCase();

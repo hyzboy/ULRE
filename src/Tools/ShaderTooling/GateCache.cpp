@@ -1696,12 +1696,199 @@ namespace gate
             return result;
         }
 
-        // 发行形态探针要对着「已知正确值」比对，故把本次烘焙的结果固化成文本。
-        if (result.passed && !WriteManifestExpectation(
-                store, definition, entry))
-            result.diagnostics.emplace_back(
-                "failed to write manifest expectation file");
+        if (result.passed)
+        {
+            ReleaseManifestExpectationCase expectation{};
+            expectation.name = "lit-forward";
+            expectation.domain = mtl::GetMaterialDomainName(definition.domain);
+            expectation.orientation =
+                hgl::serialize::EnumNameOf(mtl::OrientationMode::World);
+            expectation.geometry = "lit";
+            expectation.lookup_key = entry.lookup_key;
+            expectation.program_digest = entry.program_link.BuildKey().GetDigest();
+            expectation.requires_recipe_runtime_rows =
+                entry.requires_recipe_runtime_rows;
+            expectation.requires_recipe_payload_row =
+                entry.requires_recipe_payload_row;
+            std::vector<ReleaseManifestExpectationCase> expectations;
+            expectations.push_back(expectation);
+            if (!WriteManifestExpectation(store, expectations))
+                result.diagnostics.emplace_back(
+                    "failed to write manifest expectation file");
+        }
 
+        result.passed = result.diagnostics.empty();
+        return result;
+    }
+
+    GateResult EmitReleaseCacheVariants(
+        const std::filesystem::path &store_root)
+    {
+        GateResult result;
+        result.name = "PM.emit-release-variants";
+
+        struct ReleaseCacheVariant
+        {
+            const char *name;
+            mtl::MaterialDomain domain;
+            mtl::OrientationMode orientation;
+            const char *geometry;
+        };
+        static const ReleaseCacheVariant kVariants[] =
+        {
+            { "lit-forward",      mtl::MaterialDomain::StandardOpaque,
+              mtl::OrientationMode::World,          "lit" },
+            { "spline-single",    mtl::MaterialDomain::StandardOpaque,
+              mtl::OrientationMode::SplineMesh,     "lit" },
+            { "spline-instanced", mtl::MaterialDomain::StandardOpaque,
+              mtl::OrientationMode::SplineInstanced, "lit" },
+            { "vertex-color",     mtl::MaterialDomain::VertexColor,
+              mtl::OrientationMode::World,          "vertex-color" },
+        };
+        static const scene::GeometryVertexFormat kLitGeometry{
+            {::hgl::render::VertexSemantic::Position, VF_V3F},
+            {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
+            {::hgl::render::VertexSemantic::Normal,   VF_V3F}
+        };
+        static const scene::GeometryVertexFormat kColorGeometry{
+            {::hgl::render::VertexSemantic::Position, VF_V3F},
+            {::hgl::render::VertexSemantic::Color,    VF_V4UN8}
+        };
+        const uint32_t fake_mesh_spv[] =
+            {mtl::ShaderArtifactSPVMagic, 0x4101u, 0x4102u, 0x4103u};
+        const uint32_t fake_fragment_spv[] =
+            {mtl::ShaderArtifactSPVMagic, 0x4201u, 0x4202u, 0x4203u};
+
+        mtl::ShaderArtifactStore store(
+            hgl::OSString(store_root.wstring().c_str()),
+            mtl::ShaderCacheMode::BuildIfMissing);
+        std::error_code erase_ec;
+        std::filesystem::remove(
+            std::filesystem::path(mtl::MakeShaderProgramManifestPath(
+                store.GetRootPath()).c_str()), erase_ec);
+
+        mtl::ShaderProgramBuildBackend *previous_backend =
+            mtl::GetShaderProgramBuildBackend();
+        mtl::SetShaderProgramBuildBackend(nullptr);
+        if (!mtl::EnsureShaderProgramManifestBackend(&store))
+        {
+            result.diagnostics.emplace_back(
+                "release variant manifest backend installation failed");
+            mtl::SetShaderProgramBuildBackend(previous_backend);
+            return result;
+        }
+
+        std::vector<ReleaseManifestExpectationCase> expectations;
+        for (const ReleaseCacheVariant &variant : kVariants)
+        {
+            mtl::MaterialRecipe recipe{};
+            recipe.domain = variant.domain;
+            recipe.vertex_node_config.orientation = variant.orientation;
+            mtl::NormalizeRecipe(recipe);
+
+            mtl::ResolvedMaterial definition{};
+            if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
+            {
+                result.diagnostics.emplace_back(
+                    std::string("domain definition unavailable: ") + variant.name);
+                break;
+            }
+
+            mtl::MaterialBuildRequest request{};
+            request.recipe = recipe;
+            const scene::GeometryVertexFormat *geometry =
+                std::strcmp(variant.geometry, "vertex-color") == 0
+                    ? &kColorGeometry : &kLitGeometry;
+            request.vertex_input =
+                ::hgl::scene::ProjectMaterialVertexInputFacts(geometry);
+            request.defer_finalize = true;
+            request.shader_program_purpose =
+                mtl::ShaderProgramPurpose::ForwardColor;
+            if (!mtl::SelectScenePassProfileRequest(
+                    definition, request.shader_program_purpose,
+                    request.recipe, request.render_template_request, nullptr)
+             || !mtl::AppendMaterialPassProfileRoots(
+                    definition, request.render_template_request))
+            {
+                result.diagnostics.emplace_back(
+                    std::string("render template resolution failed: ") + variant.name);
+                break;
+            }
+
+            FixedFragmentSource fixed;
+            if (!ResolveFixedFragmentSource(definition, request, fixed))
+            {
+                result.diagnostics.emplace_back(
+                    std::string("fixed fragment source unavailable: ") + variant.name
+                    + ": " + GetLastDomainShaderBuildBackendError());
+                break;
+            }
+            FixedStageInputs fixed_stage;
+            fixed_stage.fragment_source = fixed.source.c_str();
+            fixed_stage.fragment_interface_hash = fixed.interface_hash;
+            fixed_stage.fragment_options_digest = fixed.options_digest;
+            std::unique_ptr<mtl::ShaderBuildContext> baked(
+                AssembleMaterialProgram(nullptr, request, definition, nullptr, fixed_stage));
+            if (!baked || !baked->HasProgramLink() || !baked->HasProgramArtifactMetadata())
+            {
+                result.diagnostics.emplace_back(
+                    std::string("variant build failed to produce a program identity: ")
+                    + variant.name);
+                break;
+            }
+
+            const mtl::ShaderLinkSpec &link = baked->GetProgramLink();
+            const mtl::ShaderProgramArtifactMetadata metadata =
+                baked->GetProgramArtifactMetadata();
+            if (!store.SaveStageSPV(link.mesh_stage, fake_mesh_spv,
+                                    sizeof(fake_mesh_spv), 0)
+             || !store.SaveStageSPV(link.fragment_stage, fake_fragment_spv,
+                                    sizeof(fake_fragment_spv), 0)
+             || !store.SaveProgramMetadata(link, metadata))
+            {
+                result.diagnostics.emplace_back(
+                    std::string("failed to write variant artifacts: ") + variant.name);
+                break;
+            }
+
+            mtl::ShaderProgramManifestEntry entry{};
+            entry.lookup_key =
+                mtl::ComputeMaterialProgramManifestKey(definition, request, nullptr);
+            entry.program_link = link;
+            entry.requires_recipe_runtime_rows =
+                baked->RequiresRecipeRuntimeRows();
+            entry.requires_recipe_payload_row =
+                baked->RequiresRecipePayloadRow();
+            if (entry.lookup_key == 0u
+             || !mtl::RecordShaderProgramManifestEntry(&store, nullptr, entry))
+            {
+                result.diagnostics.emplace_back(
+                    std::string("manifest entry recording failed: ") + variant.name);
+                break;
+            }
+
+            ReleaseManifestExpectationCase expectation{};
+            expectation.name = variant.name;
+            expectation.domain = mtl::GetMaterialDomainName(definition.domain);
+            expectation.orientation =
+                hgl::serialize::EnumNameOf(variant.orientation);
+            expectation.geometry = variant.geometry;
+            expectation.lookup_key = entry.lookup_key;
+            expectation.program_digest = link.BuildKey().GetDigest();
+            expectation.requires_recipe_runtime_rows =
+                entry.requires_recipe_runtime_rows;
+            expectation.requires_recipe_payload_row =
+                entry.requires_recipe_payload_row;
+            expectations.push_back(expectation);
+        }
+
+        if (result.diagnostics.empty()
+         && !WriteManifestExpectation(store, expectations))
+            result.diagnostics.emplace_back(
+                "failed to write release variants expectation file");
+
+        mtl::UninstallShaderProgramManifestBackend();
+        mtl::SetShaderProgramBuildBackend(previous_backend);
         result.passed = result.diagnostics.empty();
         return result;
     }
