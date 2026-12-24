@@ -1,8 +1,22 @@
 # HGL 类型与容器命名规范
 
-本规范约束 `CMCoreType/inc/hgl/type` 与 `CMCore/inc/hgl/type` 下的容器与基础类型，
+本规范约束 `CMCoreType/inc/hgl/type` 与 `CMCore/inc/hgl/type` 下的容器、对象池、分配器与生命周期管理模板，
 并为新代码给出统一命名约定。旧的不清晰命名已在本轮重构中删除（不保留 deprecated 别名），
 新代码必须遵守本规范。
+
+---
+
+## 0. 核心原则：消除歧义
+
+一个 API 名称必须能单独回答三个问题，读者无需查看声明或调用方上下文：
+
+1. **按什么选择**（selector）——`ByKey` / `ByValue` / `ByID` / `ByPosition`。
+2. **位置属于哪个域**（position domain）——见第 3 节。
+3. **返回什么、失败如何表现**（result & failure）——见第 4 节。
+
+因此**禁止**出现裸的 `Get` / `Find` / `Delete` / `Release` / `Acquire` 这类
+既不说明选择依据、也不说明位置域的歧义名。`operator[]` 与 `begin/end` 保留为便利接口，
+但显式命名 API 才是规范接口。
 
 ---
 
@@ -17,23 +31,128 @@
 判断依据是"是否与标准库同名"：与 STL 同名者保持小写，便于与标准算法/范围 for 互操作；
 容器自有的业务语义 API 使用 PascalCase；底层内存工具函数使用 snake_case。
 
-### 易混淆命名的现行结论
+### 保留的短名（receiver 已足够明确）
 
-| 曾用名 | 现行名 | 原因 |
-|---|---|---|
-| `SetData()`（PtrArray） | `AdoptRawBuffer()` | 原语义是接管堆内存所有权，不是设置/拷贝数据 |
-| `Unlink*()`（ManagedArray） | `DetachAt()` / `DetachRange()` / `DetachByValue()` / `DetachAll()` | `Unlink` 易联想到链表；新名明确"断开所有权、不 delete" |
-| `Free()`（容器） | `ClearAndDeallocate()` | `Free` 易误解为 `free(this)`，且分不清是否连带释放容量 |
-| `Exchange(a,b)` | `Swap(a,b)` | `Exchange` 易与 `std::atomic::exchange`（换入并返回旧值）混淆 |
-| `Zero()`（PtrArray） | `ResetAll()` | 原语义是给已有元素赋 `T()`，既非清空也非按位清零 |
-| `RepeatAdd(v,n)` | `AppendCopies(v,n)` | 明确"追加 n 个相同副本"，不是"重复上次 Add 动作" |
-| `Change(k,v)`（Map 系列） | `Update(k,v)` | 明确"仅当 key 存在时更新" |
-| `Queue::GetArray()` | 已删除 | 双缓冲队列只暴露写段，极易被当成整条队列 |
-
+`Clear` `ClearAndDeallocate` `Reserve` `Swap` `Add` `Update` `begin/end` `size/empty`
+——这些名称在具体容器上不会产生第二种解释。
 
 ---
 
-## 2. 容器尺寸与容量
+## 2. 选择器（Selector）
+
+| 后缀 | 含义 | 示例 |
+|---|---|---|
+| `ByKey` | 以映射键选择 | `TryAcquireValueByKey` `ReleaseValueByKey` `ReleaseReferenceByKey` |
+| `ByValue` | 以元素值选择 | `FindPositionByValue` `ContainsValue` `DeleteElementsByValue` `FindIteratorByValue` `FindIDByValue` |
+| `ByValuePointer` | 以元素裸指针选择 | `GetRefCountByValuePointer` `ReleaseReferenceByValuePointer` |
+| `ByID` | 以稳定身份选择 | `GetStringPointerByID` `WriteValueByID` `IsIDActive` `GetObjectRefByID` |
+| `ByArrayPos` / `AtPosition` | 以逻辑下标选择 | `GetStringAtPosition` `DeleteElementAtPosition` `InsertElementAtPosition` `SwapElementPositions` |
+
+规则：
+
+- **同一容器内若存在两种以上选择方式，每个都必须在名称里写明**，不得靠重载区分。
+- 返回容器**内部指针**时名称必须含 `Pointer`；返回快照/副本时用 `Snapshot`。
+- 批量版本用复数：`WriteValuesByIDArray`、`GetValuePointersByIDArray`、`DeleteElementsByValue`。
+
+---
+
+## 3. 位置域（Position domain）
+
+三个域互不等价，**禁止用其中一个域的词去命名另一个域**：
+
+| 域 | 术语 | 含义 | 稳定性 |
+|---|---|---|---|
+| 逻辑位置 | `Position` / `ArrayPos` | 容器当前的元素顺序下标 | 插入/删除后失效 |
+| 物理槽位 | `StorageSlot` | 可被复用的底层存储位置 | 复用后内容改变 |
+| 稳定身份 | `ID` | 跨操作不变的身份标识 | 在对象存活期内稳定 |
+
+举例：`IndexedList` 的逻辑位置与物理存储槽位必须分别命名；
+`MonotonicIDList` 的 ID 与存储位置必须分别命名。
+
+---
+
+## 4. 结果形态与失败契约
+
+| 形态 | 命名 | 失败表现 |
+|---|---|---|
+| 布尔 + 输出参数 | `Try...` | 返回 `false`，输出参数不写入 |
+| 指针/引用 | 名称含 `Pointer` / `Ref` | 返回 `nullptr` |
+| 位置 | 名称含 `Position` | 返回 `-1` |
+| 迭代器 | 名称含 `Iterator` | 返回 `end()` |
+| 计数 | 名称含 `Count` | 返回 `0` |
+
+```cpp
+// 布尔 + 输出
+if (!to_res.TryAcquireValueByKey(cp, to)) { ... }   // 失败时 to 不变
+// 位置
+const int pos = names.FindPositionByValue(OS_TEXT("Bad"));   // 找不到返回 -1
+// 指针
+V *obj = mgr.FindObjectPointerByKey(key);   // 找不到返回 nullptr
+```
+
+`Try...` 只用于**可能失败且不抛异常**的接口；必定成功的访问不需要 `Try` 前缀。
+
+---
+
+## 5. 所有权与生命周期动词
+
+| 动词 | 语义 |
+|---|---|
+| `Add...` / `Create...` | 容器接管所有权（新增） |
+| `Adopt...` | 接管外部缓冲区的所有权 |
+| `Acquire...` | 从池/注册表**取出**并交给调用方，池不再持有 |
+| `Release...` | 把对象**归还**给池/注册表 |
+| `Borrow...` | 借用，不转移所有权（如 `BorrowWeakPtrByID`） |
+| `Detach...` | 断开所有权并交出裸指针，调用方负责 `delete` |
+| `Delete...` | 销毁并从容器移除 |
+| `...KeepingValues` | 释放 ID 但保留数据（`ReleaseAllActiveIDsKeepingValues`） |
+
+显式「全量」形式：`DeleteAllObjects` `DeleteAllZeroRefCountObjects` `ReleaseAllActiveIDs`
+`ClearAllIDs` `ClearAllAndDeallocate` `ReleaseAllBlockRanges`。
+
+---
+
+## 6. 分配器 vs 分配结果
+
+`Allocator`（分配器对象）与 `Allocation`（一次分配的结果句柄）必须在名称上区分：
+
+| 旧名 | 新名 | 说明 |
+|---|---|---|
+| `Init` | `Initialize` | 与构造函数语义区分 |
+| `Acquire` | `AcquireRange` | 明确取得的是一段连续区间 |
+| `Release` | `ReleaseRange` | 同上 |
+| `GetStats` | `GetAllocatorStats` | 明确是分配器整体统计，不是单次分配 |
+| `IsAllocated` | `IsRangeAllocated` | 明确判定对象是区间 |
+| `Reset` | `ResetAllocator` | 明确复位的是分配器状态 |
+
+块/序列池同理：`AcquireBlockRange` / `ReleaseBlockRangeAtStart` / `AcquireBlockStart` /
+`ReleaseBlockStart` / `IsBlockStartInFreeList` / `IsOwnedBlockStart`；
+`AcquireSeriesToken` / `ReleaseSeriesToken` / `IsSeriesTokenInFreeList` / `GetActiveSeriesCount`。
+
+---
+
+## 7. 已被移除的歧义旧名（禁止重新引入）
+
+| 曾用名 | 现行名 | 原因 |
+|---|---|---|
+| `Get(key,out)` / `Get(index,out)` | `TryAcquireValueByKey` / 按位置形式 | 重载无法表达选择依据 |
+| `Find(value)` | `FindPositionByValue` / `FindIteratorByValue` | 返回类型不同却同名 |
+| `Delete(value)`（集合/列表） | `DeleteElementsByValue` / `DeleteElementByValue` | 与按位置删除混淆 |
+| `Acquire()` / `Release()`（对象池） | `AcquireObject` / `ReleaseObject` | 与 ID、块、序列的 acquire 混淆 |
+| `GetID`（ConstStringSet） | `FindIDByValue` | 名字暗示分配，实际是查找 |
+| `SetData()`（PtrArray） | `AdoptRawBuffer()` | 原语义是接管堆内存所有权 |
+| `Unlink*()`（ManagedArray） | `DetachAt()` / `DetachRange()` / `DetachByValue()` / `DetachAll()` | `Unlink` 易联想到链表 |
+| `Free()`（容器） | `ClearAndDeallocate()` | 易误解为 `free(this)`，且分不清是否连带释放容量 |
+| `Exchange(a,b)` | `Swap(a,b)` | 易与 `std::atomic::exchange` 混淆 |
+| `Zero()`（PtrArray） | `ResetAll()` | 原语义是给已有元素赋 `T()` |
+| `RepeatAdd(v,n)` | `AppendCopies(v,n)` | 明确"追加 n 个相同副本" |
+| `Change(k,v)`（Map 系列） | `Update(k,v)` | 明确"仅当 key 存在时更新" |
+| `AddAndGet`（ConstStringSet） | `AddAndGetStringView` | 明确返回的是视图而非拷贝 |
+| `Queue::GetArray()` | 已删除 | 双缓冲队列只暴露写段，极易被当成整条队列 |
+
+---
+
+## 8. 容器尺寸与容量
 
 - `GetCount()` / `GetAllocCount()` 为历史 API，返回 `int`，保留不变。
 - `size()` / `empty()` 为 STL 风格别名，`size()` 返回 `size_t`。
@@ -49,7 +168,7 @@ const size_t b = a.GetTotalBytes();   // 字节数
 
 ---
 
-## 3. 删除语义
+## 9. 按位置删除语义
 
 | API | 语义 | 复杂度 | 是否保序 |
 |---|---|---|---|
@@ -63,7 +182,7 @@ const size_t b = a.GetTotalBytes();   // 字节数
 
 ---
 
-## 4. const 正确性
+## 10. const 正确性
 
 - **禁止** `const` 成员函数通过 `const_cast` 返回可写指针。
   提供 `const` / 非 `const` 两组重载：`T *GetData()` 与 `const T *GetData() const`。
@@ -72,7 +191,7 @@ const size_t b = a.GetTotalBytes();   // 字节数
 
 ---
 
-## 5. 所有权
+## 11. 所有权
 
 | 容器 | 元素要求 | 所有权 |
 |---|---|---|
@@ -87,15 +206,16 @@ const size_t b = a.GetTotalBytes();   // 字节数
 
 ---
 
-## 6. 不可变性与失效规则
+## 12. 不可变性与失效规则
 
 - `UndorderedMap`/`OrderedMap` 系列：插入、删除、rehash 都会使指针/引用/迭代器失效。
 - `ValueArray`/`PtrArray`：插入、删除、扩容都会移动元素，之前取得的指针失效。
 - `Queue`：`GetWriteArray()` 暴露写段，直接写入会绕过入队语义；只读请用 `GetUnreadSnapshot()`。
+- `ActiveIDManager` / `ActiveDataManager`：`ClearAllIDs` / `ClearAllAndDeallocate` 会作废所有已发放的 ID。
 
 ---
 
-## 7. 字节级内存操作
+## 13. 字节级内存操作
 
 - `mem_zero` / `mem_compare` / `mem_compare_ordering` 仅接受 trivially copyable 类型；
   确需绕过时显式使用 `mem_zero_unsafe` / `mem_compare_unsafe` 并注释原因。
@@ -103,11 +223,93 @@ const size_t b = a.GetTotalBytes();   // 字节数
 
 ---
 
-## 8. 新增 API 检查清单
+## 14. 关键模板现行 API 速查
 
-1. 与标准库同名者用小写，否则 PascalCase。
-2. 尺寸/字节数用 `size_t`。
-3. `const` 正确，不用 `const_cast` 逃逸。
-4. 需要保序/不保序时，明确选择 `Delete` 还是 `DeleteSwap`。
-5. 涉及所有权时，先明确"拥有 / 借用"，再选择容器。
-6. 新增行为必须附带 `CMCore/examples/datatype/collection/` 下的测试。
+### `StringList`
+`Add` · `FindPositionByValue` · `FindPositionByValueIgnoreCase` · `ContainsValue` ·
+`ContainsValueIgnoreCase` · `GetStringAtPosition` · `InsertElementAtPosition` ·
+`DeleteElementAtPosition` · `DeleteElementsByValue` · `SwapElementPositions` · `Clear`
+
+### `UnorderedSet`
+`Add` · `FindIteratorByValue` · `ContainsValue` · `DeleteElementByValue` ·
+`DeleteElementsByValue` · `Clear` · `ClearAndDeallocate` · `Enum` · `Union` ·
+`Intersect` · `Difference`
+
+### `ConstStringSet`
+`Add` · `AddAndGetStringView` · `AddRange` · `FindIDByValue` · `ContainsValue` ·
+`GetStringPointerByID` · `GetStringViewByID` · `Clear` · `Reserve`
+
+### `ActiveIDManager`
+`CreateNewIDs` · `CreateActiveIDs` · `CreateIdleIDs` · `GetIdleIDs` ·
+`GetIdleIDsOrCreateNewIDs` · `GetOneIdleID` · `ReleaseIDs` · `ReleaseAllActiveIDs` ·
+`IsIDActive` · `IsIDIdle` · `IsIDCreated` · `HasIdleID` · `GetActiveIDSnapshot` ·
+`GetIdleIDSnapshot` · `GetActiveIDSetRef` · `GetRemainingIDCapacity` ·
+`IsNearIDCapacity` · `ClearIdle` · `ClearAllIDs` · `ClearAllAndDeallocate`
+
+### `ActiveDataManager`
+`CreateActiveIDs` · `CreateIdleIDs` · `GetIdleIDs` · `GetIdleIDsOrCreateNewIDs` ·
+`ReleaseIDs` · `ReleaseAllActiveIDs` · `ReleaseAllActiveIDsKeepingValues` ·
+`WriteValueByID` · `WriteValuesByIDArray` · `WriteValuePointersByIDArray` ·
+`GetValuePointersByIDArray` · `IsIDActive` · `ClearAllAndDeallocate`
+
+### `ActiveMemoryBlockManager`
+`SetUnitSizeBytes` · `WriteUnitByID` · `WriteUnitPointersByIDArray` ·
+`WritePackedUnitsByIDArray` · `GetUnitPointersByIDArray` · `CreateActiveIDs` ·
+`CreateIdleIDs` · `GetIdleIDs` · `GetIdleIDsOrCreateNewIDs` · `ReleaseIDs` ·
+`ReleaseAllActiveIDs` · `IsIDActive` · `IsIDIdle` · `IsIDCreated`
+
+### `ActiveObjectManager`
+`GetObjectRefByID` · `GetObjectRefByIDOrCreateNew` · `IsIDActive` · `IsIDIdle` ·
+`DeleteAllActiveObjects` · `DeleteAllIdleObjects` · `GetActiveObjectCount` ·
+`GetIdleObjectCount` · `GetTotalObjectCount`
+
+### `ObjectManager.h` 族
+`AddObjectByKey` · `AddObjectWithAutoID` · `FindObjectPointerByKey` ·
+`AcquireObjectPointerByKey` · `TryGetKeyAndRefCountByValuePointer` ·
+`GetRefCountByKey` · `GetRefCountByValuePointer` · `ReleaseReferenceByKey` ·
+`ReleaseReferenceByValuePointer` · `BorrowWeakPtrByID` · `AcquireSharedPtrByID` ·
+`RemoveByID` · `RemoveBySharedPtr` · `RemoveByRawPointer` · `DeleteAllObjects` ·
+`DeleteAllZeroRefCountObjects` · `GetObjectCount`
+
+### 对象池
+- `PointerObjectPool`：`Init` · `AddIdleObject` · `AcquireObject` · `ReleaseObject` · `GetIdleCount`
+- `FixedValuePool`：`Init(max_count)` · `AcquireObject` · `ReleaseObject` · `GetRawData` · `GetSeries`
+- `RefObjectPool`：`TryAcquireValueByKey` · `AddActiveValueByKey` · `ReleaseValueByKey` ·
+  `ContainsActiveKey` · `ContainsIdleKey` · `ContainsKey` · `GetRefCount` ·
+  `GetActiveCount` · `GetIdleCount`
+- `SeriesPool`：`Init` · `InitRandomSeries` · `AcquireSeriesToken` · `ReleaseSeriesToken` ·
+  `IsSeriesTokenInFreeList` · `GetActiveSeriesCount` · `AreAllSeriesReleased` ·
+  `GetFreeCount` · `GetMaxCount` · `GetUseCount` · `GetRawData`
+
+### 分配器与内存块
+- `RangeAllocator`：`Initialize` · `ResetAllocator` · `AcquireRange` · `ReleaseRange` ·
+  `IsRangeAllocated` · `GetAllocatorStats` · `IsInitialized` · `GetCapacity` ·
+  `GetAlignment` · `GetHighWaterMark`
+- `BlockPool`：`Init` · `TryAcquireBlockAllocation` · `AcquireBlockRange` ·
+  `ReleaseBlockRangeAtStart` · `GetBlockSize` · `GetMaxCount` · `GetFreeCount`
+- `TypedBlockAllocator`：`InitFromBlockPool` · `AcquireBlockStart` · `ReleaseBlockStart` ·
+  `ReleaseAllBlockRanges` · `DetachFromBlockPool` · `IsOwnedBlockStart` ·
+  `IsBlockStartInFreeList` · `GetSlotBlockCount` · `GetBatchSlotCount` ·
+  `GetFreeSlotCount` · `GetBatchRangeCount`
+- `MemoryAllocator`：`AllocateMemory` · `FreeMemory` · `WriteBytesAtOffset` ·
+  `GetRequestedSize` · `GetAllocatedSize` · `GetAllocationUnitSize` ·
+  `SetAllocationUnitSize` · `GetMemoryPointer` · `GetMemoryPointerAtByteOffset` ·
+  `ClearRequestedSize`
+- `MemoryBlock`：`FreeMemory` · `WriteBytesAtOffset` · `WriteBytesFromBlockAtOffset` ·
+  `GetRequestedSize` · `GetAllocatedSize` · `GetMemoryPointer` ·
+  `GetMemoryPointerAtByteOffset` · `ClearRequestedSize`
+- `AccumMemoryManager`：`GetTotalAllocatedBytes` · `GetBlockCount` · `ReleaseAllBlocks`
+
+---
+
+## 15. 新增 API 检查清单
+
+1. 名称是否单独说明了**选择依据**、**位置域**和**结果形态**？
+2. 与标准库同名者用小写，否则 PascalCase。
+3. 是否存在同名重载承担不同选择依据？若有，必须拆名。
+4. 尺寸/字节数用 `size_t`。
+5. `const` 正确，不用 `const_cast` 逃逸。
+6. 需要保序/不保序时，明确选择 `Delete` 还是 `DeleteSwap`。
+7. 涉及所有权时，先明确"拥有 / 借用 / 取出 / 归还"，再选择动词。
+8. 可能失败且不抛异常的接口用 `Try...` 前缀。
+9. 新增行为必须附带 `CMCore/examples/datatype/collection/` 下的测试。
