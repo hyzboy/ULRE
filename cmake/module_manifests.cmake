@@ -844,7 +844,6 @@ set(ULRE_SHADER_COMPILER_FILES
 )
 
 set(ULRE_SHADER_MATERIAL_DATA_FILES
-    "inc/hgl/mtl/contract/WaveRibbonContract.h"
     "inc/hgl/mtl/MaterialResolver.h"
     "src/MtlData/MaterialResolver.cpp"
     "inc/hgl/mtl/VertexShaderNodeConfig.h"

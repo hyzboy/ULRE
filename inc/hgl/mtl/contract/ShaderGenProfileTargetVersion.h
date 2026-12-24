@@ -105,7 +105,10 @@ namespace hgl::mtl::contract
     // 18：法线需求改为按 purpose + 实际覆盖契约统一派生；不消费 WorldNormal
     //     的深度/阴影不再注入顶点/面法线宏或输出无关 varying，固定片元 options
     //     与装配器的阶段键/发射输入随之变化，旧代产物必须整体重烘。
-    constexpr uint32_t MATERIAL_CODEGEN_GENERATION = 19;
+    // 20：移除仅示例使用的 WaveRibbon 顶点映射、颜色 provider 和参数契约，
+    //     恢复 stream_position_vec3 自声明 Position；可用映射与模块集合变化，
+    //     旧代材质 SPV 缓存必须整体重烘。
+    constexpr uint32_t MATERIAL_CODEGEN_GENERATION = 20;
 
     // 物理设备量（vendor/device/api_version/limits/features）**不得**折进任何
     // SPV 缓存键：SPIR-V 是平台中立字节码，设备量只影响 glslang 的校验门槛，

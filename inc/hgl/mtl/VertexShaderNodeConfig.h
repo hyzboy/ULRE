@@ -34,9 +34,8 @@ namespace hgl::mtl
         NDCLift,            // 输入已是 NDC XY，直接升维（同 LiftXY_XY0 语义）
         ZeroOneToNDC,       // [0,1] → [-1,1]，再升维
         PixelToLocal,       // 像素坐标输入，直接传递（Ortho 投影前的本地坐标）
-        WaveRibbonDeform,   // 受限 WaveRibbon 顶点位置/颜色形变（仅前向颜色 pass）
 
-        ENUM_CLASS_RANGE(Passthrough3D, WaveRibbonDeform)
+        ENUM_CLASS_RANGE(Passthrough3D, PixelToLocal)
     };
 
     // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN` 登记块（见 `EnumNameOf` / `EnumParse`）。
@@ -54,8 +53,7 @@ namespace hgl::mtl
     inline constexpr uint32_t GetPositionMappingComponentCount(
         const PositionMappingMode mode) noexcept
     {
-        return (mode == PositionMappingMode::Passthrough3D
-             || mode == PositionMappingMode::WaveRibbonDeform) ? 3u : 2u;
+        return mode == PositionMappingMode::Passthrough3D ? 3u : 2u;
     }
 
 
@@ -203,7 +201,6 @@ HGL_ENUM_BEGIN(hgl::mtl::PositionMappingMode)
     HGL_ENUM_ITEM(NDCLift,       "输入已是 NDC XY，直接升维")
     HGL_ENUM_ITEM(ZeroOneToNDC,  "[0,1] 映射到 [-1,1] 后再升维")
     HGL_ENUM_ITEM(PixelToLocal,  "像素坐标直接作为本地坐标传递")
-    HGL_ENUM_ITEM(WaveRibbonDeform, "受限 WaveRibbon 位置/颜色形变（仅前向颜色）")
 HGL_ENUM_END(hgl::mtl::PositionMappingMode)
 
 HGL_ENUM_BEGIN(hgl::mtl::OrientationMode)

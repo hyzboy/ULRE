@@ -223,7 +223,7 @@ namespace gate
     //   transform_instance_sun_facing.glsl、
     //   provider/shadow/shadow_owner_sampling.glsl、
     //   provider/shadow/shadow_poisson.glsl。
-    constexpr int kGlslModuleCount = 125;
+    constexpr int kGlslModuleCount = 123;
 
     // 仓库根路径（由 CMake 注入，避免硬编码盘符）
     static std::string RepoRootPath(const char *suffix)

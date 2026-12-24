@@ -3,7 +3,6 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/mtl/VertexShaderNodeConfig.h>
-#include <hgl/mtl/contract/WaveRibbonContract.h>
 #include <hgl/util/hash/FNV1a.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -49,7 +48,6 @@ namespace hgl::mtl
             case PositionMappingMode::ZeroOneToNDC:     return "module/vertex/position_zeroone_to_ndc.glsl";
             case PositionMappingMode::PixelToLocal:     return "module/vertex/position_pixel_to_local.glsl";
             case PositionMappingMode::Passthrough3D:    return "module/vertex/position_passthrough3d.glsl";
-            case PositionMappingMode::WaveRibbonDeform: return "module/vertex/position_wave_ribbon.glsl";
             default:                                    return nullptr;   // 未映射的枚举值 = 映射缺失，调用方必须硬失败而非静默兜底
             }
         }
@@ -173,9 +171,6 @@ namespace hgl::mtl
               << cfg.orientation
               << cfg.scale
               << cfg.projection;
-
-            if (cfg.position_mapping == PositionMappingMode::WaveRibbonDeform)
-                h << contract::WAVE_RIBBON_LAYOUT_VERSION;
 
             return h;
         }

@@ -6,7 +6,6 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/StageSPVCompiler.h>
 #include<hgl/mtl/VertexNodeConfigResolver.h>
-#include<hgl/mtl/contract/WaveRibbonContract.h>
 #include<hgl/render/contracts/ShaderBufferContract.h>
 #include<hgl/mtl/GlslModuleRegistry.h>
 #include<hgl/mtl/ShaderLibraryPath.h>
@@ -138,45 +137,6 @@ namespace
         return AppendVertexModuleInclude(fallback->module_name, out_glsl);
     }
 
-    bool ValidateWaveRibbonVertexRequest(const ResolvedMaterial &definition,
-                                         const MaterialBuildRequest &request) noexcept
-    {
-        if (definition.vertex_node_config.position_mapping
-            != PositionMappingMode::WaveRibbonDeform)
-            return true;
-
-        contract::WaveRibbonProgramRequest wave{};
-        wave.vertex_config = definition.vertex_node_config;
-        wave.uses_palette_color = definition.vertex_varying.emit_vertex_color_from_palette;
-        wave.triangle_list = request.primitive_type == ::hgl::render::PrimitiveType::Triangles;
-        wave.single_record_instance = true;
-        wave.first_instance = 0u;
-        switch (request.shader_program_purpose)
-        {
-            case ShaderProgramPurpose::ForwardColor:
-                wave.pass = contract::WaveRibbonPass::ForwardColor;
-                break;
-            case ShaderProgramPurpose::DepthOnly:
-            case ShaderProgramPurpose::ShadowDepth:
-                wave.pass = contract::WaveRibbonPass::ShadowDepth;
-                break;
-            default:
-                wave.pass = contract::WaveRibbonPass::Other;
-                break;
-        }
-        if (contract::IsSupportedWaveRibbonProgram(wave))
-            return true;
-
-        MLogErrorF(MtlShaderBuild,
-                  "WaveRibbon 顶点配置只支持前向颜色三角形单体路径: domain={} mapping={} purpose={} primitive={} palette={}",
-                  definition.domain_name.c_str(),
-                  hgl::serialize::EnumNameOf(definition.vertex_node_config.position_mapping),
-                  static_cast<uint32>(request.shader_program_purpose),
-                  static_cast<uint32>(request.primitive_type),
-                  wave.uses_palette_color ? 1 : 0);
-        return false;
-    }
-
     bool BuildResolvedVertexABI(
         const ResolvedMaterial &definition,
         const MaterialBuildRequest &request,
@@ -193,8 +153,6 @@ namespace
             return false;
         }
         if (!request.vertex_input.has_format)
-            return false;
-        if (!ValidateWaveRibbonVertexRequest(definition, request))
             return false;
 
         // SSBO 顶点输入：顶点输入由下方 stream_* 模块选择完成，无 provider 图。
@@ -252,22 +210,7 @@ namespace
             // Vertex color is a universal mesh input contract. Its provider is
             // selected from authored domain facts, never inferred from the
             // flattened Color semantic mask.
-            const bool wave_ribbon_deform =
-                definition.vertex_node_config.position_mapping == PositionMappingMode::WaveRibbonDeform;
-            if (wave_ribbon_deform)
-            {
-                if (!color_attribute
-                    || color_attribute->format != MaterialVertexFormat::R32G32B32A32_SFLOAT)
-                {
-                    MLogErrorF(MtlShaderBuild,
-                              "WaveRibbon 需要 V4F 颜色流: definition={}",
-                              definition.domain_name.c_str());
-                    return false;
-                }
-                if (!AppendVertexModuleInclude("stream_color_wave_ribbon", out_vertex_input_glsl))
-                    return false;
-            }
-            else if (definition.vertex_varying.emit_vertex_color_from_palette)
+            if (definition.vertex_varying.emit_vertex_color_from_palette)
             {
                 if (!color_attribute || color_attribute->format != MaterialVertexFormat::R8_UINT)
                 {
