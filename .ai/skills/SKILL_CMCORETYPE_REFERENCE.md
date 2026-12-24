@@ -1031,7 +1031,7 @@ CMCoreType/inc/hgl/
 │   ├── MipmapUtil.h        # GetMipLevel
 │   ├── ObjectUtil.h        # allocate_raw_memory, construct_at...
 │   ├── Str.*.h             # 字符串函数（已在主文档覆盖）
-│   ├── StdByteBuffer.h     # ByteWriter/ByteReader（内部使用STL）
+│   ├── StdByteBuffer.h     # ByteWriter/ByteReader（ValueArray<uint8_t> + 非拥有 ByteStringView）
 │   ├── TypeLimits.h        # numeric_max, numeric_min...
 │   ├── _Object.h           # _Object基类, GetMemberFuncPointer
 ```
