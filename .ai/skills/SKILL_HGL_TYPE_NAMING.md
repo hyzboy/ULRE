@@ -302,7 +302,18 @@ const size_t b = a.GetTotalBytes();   // 字节数
 
 ---
 
-## 15. 新增 API 检查清单
+## 15. 其它模板命名更正与边界（校验后结论）
+
+以下是对 `type` 目录下非容器模板做二次校验后的更正，后续改造必须以此为准：
+
+- **字符串搜索位置域**：`String::FindChars` 是按字面序列搜索**子串**，不是任意字符集合；`FindChar(pos, ch)` 返回相对 `pos` 的偏移；`FindString(str, start)` 返回相对字符串开头的全局位置。名称必须区分这三种语义，不得把 `FindChars` 改名为 `FindPositionOfAnyChar`。
+- **`Smart.h` 边界**：`CMCore/inc/hgl/type/Smart.h` 的 `get` / `use_count` / `lock` 与 STL 智能指针接口对应，按第 1 节三档规则保留小写，不纳入 PascalCase 化；`Discard` 在 `AutoDelete` / `AutoDeleteArray` / `AutoDeleteObjectArray` / `AutoFree` 中语义各不相同，须逐类审查而非统一替换。
+- **副作用与失败契约**：`Gradient::Get(T&,const P&)` 空表时不写输出；`BitsArray::FlipBitAt(int)` 会推进游标到指定位并返回翻转后的位值（不是操作是否成功）；`VersionData::GetNewestVersionData(T&,uint32 had_version)` 在 `had_version == cur_version` 时直接返回当前版本、不写输出参数。重命名前先决定是否修改这些契约，禁止以 `Try...` 掩盖 void/无输出行为。
+- **语义已核实**：`ArrayItemProcessCallback::Equal` 实为赋值/拷贝回调；`ArrayRearrangeHelper::AddField(int64 count)` 是元素数量、`Rearrange(new_array,old_array,index)` 的 `index` 是 field range 排列顺序；`BitsArray::MapData` 是非拥有外部映射；`SplitString::isSeparator` 返回连续分隔符长度；`Size2::Width/Height/Area` 仅属风格一致性。
+- **排除项**：`Str.*` 底层 C 风格工具、`AlignUtil.h` / `BitOperations.h` / `CompareUtil.h` / `MemoryAlloc.h` / `MemoryUtil.h` / `ObjectUtil.h` / `EnumUtil.h` / `TypeLimits.h` / `CharType.h` / `StrChar.h` / `TypeInfo.h` / `Inherit.h`、`KeyValue.h` / `Pair.h` / `Extent.h` / `_Object.h` / `ArrayWriter.h` / `StdString.h` 不纳入本轮严格 PascalCase 改名。
+- **影响面度量**：直接 include `String.h` 的文件数为 343、直接 include `Smart.h` 的文件数为 144；影响估算按直接 include 计数，不得按文件名子串计数。
+
+## 16. 新增 API 检查清单
 
 1. 名称是否单独说明了**选择依据**、**位置域**和**结果形态**？
 2. 与标准库同名者用小写，否则 PascalCase。
