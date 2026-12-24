@@ -178,7 +178,7 @@ namespace hgl::scene
             if (GpuUploadTask *task = Find(task_id))
                 return task->state;
 
-            if (completed_task_ids.Contains(task_id))
+            if (completed_task_ids.ContainsValue(task_id))
                 return UploadTaskState::Completed;
 
             return UploadTaskState::Cancelled;

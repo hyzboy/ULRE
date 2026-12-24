@@ -79,7 +79,7 @@ bool StaticMesh::AttachGeometry(Geometry *geometry)
 void StaticMesh::DetachGeometry(Geometry *geometry)
 {
     if(!geometry) return;
-    geometry_set.Delete(geometry);
+    geometry_set.DeleteElementByValue(geometry);
 }
 
 void StaticMesh::UpdatePrimitives()

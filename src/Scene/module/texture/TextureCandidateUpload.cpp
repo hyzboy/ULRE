@@ -288,7 +288,7 @@ uint64_t TextureManager::BeginTextureCandidateUpload(::hgl::vulkan::Texture2DArr
         return 0;
     }
 
-    if(!texture_set.Contains(target))
+    if(!texture_set.ContainsValue(target))
     {
         MLogErrorF(SceneModule,"[TextureCandidate] 拒绝：目标纹理不由本管理器持有");
         return 0;
@@ -477,7 +477,7 @@ TextureCandidateSubmitOutcome TextureManager::SubmitTextureCandidateUpload(const
         return TextureCandidateSubmitOutcome::DeterministicNotSubmitted;
     };
 
-    if(!texture_set.Contains(upload->target))
+    if(!texture_set.ContainsValue(upload->target))
         return discard_before_submit("target-retired-before-submit");
 
     if(upload->target->GetUniqueID() != upload->core.GetTargetUniqueID())
@@ -828,7 +828,7 @@ TextureCandidatePublishOutcome TextureManager::TryPublishCandidateUpload(Texture
         ReleaseCandidateUploadData(upload,true,reason);
     };
 
-    if(!upload.target || !texture_set.Contains(upload.target))
+    if(!upload.target || !texture_set.ContainsValue(upload.target))
     {
         discard_completed("target-retired-before-publish");
         return fail(TextureCandidatePublishOutcome::TargetInvalid,"target-retired-before-publish");

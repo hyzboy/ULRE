@@ -211,7 +211,7 @@ namespace hgl::scene
         if(out_reason) *out_reason = "ok";
         if(!target || !pixels || bytes == 0u)
             return fail("invalid-register-argument");
-        if(!texture_set.Contains(target))
+        if(!texture_set.ContainsValue(target))
             return fail("target-not-owned");
         if(FindProgramTextureArray(target))
             return fail("already-registered");

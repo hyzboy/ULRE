@@ -32,7 +32,7 @@ namespace hgl::scene
         // 删除所有没有位图的字符
         for(const u32char cp : not_bitmap_chars)
         {
-            chars_sets.Delete(cp);
+            chars_sets.DeleteElementByValue(cp);
         }
 
         // 构建临时数组用于Stats
@@ -82,7 +82,7 @@ namespace hgl::scene
             tile_data->BeginCommit();
             for(const u32char cp:chars_sets)
             {
-                if(!not_bitmap_chars.Contains(cp))
+                if(!not_bitmap_chars.ContainsValue(cp))
                 if(!to_res.Get(cp,to))
                 {
                     bmp=source->GetCharBitmap(cp);

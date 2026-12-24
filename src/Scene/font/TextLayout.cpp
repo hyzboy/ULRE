@@ -567,7 +567,7 @@ namespace hgl::scene::layout
             // 清除下一步要用的字符合集
             for(auto ch : chars_sets)
             {
-                clear_chars_sets.Delete(ch);
+                clear_chars_sets.DeleteElementByValue(ch);
             }
 
             if(clear_chars_sets.GetCount()>0)                       //可以彻底清除的字符

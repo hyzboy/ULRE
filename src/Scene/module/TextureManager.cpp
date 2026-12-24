@@ -1130,7 +1130,7 @@ const ::hgl::vulkan::TextureID TextureManager::Add(::hgl::vulkan::Texture *tex)
     if(tex->GetOwner()!=this)
         return(-2);
 
-    if(texture_set.Contains(tex))
+    if(texture_set.ContainsValue(tex))
         return tex->GetID();
 
     // 本体身份必须在**任何发布动作之前**建立：无法登记 ⇒ 这张纹理永远无法被用途
@@ -1173,13 +1173,13 @@ void TextureManager::Release(::hgl::vulkan::Texture *tex)
     if(!tex)
         return;
 
-    if(!texture_set.Contains(tex))
+    if(!texture_set.ContainsValue(tex))
         return;
 
     if(::hgl::vulkan::Texture2DArray *array = dynamic_cast<::hgl::vulkan::Texture2DArray *>(tex))
         ReleaseProgramTextureArray(array);
 
-    texture_set.Delete(tex);
+    texture_set.DeleteElementByValue(tex);
     texture_by_id.RemoveByValue(tex);          ///<从ID映射删除
     for (auto &cache : texture_by_filename)
         cache.RemoveByValue(tex);
@@ -1224,7 +1224,7 @@ bool TextureManager::DestroyOwnedTexture(::hgl::vulkan::Texture *tex)
 {
     // 只受理本管理器在册的纹理：外部自建/已注销的指针一律拒绝，交给调用方按
     // 原行为处理，避免这里对着野指针做退休。
-    if(!tex||!texture_set.Contains(tex))
+    if(!tex||!texture_set.ContainsValue(tex))
         return(false);
 
     Destory(tex);
@@ -1233,7 +1233,7 @@ bool TextureManager::DestroyOwnedTexture(::hgl::vulkan::Texture *tex)
 
 bool TextureManager::DestroyOwnedTextureOnShutdown(::hgl::vulkan::Texture *tex)
 {
-    if(!tex||!texture_set.Contains(tex))
+    if(!tex||!texture_set.ContainsValue(tex))
         return(false);
 
     // T-3：关闭期唯一合法依据是「设备静默已证明」。没有该事实就不得物理销毁
@@ -1265,7 +1265,7 @@ bool TextureManager::DestroyOwnedTextureOnShutdown(::hgl::vulkan::Texture *tex)
 
 bool TextureManager::DiscardUnpublishedTexture(::hgl::vulkan::Texture *tex)
 {
-    if(!tex||!texture_set.Contains(tex))
+    if(!tex||!texture_set.ContainsValue(tex))
         return(false);
 
     // 已登记 filename 缓存 ⇒ 已对业务层发布：必须走句柄退休，不能在这里砸掉。
@@ -1313,7 +1313,7 @@ bool TextureManager::RegisterTextureFilename(const OSString &filename,::hgl::vul
 
     // 只登记本管理器名下的纹理：否则 Release(tex) 的 RemoveByValue 清不掉这条映射，
     // 会留下指向已销毁纹理的悬垂条目。
-    if(!texture_set.Contains(texture))
+    if(!texture_set.ContainsValue(texture))
         return(false);
 
     ::hgl::vulkan::Texture *existing=nullptr;
@@ -1349,7 +1349,7 @@ bool TextureManager::RegisterCubeTextureFilename(const OSString &filename,::hgl:
         return(false);
     }
 
-    if(!texture_set.Contains(texture))
+    if(!texture_set.ContainsValue(texture))
         return(false);
 
     ::hgl::vulkan::Texture *existing=nullptr;
