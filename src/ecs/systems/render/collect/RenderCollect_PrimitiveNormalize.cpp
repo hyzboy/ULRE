@@ -133,6 +133,26 @@ namespace hgl::ecs
         {
             if (auto *binding = mat_table ? mat_table->FindBinding(template_id) : nullptr)
             {
+                if (binding->uses_instance_material && ref && !ref->IsAutomaticallyNormalized()
+                 && !entity->GetComponent<GPUInstancedModelBatchComponent>())
+                {
+                    MaterialRuntimeSlot &host_slot =
+                        world->RenderData().GetOrCreateMaterialRuntimeSlot(entity->GetEntityID());
+                    if (!EnsureForwardProgram(entity, host_slot))
+                        return false;
+                    auto *runtime = GetRuntimeTable(world);
+                    const MaterialRuntimeRow *host_row =
+                        runtime ? runtime->Get(host_slot.row) : nullptr;
+                    if (!host_row)
+                        return false;
+                    if (host_slot.runtime_dirty || !host_slot.valid
+                     || host_slot.last_materialize_epoch != materialization.Epoch())
+                    {
+                        if (!MaterializeRecipeRowsForPrimitive(entity, host_slot))
+                            return false;
+                        host_slot.valid = true;
+                    }
+                }
                 auto *runtime = GetRuntimeTable(world);
                 for (int g = 0; g < binding->groups.GetCount(); ++g)
                 {

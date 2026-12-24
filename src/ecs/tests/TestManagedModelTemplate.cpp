@@ -185,13 +185,60 @@ int main()
 
     const uint32_t entities_after_release = CountEntities(world);
     const uint32_t active_after_release = template_pool->GetActiveCount();
+
+    ManagedModelPartInput board_parts[3]{};
+    for (uint32_t p = 0u; p < 3u; ++p)
+    {
+        board_parts[p] = parts[0];
+        board_parts[p].material.runtime_row = INVALID_MATERIAL_RUNTIME_ROW_ID;
+        board_parts[p].uses_instance_material = true;
+        board_parts[p].local_matrix = hgl::math::Identity4f;
+        board_parts[p].local_matrix[3][0] = static_cast<float>(p) * 2.0f;
+    }
+    ManagedModelTemplate board_template;
+    Check(PrepareManagedModelTemplate(world, board_parts, 3u, board_template)
+              == ModelTemplateBuildStatus::Ready && board_template.IsReady()
+              && table->HasBinding(board_template.template_id),
+          "multi-part instance-material definition prepares without runtime rows");
+    const TemplateRenderBinding *board_binding = board_template.IsReady()
+        ? table->FindBinding(board_template.template_id) : nullptr;
+    Check(board_binding && board_binding->uses_instance_material
+          && board_binding->groups.GetCount() == 1
+          && board_binding->groups[0].runtime_row == INVALID_MATERIAL_RUNTIME_ROW_ID
+          && board_binding->groups[0].slot_geometry.GetCount() == 1
+          && board_binding->groups[0].slot_count.GetCount() == 1
+          && board_binding->groups[0].slot_count[0] == 3u
+          && board_binding->owned_part_rows.IsEmpty(),
+          "instance-material binding groups three parts on one geometry bucket");
+    bool board_parts_use_host_material = board_template.IsReady();
+    if (board_parts_use_host_material)
+    {
+        const auto *board_row = registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+            GlobalSSBOType::ModelTemplatePool, board_template.template_id);
+        board_parts_use_host_material = board_row && board_row->part_count == 3u;
+        for (uint32_t p = 0u; board_parts_use_host_material && p < 3u; ++p)
+        {
+            const auto *part_row = registry->GetTypedRow<scene::ssbo::ModelPartRow>(
+                GlobalSSBOType::ModelPartPool, board_row->part_offset + p);
+            board_parts_use_host_material = part_row
+                && (part_row->part_flags & scene::ssbo::kModelPartFlagHasMaterial) == 0u
+                && part_row->material_id == 0u && part_row->texture_id == 0u;
+        }
+    }
+    Check(board_parts_use_host_material,
+          "instance-material parts leave material binding to the host entity");
+    const uint32_t board_template_id = board_template.template_id;
+    Check(ReleaseManagedModelTemplate(world, board_template)
+              && !table->HasBinding(board_template_id),
+          "instance-material template retires through managed release");
+    const uint32_t active_after_board_release = template_pool->GetActiveCount();
     ManagedModelPartInput invalid[2]{ parts[0], parts[1] };
     invalid[0].material.runtime_row = 0x7FFFFFFFu;
     ManagedModelTemplate failed_prepare;
     Check(PrepareManagedModelTemplate(world, invalid, 2u, failed_prepare)
               == ModelTemplateBuildStatus::Failed
               && !failed_prepare.IsReady() && !failed_prepare.handle.IsValid()
-              && template_pool->GetActiveCount() == active_after_release
+              && template_pool->GetActiveCount() == active_after_board_release
               && table->GetCount() == 0u
               && CountEntities(world) == entities_after_release,
           "dead material row fails without partial allocation");
@@ -201,7 +248,7 @@ int main()
     Check(PrepareManagedModelTemplate(world, bad_handle, 2u, failed_prepare)
               == ModelTemplateBuildStatus::Failed
               && !failed_prepare.IsReady()
-              && template_pool->GetActiveCount() == active_after_release
+              && template_pool->GetActiveCount() == active_after_board_release
               && table->GetCount() == 0u
               && CountEntities(world) == entities_after_release,
           "invalid geometry identity fails before allocation");

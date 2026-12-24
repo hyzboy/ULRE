@@ -96,7 +96,8 @@ namespace hgl::ecs
                                             ECSContext *context,
                                             const ModelTemplatePartInput *parts,
                                             const uint32_t part_count,
-                                            ModelTemplateBuildStatus *status)
+                                            ModelTemplateBuildStatus *status,
+                                            const bool uses_instance_material)
     {
         using scene::ssbo::ModelTemplateRow;
         using scene::ssbo::ModelPartRow;
@@ -136,15 +137,17 @@ namespace hgl::ecs
             if (input.geometry && input.geometry->GetPublishedGeometryID() == 0u)
                 input.geometry->EnsureMeshDrawParams(
                     registry, context->Environment().GetGPUDevice());
-            const auto *row = runtime_table->Get(input.material.runtime_row);
-            if (input.material.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID && !row)
+            const auto *row = uses_instance_material
+                ? nullptr : runtime_table->Get(input.material.runtime_row);
+            if (!uses_instance_material
+                && input.material.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID && !row)
             {
                 MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Dead material row: part={} row={}",
                           p, input.material.runtime_row);
                 return kInvalidModelTemplateID;
             }
             if (!input.geometry || input.geometry->GetPublishedGeometryID() == 0u
-             || !row || row->data_index_row == uint32_t(-1))
+             || (!uses_instance_material && (!row || row->data_index_row == uint32_t(-1))))
             {
                 if (status)
                     *status = ModelTemplateBuildStatus::Pending;
@@ -189,10 +192,11 @@ namespace hgl::ecs
                 scene::Geometry *geo = input.geometry;
                 const MultiMaterialPartInput &part_input = input.material;
 
-                uint32_t mat_id = part_input.material_id;
-                uint32_t tex_id = part_input.texture_id;
+                uint32_t mat_id = uses_instance_material ? 0u : part_input.material_id;
+                uint32_t tex_id = uses_instance_material ? 0u : part_input.texture_id;
 
-                if (part_input.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID && runtime_table)
+                if (!uses_instance_material
+                    && part_input.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID && runtime_table)
                 {
                     const MaterialRuntimeRow *r_row = runtime_table->Get(part_input.runtime_row);
                     if (r_row)
@@ -216,6 +220,11 @@ namespace hgl::ecs
                     if (grp.vertex_format->GetVertexInputHash()
                         != geo->GetGeometryVertexFormat().GetVertexInputHash())
                         continue;
+                    if (uses_instance_material)
+                    {
+                        group_idx = static_cast<uint32_t>(g);
+                        break;
+                    }
                     if (part_input.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID)
                     {
                         if (grp.runtime_row == part_input.runtime_row)
@@ -226,10 +235,18 @@ namespace hgl::ecs
                     }
                 }
 
+                if (uses_instance_material && groups.GetCount() >= 1
+                    && (groups[0].primitive_type != input.primitive_type
+                     || groups[0].vertex_format->GetVertexInputHash()
+                        != geo->GetGeometryVertexFormat().GetVertexInputHash()))
+                {
+                    MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Instance-material template requires one geometry layout and topology");
+                    return kInvalidModelTemplateID;
+                }
                 if (group_idx == static_cast<uint32_t>(groups.GetCount()))
                 {
                     InternalGroupInfo new_grp;
-                    new_grp.runtime_row = part_input.runtime_row;
+                    new_grp.runtime_row = uses_instance_material ? INVALID_MATERIAL_RUNTIME_ROW_ID : part_input.runtime_row;
                     new_grp.casts_shadow = part_input.can_cast_shadow;
                     new_grp.vertex_format = &geo->GetGeometryVertexFormat();
                     new_grp.primitive_type = input.primitive_type;
@@ -324,7 +341,7 @@ namespace hgl::ecs
             row.shading_group = info.group_index;
             row.bucket_slot = info.bucket_slot;
 
-            row.part_flags = scene::ssbo::kModelPartFlagHasMaterial;
+            row.part_flags = uses_instance_material ? 0u : scene::ssbo::kModelPartFlagHasMaterial;
             if (info.geometry_id != 0u && info.can_cast_shadow)
                 row.part_flags |= scene::ssbo::kModelPartFlagCanCastShadow;
             if (info.is_opaque)
@@ -347,7 +364,8 @@ namespace hgl::ecs
         trow.part_offset = part_first;
         trow.part_count = part_count;
         trow.part_bucket_count = total_bucket_count;
-        trow.shading_group_count = static_cast<uint32_t>(groups.GetCount() > 0 ? groups.GetCount() : 1);
+        trow.shading_group_count = uses_instance_material
+            ? 1u : static_cast<uint32_t>(groups.GetCount() > 0 ? groups.GetCount() : 1);
 
         if (any_bounds)
         {
@@ -371,6 +389,7 @@ namespace hgl::ecs
         // 创建时捕获权威代际身份（Acquire 刚发出本行），不是事后按行号猜测。
         binding.template_handle = registry->GetModelTemplateHandle(template_id);
         binding.owns_gpu_rows = true;
+        binding.uses_instance_material = uses_instance_material;
 
         for (int g = 0; g < groups.GetCount(); ++g)
         {
@@ -386,7 +405,7 @@ namespace hgl::ecs
 
             binding.groups.Add(gdesc);
 
-            if (grp.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID)
+            if (!uses_instance_material && grp.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID)
             {
                 if (!binding.owned_part_rows.Contains(grp.runtime_row))
                     binding.owned_part_rows.Add(grp.runtime_row);

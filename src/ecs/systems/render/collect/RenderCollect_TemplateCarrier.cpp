@@ -62,8 +62,13 @@ namespace hgl::ecs
         const uint32_t pass_index = shadow_pass ? 1u : 0u;
 
         const bool auto_normalized = model_ref && model_ref->IsAutomaticallyNormalized();
-        const MaterialRuntimeSlot *instance_slot = auto_normalized
-            ? world->RenderData().GetMaterialRuntimeSlot(entity_id) : nullptr;
+        // A managed instance-material template on a plain model carrier takes its
+        // material runtime row from the host entity instead of the binding group.
+        const bool host_instance_material = binding->uses_instance_material
+            && !auto_normalized && !model_batch;
+        const MaterialRuntimeSlot *instance_slot =
+            (auto_normalized || host_instance_material)
+                ? world->RenderData().GetMaterialRuntimeSlot(entity_id) : nullptr;
         MaterialRuntimeRowID active_row_id = INVALID_MATERIAL_RUNTIME_ROW_ID;
         if (auto_normalized)
         {
@@ -72,6 +77,11 @@ namespace hgl::ecs
         }
         else if (model_batch && model_batch->material_runtime_row != 0xFFFFFFFFu)
             active_row_id = model_batch->material_runtime_row;
+        else if (host_instance_material)
+        {
+            if (instance_slot && instance_slot->valid)
+                active_row_id = instance_slot->row;
+        }
         else
             active_row_id = binding->groups[0].runtime_row;
 
@@ -102,6 +112,7 @@ namespace hgl::ecs
                 continue;
 
             const MaterialRuntimeRowID row_id = (auto_normalized
+                || host_instance_material
                 || (model_batch && model_batch->material_runtime_row != 0xFFFFFFFFu))
                 ? active_row_id : grp_desc.runtime_row;
             const MaterialRuntimeRow *row = runtime_table ? runtime_table->Get(row_id) : nullptr;

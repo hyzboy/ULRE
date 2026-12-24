@@ -20,6 +20,9 @@ namespace hgl::ecs
         hgl::math::AABB local_bounds;
         MultiMaterialPartInput material{};
         hgl::render::PrimitiveType primitive_type = hgl::render::PrimitiveType::Triangles;
+        /// true: one layout/topology group whose material facts come from the host entity.
+        /// false: explicit material runtime rows carried by the template groups.
+        bool uses_instance_material = false;
     };
 
     /// Value-only prepared template identity. The owning world context performs

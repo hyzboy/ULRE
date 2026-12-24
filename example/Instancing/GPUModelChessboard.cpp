@@ -34,6 +34,9 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/vulkan/assets/ModelAsset.h>
 #include<hgl/scene/vulkan/assets/ModelTemplateManager.h>
+#include<hgl/scene/vulkan/assets/GeometryAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include<hgl/ecs/support/material/ManagedModelTemplate.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
@@ -157,12 +160,15 @@ private:
 
     // 共享几何 / 材质（模板部件与实体代表图元用**同一个** PrimitiveAsset）
     Geometry *                 cube_geometry = nullptr;
+    GeometryHandle             cube_handle{};
+    ManagedModelTemplate       board_template{};
     PrimitiveAsset             cube_asset{};
     ::hgl::mtl::MaterialRecipe board_recipe{};
     scene::GlobalSSBOBinding   base_row{};
 
     // GPU 模板与受管共享色行号（Init 期注册，收尾归还）
     uint32_t template_id    = 0;
+    hgl::ValueArray<EntityID> board_entities;
     uint32_t custom_light   = 0;   ///< 受管共享基础色行号（≠0，行 0 是哨兵）
     uint32_t custom_dark    = 0;
 
@@ -320,8 +326,14 @@ private:
             return false;
 
         const GeometryVertexFormat geometry_vertex_format = CreateCubeGeometryVertexFormat();
-        cube_geometry = GetGeometry("geo:builtin:cube", &geometry_vertex_format);
-        if (!cube_geometry)
+        GeometryAssetRegistry * geometry_registry = GetGeometryAssetRegistry();
+        GeometryAsset * cube_asset = geometry_registry
+            ? geometry_registry->GetOrLoadURI(OS_TEXT("geo:builtin:cube"), &geometry_vertex_format)
+            : nullptr;
+        cube_geometry = cube_asset ? cube_asset->GetGeometry() : nullptr;
+        cube_handle = geometry_registry && cube_asset
+            ? geometry_registry->HandleOf(cube_asset) : GeometryHandle{};
+        if (!cube_geometry || !cube_handle.IsValid())
             return false;
 
         // 池行必须就位：剔除与绘制都按 geometry_id 索引 MeshDrawParams 行
@@ -344,50 +356,36 @@ private:
      */
     bool RegisterBoardTemplate()
     {
-        auto * ssbo_registry = GetManager<GlobalSSBOBufferRegistry>();
-        if (!ssbo_registry)
+        if (!cube_handle.IsValid())
             return false;
 
-        ModelAssetContent content;
-
-        // 1 个图元资产（单位立方体 + 棋盘配方），3 个节点各引用它一次 ⇒ 3 个部件行
-        content.assets.emplace_back(cube_geometry, &board_recipe, PrimitiveType::Triangles);
-
+        ManagedModelPartInput parts[PART_COUNT]{};
         for (size_t p = 0; p < PART_COUNT; ++p)
         {
-            StaticMeshNode node;
-            node.name        = kParts[p].name;
-            node.parentIndex = -1;
-            node.hasTRS      = false;
-
-            // 部件 local_matrix = 平移 ∘ 缩放（列主序：先缩后移）
-            node.localMatrix = glm::translate(glm::mat4(1.0f),
-                                              glm::vec3(kParts[p].translation.x,
-                                                        kParts[p].translation.y,
-                                                        kParts[p].translation.z));
-            node.localMatrix = glm::scale(node.localMatrix,
-                                          glm::vec3(kParts[p].scale.x,
-                                                    kParts[p].scale.y,
-                                                    kParts[p].scale.z));
-            node.worldMatrix = node.localMatrix;   // 无父链 ⇒ 世界 = 局部
-
-            // 部件包围盒在**节点自身局部空间**（单位立方体 ±0.5），
-            // 展开侧再用 L2W × local_matrix 变换测试。
-            node.nodeBounds.SetFromAABB(math::Vector3f(-0.5f, -0.5f, -0.5f),
-                                        math::Vector3f( 0.5f,  0.5f,  0.5f));
-            node.boundsValid = true;
-
-            node.primitiveIndices.push_back(0);
-            content.nodes.push_back(node);
-            content.root_nodes.push_back(static_cast<int32_t>(p));
+            ManagedModelPartInput &part = parts[p];
+            part.geometry_handle = cube_handle;
+            part.local_matrix = glm::translate(glm::mat4(1.0f),
+                                                glm::vec3(kParts[p].translation.x,
+                                                          kParts[p].translation.y,
+                                                          kParts[p].translation.z));
+            part.local_matrix = glm::scale(part.local_matrix,
+                                           glm::vec3(kParts[p].scale.x,
+                                                     kParts[p].scale.y,
+                                                     kParts[p].scale.z));
+            part.local_bounds = math::AABB(math::Vector3f(-0.5f, -0.5f, -0.5f),
+                                           math::Vector3f(1.0f, 1.0f, 1.0f));
+            part.primitive_type = PrimitiveType::Triangles;
+            part.uses_instance_material = true;
         }
 
-        template_id = ModelTemplateManager::RegisterModelTemplate(ssbo_registry, content);
-        if (template_id == 0)
+        const ModelTemplateBuildStatus status =
+            PrepareManagedModelTemplate(ecs_context, parts, PART_COUNT, board_template);
+        if (status != ModelTemplateBuildStatus::Ready || !board_template.IsReady())
         {
-            printf("[ERROR] RegisterBoardTemplate: 模板注册失败\n");
+            printf("[ERROR] RegisterBoardTemplate: 受管模板准备失败 status=%d\n", static_cast<int>(status));
             return false;
         }
+        template_id = board_template.template_id;
 
         // 两份共享基础色交由世界受管行持有（不再手工 Acquire/Write 裸池行）；
         // 实体只引用解析后的行号，卸载/清理时由世界按提交凭据归还。
@@ -402,6 +400,9 @@ private:
                 ecs_context->RenderData().ReleaseSharedCustomColor(custom_dark);
             custom_light = 0u;
             custom_dark  = 0u;
+            if (!ReleaseManagedModelTemplate(ecs_context, board_template))
+                printf("[ERROR] RegisterBoardTemplate: 模板回滚失败\n");
+            template_id = 0u;
             printf("[ERROR] RegisterBoardTemplate: 自定义数据行发号失败\n");
             return false;
         }
@@ -462,6 +463,7 @@ private:
             auto * ref = e->AddComponent<GPUModelRefComponent>();
             ref->SetTemplateBinding(template_id);
             ref->custom_data_index = ((col + row) & 1u) ? custom_dark : custom_light;
+            board_entities.Add(e->GetEntityID());
         }
 
         printf("[GPUModelChessboard] %u 个棋盘（%ux%u 方阵；模板 1 份 × 部件 %zu；浮动实体 %zu 个）\n",
@@ -547,6 +549,12 @@ public:
         // 世界受管共享色行随本对象收尾归还；cube_geometry 由 GeometryAssetRegistry 持有，此处不再 delete。
         if (ecs_context)
         {
+            for (int i = 0; i < board_entities.GetCount(); ++i)
+                ecs_context->DestroyEntity(board_entities[i]);
+            board_entities.Clear();
+            if (board_template.IsReady()
+                && !ReleaseManagedModelTemplate(ecs_context, board_template))
+                GLogWarning(u8"[GPUModelChessboard] 受管模板退出释放未受理，责任保留");
             if (custom_light != 0u)
             {
                 ecs_context->RenderData().ReleaseSharedCustomColor(custom_light);

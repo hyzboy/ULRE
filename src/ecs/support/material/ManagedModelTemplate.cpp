@@ -70,6 +70,11 @@ namespace hgl::ecs
             geometries.Add(asset->GetGeometry());
         }
 
+        const bool uses_instance_material = parts[0].uses_instance_material;
+        for (uint32_t p = 1u; p < part_count; ++p)
+            if (parts[p].uses_instance_material != uses_instance_material)
+                return ModelTemplateBuildStatus::Failed;
+
         hgl::ValueArray<ModelTemplatePartInput> raw_parts;
         if (!raw_parts.Reserve(static_cast<int>(part_count)))
             return ModelTemplateBuildStatus::Failed;
@@ -89,7 +94,8 @@ namespace hgl::ecs
 
         ModelTemplateBuildStatus build_status = ModelTemplateBuildStatus::Failed;
         const uint32_t template_id = BuildMultiMaterialModelTemplate(
-            registry, context, raw_parts.GetData(), part_count, &build_status);
+            registry, context, raw_parts.GetData(), part_count, &build_status,
+            uses_instance_material);
         out.status = build_status;
         if (build_status != ModelTemplateBuildStatus::Ready
             || template_id == scene::ssbo::kInvalidModelTemplateID)

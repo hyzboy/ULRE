@@ -76,11 +76,14 @@ namespace hgl::ecs
     };
 
     /// Publishes nothing until all required geometry and runtime rows are ready.
+    /// uses_instance_material skips runtime-row requirements and publishes one
+    /// geometry/topology group whose material facts are resolved from host entities.
     uint32_t BuildMultiMaterialModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                             ECSContext *context,
                                             const ModelTemplatePartInput *parts,
                                             uint32_t part_count,
-                                            ModelTemplateBuildStatus *status = nullptr);
+                                            ModelTemplateBuildStatus *status = nullptr,
+                                            bool uses_instance_material = false);
 
     /**
      * @brief 构建并注册一个包含多材质绑定的 GPU 模型模板。
