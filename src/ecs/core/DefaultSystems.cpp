@@ -19,8 +19,6 @@
 #include <hgl/ecs/support/instance/InstanceRenderSystem.h>
 #include <hgl/ecs/support/instance/ModelBatchSystem.h>
 #include <hgl/ecs/support/impostor/ImpostorComponentSystem.h>
-#include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
-#include <hgl/ecs/support/dynamic/DynamicMeshRenderSystem.h>
 #include <hgl/ecs/support/particle/ParticleRenderPipeline.h>
 #include <hgl/ecs/support/particle/ParticleRenderSystem.h>
 #include <hgl/type/Smart.h>
@@ -226,16 +224,8 @@ namespace hgl::ecs
         EnsureSystem<ecs::InstanceBuildSystem>(ctx);
         EnsureSystem<ecs::InstanceRenderSystem>(ctx);
 
-        // 独立动态网格最小路径：只有显式发布动态网格时才分配 GPU 资源。
-        if (!ctx->PipelineRegistry().Get(ecs::DynamicMeshRenderPipeline::kName))
-        {
-            AutoDelete<ecs::DynamicMeshRenderPipeline> pipeline(new ecs::DynamicMeshRenderPipeline(ctx));
-            ctx->PipelineRegistry().Register(ecs::DynamicMeshRenderPipeline::kName, pipeline.Finish());
-        }
-        EnsureSystem<ecs::DynamicMeshBuildSystem>(ctx);
-        EnsureSystem<ecs::DynamicMeshRenderSystem>(ctx);
-
         // GPU 粒子发射器路径随 ParticleEmitter 组件按需安装（Particle 系统组）。
+        // 动态网格路径随 DynamicMeshComponent 挂载按需安装（DynamicMesh 系统组）。
 
         // Debug/Editor 专用线框形状：无 Entity/Component，世界级管理器 + 两薄代理系统；
         // 不设 RenderElementType（不挂组件驱动组，始终启用），空集零 GPU 初始化。

@@ -587,6 +587,8 @@ namespace
                     return false;
 
                 EnsureCoreEcsSystems(world, target);
+                if (!EnsureSystemGroupSystems(world, SystemGroupID::DynamicMesh, target))
+                    return false;
                 Entity *camera_entity = world->CreateEntity<Entity>("F7Camera");
                 camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
                 pipeline = dynamic_cast<DynamicMeshRenderPipeline *>(

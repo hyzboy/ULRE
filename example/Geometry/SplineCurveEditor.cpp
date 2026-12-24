@@ -19,13 +19,13 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/components/DynamicMeshComponent.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
-#include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/components/SplineMeshComponent.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
@@ -220,13 +220,13 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
 
     ECSContext *world = nullptr;
     SplineMeshRenderPipeline *spline_pipeline = nullptr;
-    DynamicMeshRenderPipeline *dynamic_pipeline = nullptr;
     TransformGizmoSystem *gizmo_system = nullptr;
     CameraComponent *camera = nullptr;
 
     RoadSource road_source;
     SplineMeshComponent *road_component = nullptr;
-    uint32_t overlay_mesh_id = 0u;
+    Entity *overlay_entity = nullptr;
+    DynamicMeshComponent *overlay_component = nullptr;
 
     Entity *control_point_entities[kControlPointCount]{};
     math::Vector3f control_points[kControlPointCount]{};
@@ -776,8 +776,11 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
         if(!spline_pipeline)
             return false;
 
-        overlay_mesh_id = dynamic_pipeline ? dynamic_pipeline->CreateMesh("SplineControlOverlay") : 0u;
-        return overlay_mesh_id != 0u;
+        overlay_entity = world->CreateEntity<Entity>("SplineControlOverlay");
+        overlay_component = overlay_entity
+            ? overlay_entity->AddComponent<DynamicMeshComponent>()
+            : nullptr;
+        return overlay_component != nullptr;
     }
 
     bool CreateControlPoints()
@@ -886,7 +889,7 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
 
     void PublishOverlay()
     {
-        if(!dynamic_pipeline || overlay_mesh_id == 0u || !camera)
+        if(!overlay_component || !camera)
             return;
 
         const math::Vector3f camera_pos = camera->position;
@@ -929,12 +932,10 @@ class SplineCurveEditorApp final : public ulre_example::ExampleAppBase
                 AppendDiamond(vertices, indices, control_points[i], radius, 1.0f, 0.54f, 0.18f);
         }
 
-        DynamicMeshData data;
-        const DynamicMeshStatus status = data.Set(vertices.GetData(),
-                                                  static_cast<uint32_t>(vertices.GetCount()),
-                                                  indices.GetData(),
-                                                  static_cast<uint32_t>(indices.GetCount()));
-        if(status != DynamicMeshStatus::Ok || !dynamic_pipeline->Publish(overlay_mesh_id, data))
+        const DynamicMeshStatus status = overlay_component->Set(
+            vertices.GetData(), static_cast<uint32_t>(vertices.GetCount()),
+            indices.GetData(), static_cast<uint32_t>(indices.GetCount()));
+        if(status != DynamicMeshStatus::Ok)
             GLogError(u8"[SCE] 控制点/引导线发布失败 status=%s", GetDynamicMeshStatusName(status));
     }
 
@@ -972,19 +973,18 @@ public:
         light_system->SetMainLightColor(Color4f(1.0f, 0.94f, 0.86f, 1.0f));
         light_system->SetMainLightIntensity(3.0f);
 
-        if(!EnsureSystemGroupSystems(world, SystemGroupID::SplineMesh, GetActiveRenderTarget()))
+        if(!EnsureSystemGroupSystems(world, SystemGroupID::SplineMesh, GetActiveRenderTarget())
+        || !EnsureSystemGroupSystems(world, SystemGroupID::DynamicMesh, GetActiveRenderTarget()))
         {
-            GLogError(u8"[SCE] SplineMesh 系统组安装失败");
+            GLogError(u8"[SCE] SplineMesh/DynamicMesh 系统组安装失败");
             return false;
         }
 
         spline_pipeline = dynamic_cast<SplineMeshRenderPipeline *>(
             world->PipelineRegistry().Get(SplineMeshRenderPipeline::kName));
-        dynamic_pipeline = dynamic_cast<DynamicMeshRenderPipeline *>(
-            world->PipelineRegistry().Get(DynamicMeshRenderPipeline::kName));
-        if(!spline_pipeline || !dynamic_pipeline)
+        if(!spline_pipeline)
         {
-            GLogError(u8"[SCE] SplineMesh/DynamicMesh 管线未注册");
+            GLogError(u8"[SCE] SplineMesh 管线未注册");
             return false;
         }
 

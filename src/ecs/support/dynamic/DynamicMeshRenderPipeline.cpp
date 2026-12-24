@@ -101,36 +101,6 @@ namespace hgl::ecs
             MLogErrorF(ECSRender,"[DynamicMeshRenderPipeline] destructor: GPU completion not proven; resources retained");
     }
 
-    uint32_t DynamicMeshRenderPipeline::CreateMesh(const AnsiString &name)
-    {
-        if(next_id_ == 0u || next_id_ == UINT32_MAX)
-            return 0u;
-
-        Record *record = records_.Create();
-        if(!record)
-            return 0u;
-
-        record->id = next_id_++;
-        record->name = name.IsEmpty() ? AnsiString("DynamicMesh") : name;
-        EnsureMountRetirePumpActivity();
-        return record->id;
-    }
-
-    DynamicMeshRenderPipeline::Record *DynamicMeshRenderPipeline::FindRecord(const uint32_t id) const
-    {
-        if(id == 0u)
-            return nullptr;
-
-        for(int i = 0; i < records_.GetCount(); ++i)
-        {
-            Record *record = records_[i];
-            if(record && record->id == id)
-                return record;
-        }
-
-        return nullptr;
-    }
-
     DynamicMeshRenderPipeline::MountRecord *DynamicMeshRenderPipeline::FindMountRecord(const ComponentRow::Identity &identity) const
     {
         if(!identity.IsValid())
@@ -174,9 +144,9 @@ namespace hgl::ecs
     {
         if(!retire_pump_activity_held_ || !context_)
             return;
-        // Legacy manual records need the group to run Build; deferred retirement needs
-        // it to pump completion evidence even when the last component was removed.
-        if(!records_.IsEmpty() || !retired_.IsEmpty())
+        // Deferred retirement needs the group to pump completion evidence even when
+        // the last component was removed.
+        if(!retired_.IsEmpty())
             return;
 
         const SystemGroupKey group = ToSystemGroupKey(SystemGroupID::DynamicMesh);
@@ -433,8 +403,7 @@ namespace hgl::ecs
         }
 
         for(int i = 0; i < retired_.GetCount(); ++i)
-            if(retired_[i] && retired_[i]->owner_record_id == 0u
-             && retired_[i]->mount_generation == record->identity.generation)
+            if(retired_[i] && retired_[i]->mount_generation == record->identity.generation)
                 ++out.retirement_pending;
 
         return true;
@@ -453,138 +422,6 @@ namespace hgl::ecs
               || record->last_failure == DynamicMeshMountFailure::NoInitialVersion))
                 record->retry_waiting = false;
         }
-    }
-
-    bool DynamicMeshRenderPipeline::Publish(const uint32_t id, const DynamicMeshData &data)
-    {
-        Record *record = FindRecord(id);
-        if(!record || !record->active)
-            return false;
-
-        const DynamicMeshStatus status = DynamicMeshData::Validate(
-            data.GetVertices(), data.GetVertexCount(), data.GetIndices(), data.GetIndexCount());
-
-        if(status != DynamicMeshStatus::Ok)
-        {
-            record->last_status = status;
-            return false;
-        }
-
-        record->cpu = data;
-        ++record->revision;
-        record->dirty = true;
-        record->last_status = DynamicMeshStatus::Ok;
-        return true;
-    }
-
-    bool DynamicMeshRenderPipeline::PublishMerged(const uint32_t id,
-                                                  const DynamicMeshPart *parts,
-                                                  const uint32_t part_count)
-    {
-        Record *record = FindRecord(id);
-        if(!record || !record->active)
-            return false;
-
-        DynamicMeshData data;
-        const DynamicMeshStatus status = data.Merge(parts, part_count);
-        if(status != DynamicMeshStatus::Ok)
-        {
-            record->last_status = status;
-            return false;
-        }
-
-        record->cpu = data;
-        ++record->revision;
-        record->dirty = true;
-        record->last_status = DynamicMeshStatus::Ok;
-        return true;
-    }
-
-    bool DynamicMeshRenderPipeline::RemoveMesh(const uint32_t id)
-    {
-        Record *record = FindRecord(id);
-        if(!record || !record->active)
-            return false;
-
-        record->active = false;
-        record->retiring = true;
-        record->dirty = false;
-        record->drawable = false;
-        record->culled = false;
-
-        if(record->current)
-        {
-            ScheduleVersionRetirement(record->current);
-            record->current = nullptr;
-        }
-
-        record->draw_vertex_count = 0u;
-        record->draw_index_count = 0u;
-        record->draw_groups = 0u;
-        record->published_bounds.Clear();
-
-        ReapRetiredRecords();
-        return true;
-    }
-
-    bool DynamicMeshRenderPipeline::GetStats(const uint32_t id, DynamicMeshStats &out) const
-    {
-        const Record *record = FindRecord(id);
-        if(!record)
-            return false;
-
-        out = DynamicMeshStats{};
-        out.exists = true;
-        out.active = record->active;
-        out.dirty = record->dirty;
-        out.drawable = record->active && record->current && record->drawable;
-        out.culled = record->culled;
-        out.last_sync_ok = record->last_sync_ok;
-        out.last_status = record->last_status;
-        out.revision = static_cast<uint32_t>(record->revision);
-        out.published_revision = static_cast<uint32_t>(record->published_revision);
-        out.cpu_vertex_count = record->cpu.GetVertexCount();
-        out.cpu_index_count = record->cpu.GetIndexCount();
-
-        if(record->current)
-        {
-            out.gpu_vertex_capacity = record->current->vertex_capacity;
-            out.gpu_index_capacity = record->current->index_capacity;
-            out.draw_vertex_count = record->draw_vertex_count;
-            out.draw_index_count = record->draw_index_count;
-            out.draw_groups = record->draw_groups;
-            out.bounds = record->current->bounds;
-        }
-        else
-        {
-            out.bounds = record->published_bounds;
-        }
-
-        for(int i = 0; i < retired_.GetCount(); ++i)
-            if(retired_[i] && retired_[i]->owner_record_id == record->id)
-                ++out.retirement_pending;
-
-        return true;
-    }
-
-    bool DynamicMeshRenderPipeline::GetPresentationFacts(
-        const uint32_t id, presentation::FamilyPresentationFacts &out) const
-    {
-        const Record *record = FindRecord(id);
-        if(!record)
-            return false;
-
-        out = presentation::FamilyPresentationFacts{};
-        out.family = presentation::PresentationFamily::DynamicMesh;
-        out.stable_id = record->id;
-        out.pass_slot = RenderPassSlot::Main;
-        out.pass_route = RenderPassRoute::Color;
-        out.sort_depth = record->id;
-        out.revision = record->revision;
-        out.item_count = record->active ? record->draw_groups : 0u;
-        out.visible = record->active;
-        out.drawable = record->active && record->current && record->drawable;
-        return true;
     }
 
     bool DynamicMeshRenderPipeline::GetPresentationFacts(
@@ -613,16 +450,6 @@ namespace hgl::ecs
         ValueArray<presentation::FamilyPresentationFacts> &out) const
     {
         out.Clear();
-        for(int i = 0; i < records_.GetCount(); ++i)
-        {
-            const Record *record = records_[i];
-            if(!record)
-                continue;
-
-            presentation::FamilyPresentationFacts fact{};
-            if(GetPresentationFacts(record->id, fact))
-                out.Add(fact);
-        }
         for(int i = 0; i < mount_records_.GetCount(); ++i)
         {
             const MountRecord *record = mount_records_[i];
@@ -638,7 +465,7 @@ namespace hgl::ecs
     void DynamicMeshRenderPipeline::GetPipelineStats(DynamicMeshPipelineStats &out) const
     {
         out = DynamicMeshPipelineStats{};
-        out.record_count = static_cast<uint32_t>(records_.GetCount());
+        out.record_count = static_cast<uint32_t>(mount_records_.GetCount());
         out.pending_retirement = static_cast<uint32_t>(retired_.GetCount());
         out.owned_rows = static_cast<uint32_t>(owned_rows_.GetCount());
         out.free_rows = static_cast<uint32_t>(free_rows_.GetCount());
@@ -646,17 +473,6 @@ namespace hgl::ecs
         out.version_buffer_creations = version_buffer_creations_;
         out.version_buffer_reuses = version_buffer_reuses_;
 
-        for(int i = 0; i < records_.GetCount(); ++i)
-        {
-            const Record *record = records_[i];
-            if(!record)
-                continue;
-            if(record->active)
-                ++out.active_records;
-            if(record->current)
-                ++out.live_versions;
-        }
-        out.record_count += static_cast<uint32_t>(mount_records_.GetCount());
         for(int i = 0; i < mount_records_.GetCount(); ++i)
         {
             const MountRecord *record = mount_records_[i];
@@ -1321,8 +1137,7 @@ namespace hgl::ecs
             + pooled_task_buffers_.GetCount());
     }
 
-    bool DynamicMeshRenderPipeline::CreateVersion(const uint32_t record_id,
-                                                  const AnsiString &name,
+    bool DynamicMeshRenderPipeline::CreateVersion(const AnsiString &name,
                                                   const DynamicMeshData &data,
                                                   const uint64_t revision,
                                                   Version *&out_version)
@@ -1359,7 +1174,6 @@ namespace hgl::ecs
             return false;
 
         Version version{};
-        version.owner_record_id = record_id;
         version.vertex_capacity = vcap;
         version.index_capacity = icap;
         version.vertex_count = vc;
@@ -1651,101 +1465,11 @@ namespace hgl::ecs
             ++geometry_resource_epoch_;
             if(geometry_resource_epoch_ == 0u)
                 geometry_resource_epoch_ = 1u;
-
-            ReapRetiredRecords();
         }
         if(retired_.IsEmpty())
             ReleaseMountRetirePumpActivity();
         if (frame_telemetry_enabled_)
             frame_telemetry_.retire_backlog = static_cast<uint32_t>(retired_.GetCount());
-    }
-
-    void DynamicMeshRenderPipeline::ReapRetiredRecords()
-    {
-        for(int i = records_.GetCount() - 1; i >= 0; --i)
-        {
-            Record *record = records_[i];
-            if(!record || record->active || record->current)
-                continue;
-
-            bool referenced = false;
-            for(int j = 0; j < retired_.GetCount(); ++j)
-            {
-                if(retired_[j] && retired_[j]->owner_record_id == record->id)
-                {
-                    referenced = true;
-                    break;
-                }
-            }
-
-            if(!referenced)
-                records_.DeleteAt(i);
-        }
-        ReleaseMountRetirePumpActivity();
-    }
-
-    bool DynamicMeshRenderPipeline::SyncRecord(Record &record)
-    {
-        if(!initialized_)
-            return false;
-
-        const DynamicMeshData &data = record.cpu;
-        const uint32_t vc = data.GetVertexCount();
-        const uint32_t ic = data.GetIndexCount();
-
-        if(ic == 0u)
-        {
-            if(record.current)
-            {
-                ScheduleVersionRetirement(record.current);
-                record.current = nullptr;
-            }
-
-            record.draw_vertex_count = 0u;
-            record.draw_index_count = 0u;
-            record.draw_groups = 0u;
-            record.drawable = false;
-            record.culled = false;
-            record.published_bounds.Clear();
-            record.published_revision = record.revision;
-            record.dirty = false;
-            record.last_sync_ok = true;
-            record.last_status = DynamicMeshStatus::Ok;
-            return true;
-        }
-
-        const uint32_t groups = (ic + kMeshGroupElements - 1u) / kMeshGroupElements;
-        if(groups == 0u || groups > kMaxDispatchGroups)
-        {
-            record.last_sync_ok = false;
-            record.last_status = DynamicMeshStatus::PartOverflow;
-            return false;
-        }
-
-        Version *candidate = nullptr;
-        if(!CreateVersion(record.id, record.name, data, record.revision, candidate))
-        {
-            record.last_sync_ok = false;
-            record.last_status = DynamicMeshStatus::NotValidated;
-            record.dirty = true;
-            return false;
-        }
-
-        if(record.current)
-            ScheduleVersionRetirement(record.current);
-
-        record.current = candidate;
-        record.draw_vertex_count = candidate->vertex_count;
-        record.draw_index_count = candidate->index_count;
-        record.draw_groups = candidate->draw_groups;
-        record.drawable = true;
-        record.culled = false;
-        record.published_bounds = candidate->bounds;
-        record.published_revision = record.revision;
-        record.dirty = false;
-        record.last_sync_ok = true;
-        record.last_status = DynamicMeshStatus::Ok;
-        return true;
     }
 
     bool DynamicMeshRenderPipeline::PrepareMountCandidate(MountRecord &record, MountGeometryCandidate &candidate)
@@ -1780,7 +1504,7 @@ namespace hgl::ecs
         }
 
         Version *version = nullptr;
-        if(!CreateVersion(0u, record.name, record.input, record.requested_revision, version))
+        if(!CreateVersion(record.name, record.input, record.requested_revision, version))
         {
             MarkMountFailure(record, DynamicMeshStatus::NotValidated,
                 record.current ? DynamicMeshMountFailure::ResourceUnavailable
@@ -1998,25 +1722,13 @@ namespace hgl::ecs
         RefreshMountVisibilityAndTransforms();
 
         bool need_gpu = false;
-        for(int i = 0; i < records_.GetCount(); ++i)
+        for(int i = 0; i < mount_records_.GetCount(); ++i)
         {
-            Record *record = records_[i];
-            if(record && record->active && record->dirty)
+            const MountRecord *record = mount_records_[i];
+            if(record && MountRecordNeedsBuild(*record))
             {
                 need_gpu = true;
                 break;
-            }
-        }
-        if(!need_gpu)
-        {
-            for(int i = 0; i < mount_records_.GetCount(); ++i)
-            {
-                const MountRecord *record = mount_records_[i];
-                if(record && MountRecordNeedsBuild(*record))
-                {
-                    need_gpu = true;
-                    break;
-                }
             }
         }
 
@@ -2025,15 +1737,6 @@ namespace hgl::ecs
 
         if(!initialized_ && !Initialize())
         {
-            for(int i = 0; i < records_.GetCount(); ++i)
-            {
-                Record *record = records_[i];
-                if(record && record->active && record->dirty)
-                {
-                    record->last_sync_ok = false;
-                    record->last_status = DynamicMeshStatus::NotValidated;
-                }
-            }
             for(int i = 0; i < mount_records_.GetCount(); ++i)
             {
                 MountRecord *record = mount_records_[i];
@@ -2054,15 +1757,6 @@ namespace hgl::ecs
         RefreshMountVisibilityAndTransforms();
 
         uint64 profile_dirty_records = 0;
-        for(int i = 0; i < records_.GetCount(); ++i)
-        {
-            Record *record = records_[i];
-            if(!record || !record->active || !record->dirty)
-                continue;
-
-            ++profile_dirty_records;
-            SyncRecord(*record);
-        }
         for(int i = 0; i < mount_records_.GetCount(); ++i)
         {
             MountRecord *record = mount_records_[i];
@@ -2138,29 +1832,6 @@ namespace hgl::ecs
                 frustum.SetMatrix(cam->vp);
                 frustum_valid = true;
             }
-        }
-
-        for(int i = 0; i < records_.GetCount(); ++i)
-        {
-            Record *record = records_[i];
-            if(!record)
-                continue;
-
-            record->culled = false;
-            if(!record->active || !record->current || !record->drawable)
-                continue;
-
-            const BoundingVolumes &bv = record->current->bounds;
-            if(frustum_valid && bv.aabb.IsValid())
-            {
-                if(frustum.SphereIn(bv.bsphere.center, bv.bsphere.radius) == math::Frustum::Scope::OUTSIDE)
-                {
-                    record->culled = true;
-                    continue;
-                }
-            }
-
-            any_candidate = true;
         }
 
         for(int i = 0; i < mount_records_.GetCount(); ++i)
@@ -2333,13 +2004,6 @@ namespace hgl::ecs
             profile_draw_groups += version->draw_groups;
         };
 
-        for(int i = 0; i < records_.GetCount(); ++i)
-        {
-            Record *record = records_[i];
-            if(!record || !record->active || !record->current || !record->drawable || record->culled)
-                continue;
-            draw_version(record->current, record->id, false, 0u, 0u);
-        }
         for(int i = 0; i < mount_records_.GetCount(); ++i)
         {
             MountRecord *record = mount_records_[i];
@@ -2416,7 +2080,6 @@ namespace hgl::ecs
             || draw_count_buffer_
             || transform_index_pool_.IsReady()
             || retire_pump_activity_held_
-            || !records_.IsEmpty()
             || !mount_records_.IsEmpty()
             || !versions_.IsEmpty()
             || !retired_.IsEmpty()
@@ -2558,7 +2221,6 @@ namespace hgl::ecs
         versions_.ClearAndDeallocate();
         retired_.Clear();
         free_rows_.Clear();
-        records_.ClearAndDeallocate();
         mount_records_.ClearAndDeallocate();
         ReleaseMountRetirePumpActivity();
         mount_before_publish_hook_ = nullptr;

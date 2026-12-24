@@ -178,6 +178,8 @@ int main(int argc, char **argv)
     if (ok)
     {
         EnsureCoreEcsSystems(world, target);
+        ok = Check(EnsureSystemGroupSystems(world, SystemGroupID::DynamicMesh, target),
+                   "dynamic mesh group install") && ok;
         Entity *ce = world->CreateEntity<Entity>("F7Camera");
         camera = ce ? world->GetOrCreateCamera(ce) : nullptr;
         pipeline = dynamic_cast<DynamicMeshRenderPipeline *>(

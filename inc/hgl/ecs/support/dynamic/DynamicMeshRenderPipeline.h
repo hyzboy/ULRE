@@ -77,28 +77,6 @@ namespace hgl::ecs
         uint32_t shared_identity_l2w_index_uses = 0u;
     };
 
-    struct DynamicMeshStats
-    {
-        bool exists = false;
-        bool active = false;
-        bool dirty = false;
-        bool drawable = false;
-        bool culled = false;
-        bool last_sync_ok = true;
-        scene::DynamicMeshStatus last_status = scene::DynamicMeshStatus::Ok;
-        uint32_t revision = 0u;
-        uint32_t published_revision = 0u;
-        uint32_t cpu_vertex_count = 0u;
-        uint32_t cpu_index_count = 0u;
-        uint32_t gpu_vertex_capacity = 0u;
-        uint32_t gpu_index_capacity = 0u;
-        uint32_t draw_vertex_count = 0u;
-        uint32_t draw_index_count = 0u;
-        uint32_t draw_groups = 0u;
-        uint64_t retirement_pending = 0u;
-        scene::BoundingVolumes bounds{};
-    };
-
     enum class DynamicMeshMountFailure : uint8_t
     {
         None = 0,
@@ -109,7 +87,7 @@ namespace hgl::ecs
 
     const char *GetDynamicMeshMountFailureName(DynamicMeshMountFailure failure) noexcept;
 
-    /// 挂载记录的完整 64 位观测；不经过旧手工 DynamicMeshStats 的 32 位视图。
+    /// 挂载记录的完整 64 位观测。
     struct DynamicMeshMountStats
     {
         bool exists = false;
@@ -144,10 +122,11 @@ namespace hgl::ecs
      * 独立的最小非 Meshlet 动态网格绘制路径。
      *
      * 首版只接受 Position(V3F)+Color(V4F) 的 uint32 索引三角形列表，使用现有
-     * tri_192 / VertexPassthrough 网格着色器与 VertexColor 材质域。顶点坐标即世界坐标，
-     * 不经过实体 Transform；不参与现有批处理缓存、GPU 剔除和阴影 pass。
+     * tri_192 / VertexPassthrough 网格着色器与 VertexColor 材质域。几何来源为
+     * DynamicMeshComponent 挂载；顶点坐标位于局部空间，经宿主 Transform 绑定绘制并参与
+     * 逐视图剔除，不参与现有批处理缓存和阴影 pass。
      *
-     * 每条记录通过单命令 IndirectCount 提交，确保 shader 的 gl_DrawID 恒为 0，
+     * 每个挂载版本通过单命令 IndirectCount 提交，确保 shader 的 gl_DrawID 恒为 0，
      * 不复用直接 DrawMeshTasks 可能残留的批次序号。
      *
      * CPU 发布只产生新快照；Build 阶段创建独立的完整 GPU 版本（VertexAttribBuffer/IBO、参数/AABB 行、
@@ -192,21 +171,7 @@ namespace hgl::ecs
         void Render(hgl::render::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
-        /// 新建一个逻辑动态网格，返回稳定 ID（从 1 开始）。创建本身不分配 GPU 资源。
-        uint32_t CreateMesh(const AnsiString &name);
-
-        /// 发布完整 CPU 快照；仅在校验通过时更新 CPU 版本，下一次 Build 同步到 GPU。
-        bool Publish(uint32_t id, const scene::DynamicMeshData &data);
-
-        /// 发布一个由多个同材质/同格式常规几何合并出的快照。
-        bool PublishMerged(uint32_t id, const scene::DynamicMeshPart *parts, uint32_t part_count);
-
-        /// 逻辑移除：立即停止绘制，GPU 资源按真实完成证据延后退休。
-        bool RemoveMesh(uint32_t id);
-
-        bool GetStats(uint32_t id, DynamicMeshStats &out) const;
-
-        /// 挂载记录的独立入口：完整身份与 64 位请求修订，不与旧手工裸 ID 记录互相寻址。
+        /// 挂载记录的独立入口：完整身份与 64 位请求修订。
         bool ObserveMountedComponent(const ComponentRow::Identity &identity);
         bool HandleComponentMountInvalidated(const ComponentRow::Identity &identity);
         bool SetMountVisible(const ComponentRow::Identity &identity, bool visible);
@@ -214,7 +179,6 @@ namespace hgl::ecs
         bool GetMountStats(const ComponentRow::Identity &identity, DynamicMeshMountStats &out) const;
         /// 资源池可用状态改变后允许重试最近一次可重试失败；输入不变时不会自行忙等重试。
         void NotifyGeometryResourceStateChanged();
-        bool GetPresentationFacts(uint32_t id, presentation::FamilyPresentationFacts &out) const;
         bool GetPresentationFacts(const ComponentRow::Identity &identity,
                                   presentation::FamilyPresentationFacts &out) const;
         void CollectPresentationFacts(ValueArray<presentation::FamilyPresentationFacts> &out) const;
@@ -225,7 +189,7 @@ namespace hgl::ecs
         /// 显式开启逐帧诊断遥测；必须在流水线初始化前设置，默认关闭以避免生产热路径加锁遍历。
         bool SetFrameTelemetryEnabled(const bool enabled) noexcept
         {
-            if (initialized_ || !versions_.IsEmpty() || !records_.IsEmpty())
+            if (initialized_ || !versions_.IsEmpty())
                 return false;
             frame_telemetry_enabled_ = enabled;
             return true;
@@ -244,7 +208,7 @@ namespace hgl::ecs
         /// 受控试点入口：仅在尚未初始化、尚未创建任何版本/记录时设置发布前模式。
         bool SetVersionUseMode(VersionUseMode mode)
         {
-            if (initialized_ || !versions_.IsEmpty() || !records_.IsEmpty())
+            if (initialized_ || !versions_.IsEmpty())
                 return false;
             if(!IsVersionUseModeAvailable(mode))
                 return false;
@@ -261,7 +225,7 @@ namespace hgl::ecs
         /// 仅测试友元：公开 SetVersionUseMode 仍只允许 PerItem；测试可受控进入复合分支验收。
         bool SetVersionUseModeForTesting(VersionUseMode mode)
         {
-            if(initialized_ || !versions_.IsEmpty() || !records_.IsEmpty())
+            if(initialized_ || !versions_.IsEmpty())
                 return false;
             version_use_mode_ = mode;
             return true;
@@ -269,7 +233,6 @@ namespace hgl::ecs
 
         struct Version
         {
-            uint32_t owner_record_id = 0u;
             uint64_t mount_generation = 0u;
             uint32_t row_id = 0u;
             ::hgl::render::vulkan::VertexAttribBuffer *position_vab = nullptr;
@@ -304,7 +267,6 @@ namespace hgl::ecs
                 if (this == &other)
                     return *this;
 
-                owner_record_id = other.owner_record_id;
                 mount_generation = other.mount_generation;
                 row_id = other.row_id;
                 position_vab = other.position_vab;
@@ -323,7 +285,6 @@ namespace hgl::ecs
                 composite = other.composite;
                 version_credential = other.version_credential;
 
-                other.owner_record_id = 0u;
                 other.mount_generation = 0u;
                 other.row_id = 0u;
                 other.position_vab = nullptr;
@@ -375,27 +336,6 @@ namespace hgl::ecs
             bool prepared = false;
         };
 
-        struct Record
-        {
-            uint32_t id = 0u;
-            AnsiString name;
-            scene::DynamicMeshData cpu;
-            Version *current = nullptr;
-            bool active = true;
-            bool retiring = false;
-            bool dirty = false;
-            bool drawable = false;
-            bool culled = false;
-            bool last_sync_ok = true;
-            scene::DynamicMeshStatus last_status = scene::DynamicMeshStatus::Ok;
-            uint64_t revision = 0u;
-            uint64_t published_revision = 0u;
-            uint32_t draw_vertex_count = 0u;
-            uint32_t draw_index_count = 0u;
-            uint32_t draw_groups = 0u;
-            scene::BoundingVolumes published_bounds{};
-        };
-
         ECSContext *context_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
@@ -404,7 +344,6 @@ namespace hgl::ecs
         ::hgl::render::vulkan::ResourceVersionAuthority version_authority_;
         ::hgl::render::vulkan::BufferRangePool transform_index_pool_;
         uint32_t prepared_frame_ = UINT32_MAX;
-        uint32_t next_id_ = 1u;
 
         ::hgl::render::vulkan::Device *device_ = nullptr;
         ::hgl::render::vulkan::ShaderProgram *material_ = nullptr;
@@ -430,7 +369,6 @@ namespace hgl::ecs
 
         static constexpr uint32_t kMaxPooledBuffersPerKind = 8u;
 
-        ManagedArray<Record> records_;
         ManagedArray<MountRecord> mount_records_;
         uint64_t geometry_resource_epoch_ = 1u;
         bool retire_pump_activity_held_ = false;
@@ -451,7 +389,6 @@ namespace hgl::ecs
         bool frame_telemetry_enabled_ = false;
         DynamicMeshFrameTelemetry frame_telemetry_{};
 
-        Record *FindRecord(uint32_t id) const;
         bool Initialize();
         bool AcquireRow(uint32_t &out_row_id);
         void ReturnRowToFreeList(uint32_t row_id);
@@ -473,12 +410,10 @@ namespace hgl::ecs
         void RecycleVersionResources(Version &version);
         void DestroyPooledResources();
         uint32_t CountPooledResources() const;
-        bool CreateVersion(uint32_t record_id, const AnsiString &name,
+        bool CreateVersion(const AnsiString &name,
                            const scene::DynamicMeshData &data, uint64_t revision, Version *&out_version);
         void ScheduleVersionRetirement(Version *version);
         void PumpRetiredVersions();
-        void ReapRetiredRecords();
-        bool SyncRecord(Record &record);
 
         MountRecord *FindMountRecord(const ComponentRow::Identity &identity) const;
         int FindMountRecordIndex(const ComponentRow::Identity &identity) const;

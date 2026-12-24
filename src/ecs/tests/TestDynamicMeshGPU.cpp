@@ -40,12 +40,6 @@ namespace hgl::ecs
 {
     struct DynamicMeshTestAccess
     {
-        static auto CurrentVersion(DynamicMeshRenderPipeline &pipeline, const uint32_t id)
-        {
-            DynamicMeshRenderPipeline::Record *record = pipeline.FindRecord(id);
-            return record ? record->current : nullptr;
-        }
-
         static bool SetVersionUseModeForTesting(DynamicMeshRenderPipeline &pipeline,
                                                 const DynamicMeshRenderPipeline::VersionUseMode mode)
         {
@@ -316,6 +310,8 @@ int main()
     if (ok)
     {
         EnsureCoreEcsSystems(world, target);
+        ok = Check(EnsureSystemGroupSystems(world, SystemGroupID::DynamicMesh, target),
+                   "DynamicMesh 系统组按需安装失败") && ok;
 
         Entity *camera_entity = world->CreateEntity<Entity>("DynamicMeshCamera");
         camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
@@ -323,7 +319,7 @@ int main()
 
         pipeline = dynamic_cast<DynamicMeshRenderPipeline *>(
             world->PipelineRegistry().Get(DynamicMeshRenderPipeline::kName));
-        ok = Check(pipeline != nullptr, "默认核心系统必须注册 DynamicMesh 管线") && ok;
+        ok = Check(pipeline != nullptr, "按需安装 DynamicMesh 组后管线必须注册") && ok;
         ok = Check(pipeline && !pipeline->IsFrameTelemetryEnabled() &&
                    !pipeline->GetFrameTelemetry().enabled,
                    "生产默认不得开启逐帧遥测") && ok;
@@ -877,7 +873,7 @@ int main()
                        "故障注入测试退休后不得残留资源或版本") && ok;
         }
 
-        // dpub：挂载记录独立于旧手工记录；旧完整版本保留，过时候选不写回，清空/禁用可恢复。
+        // dpub：挂载记录完整发布语义；旧完整版本保留，过时候选不写回，清空/禁用可恢复。
         if (ok)
         {
             GLogInfo(u8"[DynamicMeshGPU] begin sc-dpub mount publication checks");
@@ -1223,6 +1219,8 @@ int main()
         if (ok)
         {
             EnsureCoreEcsSystems(cworld, ctarget);
+            ok = Check(EnsureSystemGroupSystems(cworld, SystemGroupID::DynamicMesh, ctarget),
+                       "复合模式 DynamicMesh 组按需安装失败") && ok;
             Entity *ce = cworld->CreateEntity<Entity>("DynamicMeshCompositeCamera");
             ccamera = ce ? cworld->GetOrCreateCamera(ce) : nullptr;
             cpipeline = dynamic_cast<DynamicMeshRenderPipeline *>(

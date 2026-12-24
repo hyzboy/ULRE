@@ -184,6 +184,15 @@ int main()
     }
     on_demand.Shutdown();
 
+    if (IsInstalled(first, SystemGroupID::DynamicMesh)
+        || first.PipelineRegistry().Get(DynamicMeshRenderPipeline::kName)
+        || first.GetSystem<DynamicMeshBuildSystem>()
+        || first.GetSystem<DynamicMeshRenderSystem>())
+    {
+        GLogError(u8"[DefaultAssembly] 空世界核心预装不得提前安装 DynamicMesh 管线或系统");
+        return 15;
+    }
+
     first.Shutdown();
     second.Shutdown();
     triggered.Shutdown();
