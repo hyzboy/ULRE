@@ -302,6 +302,46 @@ const size_t b = a.GetTotalBytes();   // 字节数
 
 ---
 
+## 16. String / StringView 迁移示例与返回值契约（N14）
+
+| 旧 API | 新 API | 位置域 / 返回值契约 |
+|---|---|---|
+| `TrimLeft()` / `TrimRight()` | `GetTrimmedLeft()` / `GetTrimmedRight()` | 修剪空白并返回**副本**；`String` 返回 owning `SelfClass`，`StringView` 返回非拥有视图；不修改原对象 |
+| `TrimLeft(int)` / `TrimRight(int)` | `DeleteLeadingCharacters(int)` / `DeleteTrailingCharacters(int)` | 就地删除前/后 n 个字符，返回 `bool` |
+| `ClipLeft(int)` / `ClipRight(int)` | `KeepLeadingCharacters(int)` / `KeepTrailingCharacters(int)` | 就地仅保留前/后 n 个字符，返回 `bool` |
+| `GetChar` / `SetChar` | `TryGetCharAtPosition` / `TrySetCharAtPosition` | 越界返回 `false`，不写输出参数 |
+| `Comp` / `CaseComp` | `Compare` / `CompareCaseInsensitive` | 结果 `<0/0/>0`；带长度参数为有界比较，非固定内容比较 |
+| `Comp(pos, ...)` / `CaseComp(pos, ...)` | `CompareFromPosition(pos, ...)` / `CompareCaseInsensitiveFromPosition(pos, ...)` | `pos` 为绝对起始位置 |
+| `CompContent` / `CaseCompContent` | `CompareFixedContent` / `CompareFixedContentCaseInsensitive` | 返回 `std::strong_ordering`，仅比较给定长度范围内容 |
+| `SubString(int,int)` / `SubString(SelfClass&,int,int)` | `GetSubString` / `TryGetSubString` | 返回子串副本 vs 通过输出参数返回 `bool` |
+| `FindChar(ch)` / `FindChar(pos,ch)` | `FindCharOffset` / `FindCharOffsetFromPosition` | 返回相对 `pos` 的偏移；`pos=0` 时即全局偏移 |
+| `FindChars(sub)` / `FindChars(pos,sub)` | `FindSubStringPosition` / `FindSubStringOffsetFromPosition` | 字面子串搜索；前者返回全局位置，后者返回相对 `pos` 的偏移 |
+| `FindString(str,start)` | `FindSubStringPositionFromPosition` | 返回相对字符串开头的全局位置，非相对 `start` 的偏移 |
+| `ToLowerCase()` / `ToUpperCase()` | `String`: 保持原名；`StringView`: `ToLowerCaseString()` / `ToUpperCaseString()` | 显式区分返回 owning 字符串与返回视图 |
+
+### 迁移示例
+
+```cpp
+// 旧
+if (name.FindString(prefix, start) == start && name.Comp(pos, rhs) == 0) { ... }
+name.TrimLeft(2);
+char c;
+if (name.GetChar(0, c)) { ... }
+
+// 新
+if (name.FindSubStringPositionFromPosition(prefix, start) == start && name.CompareFromPosition(pos, rhs) == 0) { ... }
+name.DeleteLeadingCharacters(2);
+char c;
+if (name.TryGetCharAtPosition(0, c)) { ... }
+```
+
+### 边界用例（已纳入 `StringTest` / `StringViewTest`）
+
+- `FindSubStringOffsetFromPosition(pos, sub)` 返回相对 `pos` 的偏移；`pos=0` 时与 `FindSubStringPosition` 一致；未找到返回 -1。
+- `FindSubStringPositionFromPosition(sub, start)` 返回全局位置，不因 `start` 改变坐标系。
+- `GetTrimmedLeft/Right` 返回副本或视图，不修改原对象；`DeleteLeading/TrailingCharacters` 就地修改。
+- `TryGetCharAtPosition` / `TrySetCharAtPosition` 越界返回 `false`，不写输出参数。
+- `StringView::ToLowerCaseString` / `ToUpperCaseString` 返回 owning 字符串，避免与 `String` 的同名返回契约混淆。
 ## 15. 其它模板命名更正与边界（校验后结论）
 
 以下是对 `type` 目录下非容器模板做二次校验后的更正，后续改造必须以此为准：
