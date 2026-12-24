@@ -5083,9 +5083,10 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::RecordCullDispatchUses(::hgl::render::vulkan::CommandBuffer *cmd)
+    bool GPUCullSystem::RecordCullDispatchUses(::hgl::render::vulkan::CommandBuffer *cmd,
+                                                const uint32_t pass_index)
     {
-        if (!cmd || !buffer_manager_)
+        if (!cmd || !buffer_manager_ || pass_index >= kArenaPasses)
             return false;
 
         const auto req=[&](const BufferHandle &handle,::hgl::render::vulkan::ResourceUsage usage)->bool
@@ -5135,14 +5136,14 @@ namespace hgl::ecs
             return false;
 
         // 显式受管批次矩阵缓冲由 shader 经 BDA 读取；数组按实体稀疏存放，
-        // 未绑定实体的空句柄不构成必需缺失。
-        for (uint32_t p = 0; p < kArenaPasses; ++p)
-            for (int i = 0; i < model_batch_external_handles_[p].GetCount(); ++i)
-            {
-                const BufferHandle &external = model_batch_external_handles_[p][i];
-                if (external.IsValid() && !req(external, ::hgl::render::vulkan::ResourceUsage::Read))
-                    return false;
-            }
+        // 未绑定实体的空句柄不构成必需缺失。只登记当前录制 pass 的实际读取，
+        // 避免主/阴影命令互相冒领另一 pass 的读证据。
+        for (int i = 0; i < model_batch_external_handles_[pass_index].GetCount(); ++i)
+        {
+            const BufferHandle &external = model_batch_external_handles_[pass_index][i];
+            if (external.IsValid() && !req(external, ::hgl::render::vulkan::ResourceUsage::Read))
+                return false;
+        }
 
         // 深度遮挡测试按帧读 HZB Mip 链；HZB 缓冲未初始化（功能关闭）时才允许跳过。
         if(!optional(hzb_depth_handle_,hzb_depth_buffer_!=nullptr,::hgl::render::vulkan::ResourceUsage::Read))
@@ -5203,7 +5204,7 @@ namespace hgl::ecs
                 : CullOutputStream::MainEarly;
 
         // R1-F：所有写出/读入表在第一条 GPU 命令之前取得持有；必需登记失败即放弃本帧录制。
-        if(!RecordCullDispatchUses(cmd))
+        if(!RecordCullDispatchUses(cmd, 0u))
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] main cull resource uses rejected; abort recording");
             return false;
@@ -5760,7 +5761,7 @@ namespace hgl::ecs
 
         // R1-F：阴影路径同样在第一条 GPU 命令（含全局屏障）之前取得全部必需持有；
         // 登记失败会毒化命令缓冲，后续 End/提交必须拒绝。
-        if(!RecordCullDispatchUses(cmd))
+        if(!RecordCullDispatchUses(cmd, 1u))
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] shadow path resource uses rejected; recording poisoned");
         }

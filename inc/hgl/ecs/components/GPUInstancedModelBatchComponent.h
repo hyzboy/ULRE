@@ -20,6 +20,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
 #include <hgl/scene/impostor/ImpostorJob.h>
+#include <hgl/scene/vulkan/ManagedDeviceMatrixSourceRegistry.h>
 #include <hgl/type/Smart.h>
 #include <hgl/render/vulkan/VKSubmissionToken.h>
 
@@ -93,12 +94,14 @@ namespace hgl::ecs
         uint64_t lease_id = 0u;
         uint32_t lease_generation = 0u;
         ::hgl::render::vulkan::GpuSubmissionToken producer_completion{};
+        ::hgl::scene::ManagedDeviceMatrixPublication publication{};
 
         bool IsDeclared() const
         {
             return buffer.IsValid() || instance_count != 0u || byte_offset != 0u
                 || lease_id != 0u || lease_generation != 0u
-                || topology_generation != 0u || producer_completion.IsValid();
+                || topology_generation != 0u || producer_completion.IsValid()
+                || publication.IsIssued();
         }
 
         bool IsLayoutSupported() const

@@ -886,7 +886,7 @@ namespace hgl::ecs
         /// 句柄未创建时由 `RecordComputeUse` 静默跳过（可选缓冲不该在接线处漏判空）。
         /// 经 `GetWorldAddresses...` 裸设备地址访问的帧表不是 `BufferHandle`，
         /// 其生命周期由 `GPUResources` / `GlobalSSBOBufferRegistry` 自行管理，此处不登记。
-        bool RecordCullDispatchUses(::hgl::render::vulkan::CommandBuffer *cmd);
+        bool RecordCullDispatchUses(::hgl::render::vulkan::CommandBuffer *cmd, uint32_t pass_index);
         void AbortBatchTagWrite();
 
     private:

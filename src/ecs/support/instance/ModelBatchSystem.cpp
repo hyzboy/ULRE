@@ -26,12 +26,30 @@ namespace hgl::ecs
         bool ResolveManagedDeviceMatrixSource(scene::GraphicsContext *graphics,
                                               const GPUModelBatchMatrixSource &source,
                                               uint64_t &out_address,
-                                              uint32_t &out_count)
+                                              uint32_t &out_count,
+                                              scene::ResolvedManagedDeviceMatrixSource *out_resolved = nullptr)
         {
             out_address = 0u;
             out_count = 0u;
-            if (!graphics || !source.IsDeclared() || !source.IsLayoutSupported()
-             || !source.buffer.IsValid() || source.instance_count == 0u
+            if (out_resolved)
+                *out_resolved = scene::ResolvedManagedDeviceMatrixSource{};
+            if (!graphics || !source.IsDeclared() || !source.IsLayoutSupported())
+                return false;
+            if (source.publication.IsIssued())
+            {
+                auto *registry = graphics->GetManagedDeviceMatrixSourceRegistry();
+                scene::ResolvedManagedDeviceMatrixSource resolved;
+                if (!registry || !registry->Resolve(source.publication, resolved) || !resolved.valid)
+                    return false;
+                out_address = resolved.device_address;
+                out_count = resolved.instance_count;
+                if (out_resolved)
+                    *out_resolved = resolved;
+                return out_address != 0u;
+            }
+            // Legacy fields remain isolated for pre-forest callers until the forest
+            // migration removes the raw source contract.
+            if (!source.buffer.IsValid() || source.instance_count == 0u
              || source.instance_count > scene::kModelExpansionBatchMatrixCapacity
              || source.lease_id == 0u || source.lease_generation == 0u
              || source.topology_generation == 0u || !source.producer_completion.IsValid()
@@ -910,11 +928,15 @@ namespace hgl::ecs
                         disable_shadow_rows(*state);
                     uint64_t addr = 0u;
                     uint32_t count = 0u;
+                    scene::ResolvedManagedDeviceMatrixSource resolved_source;
                     const bool resolved = !batch->HasConflictingMatrixSources()
-                        && ResolveManagedDeviceMatrixSource(shadow_graphics, batch->device_source, addr, count);
+                        && ResolveManagedDeviceMatrixSource(shadow_graphics, batch->device_source,
+                                                            addr, count, &resolved_source);
+                    const BufferHandle matrix_buffer = resolved_source.valid
+                        ? resolved_source.buffer : batch->device_source.buffer;
                     if (!resolved
                      || !cull->SetModelBatchExternalMatrices(pass_index, entity_index, addr, count, 0u,
-                                                             batch->device_source.buffer))
+                                                             matrix_buffer))
                         cull->SetModelBatchEmpty(pass_index, entity_index);
                     continue;
                 }
@@ -1705,11 +1727,15 @@ namespace hgl::ecs
                 state.seen = true;
                 uint64_t addr = 0u;
                 uint32_t count = 0u;
+                scene::ResolvedManagedDeviceMatrixSource resolved_source;
                 const bool resolved = !batch->HasConflictingMatrixSources()
-                    && ResolveManagedDeviceMatrixSource(graphics, batch->device_source, addr, count);
+                    && ResolveManagedDeviceMatrixSource(graphics, batch->device_source,
+                                                        addr, count, &resolved_source);
+                const BufferHandle matrix_buffer = resolved_source.valid
+                    ? resolved_source.buffer : batch->device_source.buffer;
                 if (!resolved
                  || !cull->SetModelBatchExternalMatrices(pass_index, entity_index, addr, count, 0u,
-                                                         batch->device_source.buffer))
+                                                         matrix_buffer))
                 {
                     fail_batch(ModelBatchUploadState::InvalidDeviceBuffer);
                     continue;
